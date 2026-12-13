@@ -8,6 +8,18 @@ La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos 
 
 [**Descargar ChosToken 1.0 para Mac y Windows**](../../releases/tag/v1.0)
 
+## Así se ve ChosToken
+
+**Resumen y límites de uso**
+
+![Panel de resumen con límites de uso de las distintas IA](assets/screenshots/resumen.webp)
+
+**Consumo por modelos y herramientas**
+
+![Desglose de tokens y valor estimado de API por modelos y herramientas](assets/screenshots/consumo.webp)
+
+*Capturas reales con los nombres de las cuentas anonimizados. Los importes representan el valor estimado de API, no cargos de suscripción.*
+
 ## ¿Qué puedes hacer con ChosToken?
 
 - **Consultar tus límites:** ver el porcentaje de uso que te queda y cuándo se reinicia, según los datos que proporciona cada herramienta.
