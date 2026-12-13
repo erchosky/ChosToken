@@ -1,0 +1,1212 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ChosToken</title>
+<link rel="icon" href="/logo.png">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d0f15;
+    --card: #171a23;
+    --platter: #202431;
+    --border: #2a2e3b;
+    --text: #f3f4fa;
+    --dim: #b6bbce;
+    --faint: #969db4;
+    --accent: #b3a2ff;
+    --warn: #ffc078;
+    --critical: #ff727f;
+    --claude: #ff956e;
+    --codex: #52d9b3;
+    --gemini: #73aaff;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 var(--sans); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: 23px; letter-spacing: -.65px; line-height: 1.25; }
+  h2 { font-size: 17px; letter-spacing: -.35px; display: flex; align-items: center; gap: 9px; }
+  .icon { width: 18px; height: 18px; flex: none; }
+  h2 .icon { color: var(--accent); width: 20px; height: 20px; }
+  a, button, input, select { font: inherit; color: inherit; }
+  a { text-decoration: none; }
+  button, input, select { background: var(--platter); border: 1px solid var(--border); border-radius: 9px; padding: 8px 12px; }
+  button, select { cursor: pointer; }
+  button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px; font-weight: 550; }
+  button:hover, select:hover { background: #2b3040; color: white; }
+  button:disabled { cursor: progress; color: var(--faint); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  .wrap { width: min(94%, 1480px); margin: auto; }
+  header { background: #13151d; border-bottom: 1px solid var(--border); }
+  .top, nav, nav a, .identity, .actions, .head, .hint, .status, .summary, .legend, .streak, .filters { display: flex; align-items: center; }
+  .top { gap: clamp(22px, 4vw, 65px); }
+  .identity { gap: 10px; font-size: 21px; font-weight: 740; letter-spacing: -.7px; white-space: nowrap; }
+  .logo { width: 40px; height: 40px; }
+  .identity b { background: linear-gradient(105deg,#c59cff,#8cb8ff,#63e3c9); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .primary { background: #b6a5ff; color: #141127; border-color: transparent; }
+  .primary:hover { color: #141127; background: #cabbff; }
+  .primary:disabled { background: var(--platter); }
+  .add { white-space: nowrap; padding: 7px 12px; }
+  .add::before { content: "+"; font-size: 19px; line-height: 1; }
+  #connect { width: min(94%, 490px); max-height: 92vh; overflow-y: auto; box-shadow: 0 24px 80px #0008; }
+  #connect label { display: grid; gap: 6px; flex: 1; min-width: 135px; }
+  #connect input, #connect select { width: 100%; min-width: 0; height: 42px; }
+  #connect .head + .head, #connect .steps, .steps + div, .steps + p { margin-top: 16px; }
+  .steps { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .steps button { flex: auto; min-height: 38px; }
+  #connect code { white-space: pre-wrap; display: block; margin-top: 9px; color: #b8e3ff; font-size: 12px; padding: 12px; background: #10121a; border-radius: 9px; overflow-wrap: anywhere; user-select: all; }
+  #connect summary { cursor: pointer; color: var(--accent); margin-top: 15px; }
+  #connect #feedback { color: var(--codex); }
+  #connect #feedback:empty { margin: 0; }
+  .profiles { display: flex; gap: 9px; flex-wrap: wrap; margin-bottom: 20px; }
+  .profiles button { border-radius: 18px; overflow-wrap: anywhere; }
+  .profiles button::after { content: "↗"; color: var(--accent); }
+  #welcome { margin-bottom: 18px; border-left: 3px solid var(--accent); background: linear-gradient(105deg, #28243f, var(--card)); }
+  #welcome p, .intro { color: var(--dim); margin: 6px 0 16px; }
+  .page-head .hint { margin-left: auto; }
+  @media (max-width: 610px) { .page-head .hint { order: 3; width: 100%; } }
+  nav { gap: clamp(16px,2.1vw,36px); }
+  nav a { height: 70px; color: var(--dim); gap: 7px; position: relative; font-weight: 540; }
+  nav a:hover { color: white; }
+  nav a[aria-current] { color: var(--accent); }
+  nav a[aria-current]::after { content: ""; position: absolute; inset: auto 0 -1px; border-radius: 3px; height: 3px; background: #a38aff; }
+  .actions { margin-left: auto; gap: 12px; }
+  .status { font-size: 12px; color: var(--faint); gap: 6px; margin-right: 7px; }
+  .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--codex); box-shadow: 0 0 0 4px #52d9b311; }
+  .status.problem::before { background: var(--warn); }
+  .switch { display: inline-flex; border-radius: 9px; background: #10121a; border: 1px solid var(--border); padding: 3px; gap: 2px; }
+  .switch button { background: transparent; color: var(--faint); border: 0; border-radius: 6px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
+  .switch button:hover { color: white; }
+  .switch button[aria-pressed=true] { color: #edeaff; background: #37334f; }
+  #currency button { font-size: 14px; min-width: 31px; padding: 4px 8px; }
+  #refresh .icon { width: 16px; height: 16px; }
+  @media (prefers-reduced-motion: no-preference) {
+    #refresh[aria-busy] .icon { animation: giro 1.2s linear infinite; }
+    @keyframes giro { to { transform: rotate(360deg); } }
+  }
+  main { padding: 26px 0 32px; }
+  .head { justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .page-head { margin-bottom: 17px; }
+  .hint, .muted, .note { color: var(--faint); font-size: 12px; }
+  .hint { gap: 7px; }
+  .pace { background: var(--critical); width: 3px; height: 12px; border-radius: 2px; }
+  .info { padding: 4px; background: transparent; color: var(--faint); border: none; border-radius: 50%; }
+  .info .icon { width: 16px; height: 16px; }
+  .box, .tile, dialog { border-radius: 16px; background: var(--card); border: 1px solid var(--border); min-width: 0; }
+  .box, dialog { padding: 21px 23px; }
+  .empty { color: var(--dim); text-align: center; padding: 35px 0; grid-column: 1 / -1; }
+  #error { margin-bottom: 18px; padding: 12px 16px; color: var(--warn); background: #ffbb6510; border-radius: 10px; }
+  dialog { width: min(92%,410px); color: var(--text); }
+  dialog::backdrop { background: #05060bbd; }
+  dialog p { margin-top: 14px; line-height: 1.55; color: var(--dim); }
+
+  /* Cuotas y creaciones */
+  .tiles { display: grid; grid-template-columns: repeat(var(--columns,6),minmax(0,1fr)); gap: 14px; }
+  .tile { display: flex; flex-direction: column; padding: 16px; container-type: inline-size; background: linear-gradient(155deg,var(--wash),transparent 64%),var(--card); }
+  .name { font-weight: 650; font-size: 15px; letter-spacing: -.25px; display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+  .brand { height: 20px; width: 20px; color: var(--brand); flex: none; }
+  .sub { font-size: 12px; color: var(--faint); margin-top: 3px; min-height: 17px; overflow-wrap: anywhere; }
+  .warning { color: var(--warn); }
+  .ring { position: relative; width: 116px; aspect-ratio: 1; margin: 11px auto 13px; display: grid; place-content: center; text-align: center; }
+  .ring svg:not(.icon) { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .value { font-size: 24px; font-weight: 700; letter-spacing: -.85px; line-height: 1.1; }
+  .value.full { font-size: 20px; }
+  .ring small { color: var(--dim); font-size: 11px; }
+  .inactive .ring { border-radius: 50%; border: 6px solid #ffffff0f; width: 102px; margin: 18px auto 20px; color: var(--faint); }
+  .inactive .icon { width: 27px; height: 27px; margin: 0 auto 4px; }
+  .keys, .err { margin-top: auto; border-top: 1px solid #ffffff16; padding-top: 10px; display: grid; align-items: center; font-size: 12px; }
+  .keys { grid-template-columns: auto 1fr auto; gap: 7px 5px; }
+  .slot, .reset { color: var(--dim); display: flex; align-items: center; gap: 5px; }
+  .sw { width: 11px; border-radius: 3px; }
+  .pct { text-align: right; font-weight: 650; }
+  .reset { justify-content: end; min-width: 60px; font-size: 11.5px; }
+  .reset .icon { width: 13px; height: 13px; color: var(--faint); }
+  .err { font-size: 12px; text-align: center; color: var(--dim); min-height: 53px; overflow-wrap: anywhere; }
+  .creations .keys { grid-template-columns: 1fr repeat(3,auto); text-align: right; font-size: 11px; gap: 2px 8px; padding-top: 6px; }
+  .creations .ring { width: 98px; margin: 8px auto; }
+  .creations .keys small { white-space: nowrap; color: var(--faint); font-size: 10px; }
+  @container (max-width: 166px) {
+    .keys { font-size: 11.5px; column-gap: 3px; }
+    .reset { font-size: 11px; gap: 3px; min-width: 54px; }
+    .sw { width: 8px; }
+    .slot { gap: 4px; }
+  }
+  @container (max-width: 153px) {
+    .keys .reset .icon, .creations .dot { display: none; }
+    .keys .reset { min-width: 43px; }
+    .creations .keys { column-gap: 3px; }
+    .keys .sw { display: none; }
+    .keys .slot { gap: 0; }
+  }
+  @container (max-width: 130px) {
+    .keys .reset { min-width: 39px; }
+    .keys .pct, .keys .slot { font-size: 10.5px; }
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+
+  /* Actividad */
+  .activity, .extras, .ag { display: grid; grid-template-columns: minmax(0,2.15fr) minmax(310px,1fr); gap: 18px; margin-top: 18px; }
+  .summary { gap: 13px; margin-top: 9px; flex-wrap: wrap; }
+  .big { font-size: 32px; letter-spacing: -1px; font-weight: 680; line-height: 1.2; }
+  .summary .estimate { color: var(--dim); border-left: 1px solid #ffffff25; padding-left: 13px; font-size: 13px; display: flex; align-items: center; gap: 4px; }
+  .money { color: #8de4c8; white-space: nowrap; }
+  .plot { position: relative; margin: 21px 12px 34px 49px; height: 144px; touch-action: pan-y; cursor: crosshair; }
+  #chart { display: block; width: 100%; height: 100%; }
+  .axis { position: absolute; font-size: 11px; color: var(--faint); white-space: nowrap; pointer-events: none; }
+  .axis.y { right: calc(100% + 10px); transform: translateY(-50%); }
+  .axis.x { top: calc(100% + 8px); transform: translateX(-50%); }
+  #cursor { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #c3c6d9; pointer-events: none; }
+  #tooltip { position: absolute; pointer-events: none; top: -15px; background: #242836; color: var(--text); border-radius: 10px; border: 1px solid #42465b; box-shadow: 0 5px 24px #0005; padding: 11px 13px; font-size: 12px; width: max-content; z-index: 1; }
+  #tooltip div { display: flex; justify-content: space-between; gap: 15px; margin-top: 5px; }
+  .legend { gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+  .legend span, .part span, #tooltip span, .tool { display: inline-flex; align-items: center; gap: 7px; }
+  .today { display: flex; flex-direction: column; }
+  .today h2 { min-height: 35px; }
+  .bar, .seg { display: flex; gap: 3px; height: 8px; border-radius: 5px; overflow: hidden; background: #ffffff0c; }
+  .bar div, .seg div { min-width: 2px; border-radius: 2px; }
+  #todayBar { margin: 19px 0 12px; }
+  .part { display: flex; justify-content: space-between; font-size: 13px; padding: 6px 0; }
+  .part span { color: var(--dim); }
+  .streak { border-top: 1px solid var(--border); padding-top: 15px; margin-top: auto; gap: 7px; color: var(--dim); font-size: 13px; }
+  .streak .icon { color: var(--warn); }
+  .streak b { color: var(--text); }
+  .note { text-align: center; margin: 20px auto 0; }
+  .note button { vertical-align: middle; }
+
+  /* Desgloses */
+  .extras { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .extras .head { margin-bottom: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { padding: 11px 6px; text-align: right; white-space: nowrap; }
+  th { color: var(--faint); font-size: 12px; font-weight: 500; }
+  td { border-top: 1px solid var(--border); }
+  td:first-child, th:first-child { padding-left: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+  td:last-child, th:last-child { padding-right: 0; }
+  tr:hover td { background: #ffffff03; }
+  td small { display: block; color: var(--faint); font-size: 12px; }
+  .track { height: 4px; background: var(--border); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .track div { height: 100%; border-radius: inherit; }
+  .filters { gap: 10px; flex-wrap: wrap; }
+  .filters input, .filters select { min-width: 0; max-width: 100%; font-size: 13px; }
+  .filters input { width: 295px; }
+  .proj .p { width: 38%; }
+  .proj .seg { margin-top: 9px; height: 5px; }
+  .proj .t, .proj th:last-child { text-align: left; padding-left: 5%; color: var(--dim); }
+  .proj .t { line-height: 1.8; white-space: normal; font-size: 12px; }
+  .proj .t i { margin-right: 6px; }
+  .accts { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(345px,100%),1fr)); gap: 16px; }
+  .acct { overflow-wrap: anywhere; }
+  .acct .who { font-size: 17px; }
+  .acct .nums { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px; margin: 20px 0; }
+  .acct .nums div { font-size: 12px; color: var(--faint); }
+  .acct .nums b { display: block; font-size: 19px; color: var(--text); }
+  .acct .meta, .agtotal, .media .d { color: var(--dim); font-size: 13px; line-height: 1.7; }
+  .acct .meta + .meta { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+  .ag { align-items: start; }
+  .agm td { white-space: normal; }
+  .months { display: flex; gap: 6px; height: 190px; overflow: auto; margin: 12px 0; }
+  .months .col { flex: 1 0 42px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; color: var(--dim); font-size: 11px; }
+  .months .bar { width: 65%; max-width: 36px; border-radius: 5px 5px 2px 2px; flex-direction: column-reverse; min-height: 2px; }
+  .media { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
+  .media .stat { border-radius: 10px; background: var(--platter); padding: 13px; overflow-wrap: anywhere; }
+  .media .k { color: var(--dim); font-size: 12px; }
+  .media .n { font-weight: 700; font-size: 24px; }
+
+  @media (max-width: 1320px) {
+    .wrap { width: 96%; }
+    .tiles { gap: 10px; }
+    .tile { padding: 13px 11px; }
+    .name { font-size: 14px; gap: 5px; }
+    .box { padding: 17px; }
+    .top { gap: 26px; }
+    .actions { gap: 8px; }
+    .activity, .extras { gap: 13px; margin-top: 13px; }
+    .status span:first-child { display: none; }
+    .ag { grid-template-columns: 1fr; }
+  }
+  .embed main { padding-top: 17px; }
+  .embed nav a { height: 58px; }
+  .embed .page-head { margin-bottom: 12px; }
+  @media (max-width: 1100px) {
+    .tiles { grid-template-columns: repeat(3,minmax(0,1fr)); }
+    .tile { padding: 14px; }
+    .tile:not(.inactive) .ring { width: 100px; }
+    .inactive .ring { width: 88px; }
+    .ring .value { font-size: 20px; }
+    .ring .full { font-size: 17px; }
+    .creations .ring { margin: 4px auto; max-width: 82px; }
+    .extras { grid-template-columns: 1fr; }
+    #refresh span { display: none; }
+    #refresh { padding: 10px; }
+    .activity { grid-template-columns: minmax(0,1.8fr) minmax(285px,1fr); }
+    .big { font-size: 27px; }
+    .summary, .summary .estimate { gap: 5px; }
+    .summary .estimate { padding-left: 8px; margin-left: 3px; font-size: 12px; }
+  }
+  @media (max-width: 910px) {
+    .wrap { width: 94%; }
+    .top { flex-wrap: wrap; gap: 4px; padding-top: 12px; }
+    nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
+    nav a, .embed nav a { height: 46px; }
+    .activity { grid-template-columns: 1fr; }
+    .streak { margin-top: 12px; }
+    #todayBar { margin: 14px 0 8px; }
+    .today h2 { min-height: 0; }
+    .proj .t, .proj th:last-child { padding-left: 10px; }
+  }
+  @media (max-width: 670px) {
+    main { padding-top: 18px; }
+    .identity { font-size: 18px; gap: 6px; }
+    .logo { width: 29px; height: 29px; }
+    nav a { font-size: 13px; }
+    nav .icon { display: none; }
+    h1 { font-size: 20px; }
+    h2 { font-size: 16px; gap: 6px; }
+    .page-head { margin-bottom: 12px; }
+    .box { padding: 14px; }
+    .hint { font-size: 11px; gap: 4px; }
+    .tiles { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 9px; }
+    .tile { padding: 12px 10px; }
+    .name { font-size: 13px; }
+    .keys, .sub, .err, .reset { font-size: 11px; }
+    .keys { gap: 6px 3px; }
+    .reset { gap: 3px; }
+    .sw { width: 7px; }
+    .head { gap: 8px; }
+    .switch button { padding: 5px 8px; }
+    .plot { margin-left: 42px; }
+    .legend { gap: 12px; }
+    .filters { width: 100%; }
+    .filters input, .filters select { flex: 1 1 215px; width: 100%; font-size: 16px; }
+    th, td { padding: 9px 4px; font-size: 12px; }
+    th, td small { font-size: 11px; }
+    .agm { margin-top: 12px; }
+    #projectCount { margin-bottom: 12px; }
+    .proj, .agm, .proj tbody, .agm tbody { display: block; }
+    .proj thead, .agm thead { display: none; }
+    .proj tr, .agm tr { display: grid; grid-template-columns: repeat(3,1fr); padding: 13px 0; border-top: 1px solid var(--border); gap: 10px; }
+    .proj tr:first-child, .agm tr:first-child { border: none; padding-top: 0; }
+    .proj td, .agm td, .proj td.t { padding: 0; text-align: left; border: 0; font-size: 13px; }
+    .proj .p, .agm td:first-child, .proj td.t, .agm td:last-child { grid-column: 1 / -1; width: 100%; }
+    td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--faint); }
+    .agm td:last-child { grid-column: 2 / -1; }
+  }
+  @media (max-width: 400px) {
+    .status { font-size: 11px; margin-right: 2px; }
+    .actions { gap: 5px; }
+    nav a { font-size: 12px; }
+    .graph h2 .icon { display: none; }
+    .axis.x.minor { display: none; }
+    .creations .keys { gap: 3px 4px; }
+    .box { padding: 12px; }
+    .tools td, .tools th { font-size: 11px; padding-inline: 2px; }
+    .name { font-size: 12px; }
+    .brand { width: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap top">
+    <a class="identity" href="#resumen">
+      <img class="logo" src="/logo.png" alt=""><span>Chos<b>Token</b></span>
+    </a>
+    <nav aria-label="Secciones">
+      <a href="#resumen" aria-current="page"><i data-icon="grid"></i>Resumen</a>
+      <a href="#proyectos"><i data-icon="folder"></i>Proyectos</a>
+      <a href="#cuentas"><i data-icon="users"></i>Cuentas</a>
+      <a href="#antigravity"><i data-icon="orbit"></i>Antigravity</a>
+    </nav>
+    <div class="actions">
+      <div class="status" id="status" role="status"><span>Actualizado</span><span id="stamp">—</span></div>
+      <div class="switch" id="currency" role="group" aria-label="Moneda">
+        <button data-currency="EUR" aria-label="Euros">€</button><button data-currency="USD" aria-label="Dólares">$</button>
+      </div>
+      <button id="refresh" aria-label="Actualizar datos" title="Actualizar datos"><i data-icon="refresh"></i><span>Actualizar</span></button>
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <p id="error" role="alert" hidden></p>
+  <p id="loading" class="empty" role="status">Cargando datos de uso…</p>
+  <div id="content" hidden>
+    <section data-view="resumen">
+      <div class="head page-head">
+        <h1>Límites de uso</h1>
+        <div class="hint"><i class="pace"></i> Ritmo uniforme <button class="info" data-dialog="help" aria-label="Cómo leer los límites"><i data-icon="info"></i></button></div>
+        <button class="add" data-dialog="connect">Añadir cuenta</button>
+      </div>
+      <div class="box" id="welcome" hidden>
+        <h2>Tu primera cuenta</h2>
+        <p>ChosToken detecta las sesiones de este equipo. Inicia sesión en tu herramienta habitual o añade un perfil independiente.</p>
+        <button class="primary" data-dialog="connect">Conectar una cuenta</button>
+      </div>
+      <div class="tiles" id="tiles"></div>
+      <div class="activity">
+        <section class="box graph">
+          <div class="head">
+            <h2><i data-icon="chart"></i>Consumo de tokens</h2>
+            <div class="switch" role="group" aria-label="Periodo del gráfico">
+              <button data-days="7" aria-pressed="false">7 días</button><button data-days="30" aria-pressed="true">30 días</button>
+            </div>
+          </div>
+          <div class="summary"><span class="big" id="total"></span>
+            <span class="estimate"><span id="value" class="money"></span> en API <button class="info" data-dialog="prices" aria-label="Cómo se calcula el valor de API"><i data-icon="info"></i></button></span>
+          </div>
+          <div class="plot" id="plot" tabindex="0" role="slider" aria-label="Consumo por día" aria-valuemin="1">
+            <svg id="chart" viewBox="0 0 1000 150" preserveAspectRatio="none" aria-hidden="true"></svg>
+            <div id="axes" aria-hidden="true"></div>
+            <div id="cursor" hidden></div><div id="tooltip" hidden></div>
+          </div>
+          <div class="empty" id="noTokens" hidden></div>
+          <div class="legend" id="legend"></div>
+        </section>
+        <section class="box today">
+          <h2><i data-icon="calendar"></i>Actividad de hoy</h2>
+          <div class="summary"><span class="big" id="todayBig"></span><span class="estimate"><span id="todayCost" class="money"></span> en API</span></div>
+          <div class="bar" id="todayBar"></div><div id="todayParts"></div>
+          <div class="streak"><i data-icon="flame"></i><span id="streak"></span></div>
+        </section>
+      </div>
+      <div class="extras">
+        <section class="box">
+          <div class="head"><h2><i data-icon="layers"></i>Modelos más usados</h2><span class="muted">Últimos 30 días</span></div>
+          <table><thead><tr><th>Modelo</th><th>Tokens</th><th>Hoy</th><th>Valor API</th></tr></thead><tbody id="models"></tbody></table>
+        </section>
+        <section class="box">
+          <div class="head"><h2><i data-icon="tools"></i>Herramientas</h2><span class="muted">Últimos 30 días</span></div>
+          <table class="tools"><thead><tr><th>Herramienta</th><th>Tokens</th><th>Hoy</th><th>Días</th><th>Valor API</th></tr></thead><tbody id="tools"></tbody></table>
+        </section>
+      </div>
+    </section>
+    <section data-view="proyectos" hidden>
+      <div class="head page-head">
+        <h1>Proyectos</h1>
+        <div class="filters">
+          <input type="search" id="query" aria-label="Buscar en los proyectos" placeholder="Proyecto, modelo o herramienta…">
+          <select id="sort" aria-label="Ordenar proyectos">
+            <option value="tokens">Más tokens en 30 días</option>
+            <option value="today">Más tokens hoy</option>
+            <option value="cost30">Mayor valor de API</option>
+            <option value="name">Nombre (A–Z)</option>
+          </select>
+        </div>
+      </div>
+      <div class="box">
+        <p id="projectCount" class="muted" role="status"></p>
+        <table class="proj" id="projectTable"><thead><tr><th>Proyecto</th><th>Hoy</th><th>30 días</th><th>Valor API</th><th>Herramientas</th></tr></thead><tbody id="projRows"></tbody></table>
+      </div>
+    </section>
+    <section data-view="cuentas" hidden>
+      <div class="head page-head"><h1>Cuentas</h1><button class="primary add" data-dialog="connect">Añadir cuenta</button></div>
+      <p class="intro">Tus perfiles se detectan en este equipo. Selecciona uno para ver cómo usarlo desde la terminal.</p>
+      <div id="profiles" class="profiles"></div>
+      <h2>Historial por cuenta</h2>
+      <p class="intro">Claude Code y Codex · Los totales incluyen las sesiones guardadas en este dispositivo.</p>
+      <div class="accts" id="accts"></div>
+    </section>
+    <section data-view="antigravity" hidden>
+      <div class="head page-head"><h1>Antigravity</h1><span class="muted" id="agSince"></span></div>
+      <p class="empty" id="noAg" hidden>Sin actividad registrada en Antigravity.</p>
+      <div class="ag" id="agBox">
+        <section class="box">
+          <h2><i data-icon="layers"></i>Modelos de Google</h2>
+          <table class="agm"><thead><tr><th>Modelo</th><th>Hoy</th><th>30 días</th><th>Histórico</th><th>Valor API</th><th>Último uso</th></tr></thead><tbody id="agRows"></tbody></table>
+        </section>
+        <section class="box"><h2><i data-icon="chart"></i>Histórico por mes</h2><div class="months" id="agMonths"></div><div class="agtotal" id="agTotal"></div><div class="media" id="agMedia"></div></section>
+      </div>
+    </section>
+    <p class="note">Los importes estiman el valor de los tokens a precio de API. <span id="unpriced" class="warning"></span> <button class="info" data-dialog="prices" aria-label="Consultar precios y cambio"><i data-icon="info"></i></button></p>
+  </div>
+</main>
+<dialog id="connect" aria-labelledby="connectTitle">
+  <div class="head"><h2 id="connectTitle">Añadir cuenta</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p>Crea un perfil independiente sin cerrar tu sesión principal. Necesitas la herramienta instalada. La identificación se hace en su ventana oficial.</p>
+  <div class="steps">
+    <label>Herramienta<select id="provider"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="gemini">Gemini CLI</option></select></label>
+    <label>Nombre del perfil<input id="alias" maxlength="24" autocomplete="off" placeholder="trabajo" spellcheck="false"></label>
+  </div>
+  <p class="muted" id="hint">Usa letras sin acentos, números, guiones o guiones bajos. No introduzcas correos ni claves.</p>
+  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button></div>
+  <p role="status" id="feedback"></p>
+  <details id="manual"><summary>Configurar desde la terminal</summary>
+    <code id="command"></code><div class="steps"><button id="copy" disabled>Copiar comando</button></div>
+  </details>
+</dialog>
+<dialog id="help" aria-labelledby="helpTitle">
+  <div class="head"><h2 id="helpTitle">Cómo leer los límites</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p>Los anillos muestran el porcentaje disponible. El exterior corresponde a la primera fila y el interior a la segunda. El reloj indica cuánto falta para el reinicio.</p>
+  <p>La marca roja indica cuánto te quedaría si repartieras el consumo de manera uniforme. En cuotas semanales y mensuales toma como referencia el final del día.</p>
+  <p>Gemini muestra tus creaciones en la app del Mac durante los últimos 30 días. No indica la cuota disponible.</p>
+</dialog>
+<dialog id="prices" aria-labelledby="pricesTitle">
+  <div class="head"><h2 id="pricesTitle">Valor estimado de API</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p>Es lo que costaría pagar por los tokens registrados en este equipo. Si usas una suscripción, este importe no es un cargo adicional.</p>
+  <p id="costNote"></p>
+</dialog>
+<script>
+"use strict";
+if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");
+const byId = id => document.getElementById(id);
+const palette = new Map();
+function css(name) {
+  if (!palette.has(name)) palette.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
+  return palette.get(name);
+}
+const COLORS = { claude: css("--claude"), gemini: css("--gemini"), codex: css("--codex") };
+const ORDER = ["claude", "codex", "antigravity", "gemini", "gemini cli", "opencode go", "glm"];
+let data = null;
+let now = Date.now();
+
+const paths = {
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  folder: '<path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1m0-15a3.5 3.5 0 0 1 0 6.5m2 3a5 5 0 0 1 4 5"/>',
+  orbit: '<circle cx="12" cy="12" r="8"/><path d="M4 12C-6 28 31 5 21 7l-2 .4"/>',
+  refresh: '<path d="M20 10a8.3 8.3 0 0 0-14-4L3 9m0-5v5h5m-4 5a8.3 8.3 0 0 0 14 4l3-3m0 5v-5h-5"/>',
+  info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 16v-5m0-3.5v.1"/>',
+  close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  chart: '<path d="M3 4v16h18M6 14l5-6 4 4 6-7"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.2m4 0h.2"/>',
+  flame: '<path d="M13 2c1 6-5 7-3 11-2 0-3-2-3-4-7 9 2 15 8 12 6-2 7-10-2-19Z"/>',
+  layers: '<path d="m2 7 10-5 10 5-10 5-10-5Zm0 5 10 5 10-5M2 17l10 5 10-5"/>',
+  tools: '<path d="M21 5a6 6 0 0 1-7 8L6 21a2.2 2.2 0 0 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
+  pause: '<path stroke-width="4" d="M8 5v14m8-14v14"/>',
+  claude: Array.from({length: 14}, (_,i) => '<path transform="rotate(' + i*360/14 + ' 12 12)" stroke-width="2.3" d="M12 12V' + (i%3 ? 1.5 : 3) + '"/>').join(""),
+  codex: '<path stroke-width="2.2" d="m9 8 4 4-4 4m5 0h3"/><path d="m10 2-7 4v12l9 5 9-5V6l-9-5Z"/>',
+  antigravity: '<path d="M2 19C8 18 7 5 12 5s4 13 10 14" stroke-width="3.5"/>',
+  gemini: '<path fill="currentColor" d="M12 1C13 8 16 11 23 12 16 13 13 16 12 23 11 16 8 13 1 12 8 11 11 8 12 1Z"/>'
+};
+function icon(name, cls = "icon") {
+  return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name] || paths.grid}</svg>`;
+}
+document.querySelectorAll("[data-icon]").forEach(el => { el.outerHTML = icon(el.dataset.icon); });
+const brandIcon = name => icon(name === "Antigravity" ? "antigravity" : keyOf(name), "brand");
+const dot = color => `<i class="dot" style="background:${color}"></i>`;
+// ---- marca de cada proveedor (mismo color en anillo, gráfico y leyenda)
+function keyOf(name) {
+  const n = (name || "").toLowerCase();
+  if (n === "antigravity" || n === "gemini") return "gemini";
+  if (n.includes("antigravity")) return "antigravity-claude";
+  if (n.includes("claude") || n.includes("anthropic")) return "claude";
+  if (n.includes("codex") || n.includes("openai") || n.includes("gpt")) return "codex";
+  if (n.includes("gemini") || n.includes("google")) return "gemini";
+  if (n.includes("opencode")) return "opencode-go";
+  if (n.includes("glm") || n.includes("z.ai") || n.includes("zai")) return "glm";
+  return "";
+}
+function colorOf(name) {
+  const k = keyOf(name);
+  if (k === "antigravity-claude") return COLORS.claude;
+  return COLORS[k] || css("--accent");
+}
+function graphColorOf(name) {
+  const k = keyOf(name);
+  if (k === "opencode-go") return "#9a9cab";
+  if (k === "glm") return "#6c6f82";
+  if (!k) return css("--faint");
+  return colorOf(name);
+}
+function mix(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+  const [x, y] = [p(a), p(b)];
+  return "#" + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, "0")).join("");
+}
+function alpha(hex, a) {
+  const v = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+  return `rgba(${v.join(",")},${a})`;
+}
+
+// ---- ventanas de límite
+function slotOf(w) {
+  const l = (w.label || "").toLowerCase();
+  if (l === "monthly" || w.windowSeconds === 2592000) return "monthly";
+  if (l === "weekly" || l === "7 days" || w.windowSeconds === 604800) return "weekly";
+  if (l === "5 hours" || w.windowSeconds === 18000) return "short";
+  return null;
+}
+const SLOT = { short: "5 h", weekly: "Semana", monthly: "Mes" };
+function remainingOf(w) {
+  if (!w || typeof w.usedPercent !== "number" || !isFinite(w.usedPercent)) return null;
+  const remaining = Math.max(0, Math.min(100, 100 - w.usedPercent));
+  return remaining > 0 && remaining < 1 ? remaining : Math.round(remaining);
+}
+function formatQuota(rem) {
+  if (rem === null) return "—";
+  return rem > 0 && rem < 1 ? "&lt;1%" : rem + "%";
+}
+function compactReset(w) {
+  const target = new Date(w && w.resetsAt || "").getTime();
+  if (!isFinite(target)) return "—";
+  const minutes = Math.ceil((target - now) / 60000);
+  if (minutes <= 0) return "ahora";
+  if (minutes < 60) return minutes + " min";
+  if (minutes < 600) {
+    const m = minutes % 60;
+    return Math.floor(minutes / 60) + "h" + (m ? " " + m + "m" : "");
+  }
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return hours + " h";
+  const d = Math.floor(hours / 24), h = hours % 24;
+  return d + "d" + (h && d < 10 ? " " + h + "h" : "");
+}
+
+// Marca roja de "ritmo parejo": dónde debería estar el anillo si gastaras
+// el límite de forma uniforme. Ventanas largas se miden por días enteros.
+function paceOf(w) {
+  if (!w || !(w.windowSeconds > 0) || typeof w.resetsAt !== "string") return null;
+  const reset = new Date(w.resetsAt).getTime();
+  if (!(reset > now)) return null;
+  let horizon = now;
+  if (w.windowSeconds > 2 * 86400) { const m = new Date(now); m.setHours(0, 0, 0, 0); m.setDate(m.getDate() + 1); horizon = m.getTime(); }
+  return Math.max(0, Math.min(100, (reset - horizon) / (w.windowSeconds * 1000) * 100));
+}
+function tone(rem) {
+  if (rem === null) return css("--faint");
+  if (rem <= 10) return css("--critical");
+  if (rem <= 30) return css("--warn");
+  return null;
+}
+
+// ---- anillos SVG
+function arc(cx, r, th, remaining, pace, color) {
+  const c = 2 * Math.PI * r;
+  const len = remaining === null ? 0 : c * remaining / 100;
+  const cap = remaining !== null && (remaining >= 99.9 || remaining < 2) ? "butt" : "round";
+  let out = `<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="${th}"/>`;
+  if (len > 0) out += `<circle class="arc" cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${color}" stroke-width="${th}" stroke-linecap="${cap}" stroke-dasharray="${len} ${c}" transform="rotate(-90 ${cx} ${cx})"/>`;
+  if (pace !== null) out += `<rect x="${cx - 1.5}" y="${cx - r - (th + 5) / 2}" width="3" height="${th + 5}" rx="1.5" fill="${css("--critical")}" transform="rotate(${3.6 * pace} ${cx} ${cx})"/>`;
+  return out;
+}
+
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+function keyRow(w, i, color) {
+  const rem = remainingOf(w);
+  const label = SLOT[slotOf(w)] || w.slotLabel || w.label;
+  const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString("es-ES") : "Sin fecha de reinicio";
+  return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
+    <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
+    <span class="reset" title="${esc(time)}">${icon("clock")}${compactReset(w)}</span>`;
+}
+
+function tileHeading(p, subtitle, warning = false) {
+  return `<h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
+    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}</div>`;
+}
+
+// La app cuenta creaciones. Los segmentos suman el total de los últimos 30 días.
+function appTile(p) {
+  const kinds = [["image","Imágenes",COLORS.gemini], ["video","Vídeos",COLORS.claude], ["music","Música",css("--accent")]]
+    .map(([id,label,color]) => ({label, color, ...((p.stats || {})[id] || {})}));
+  const total = kinds.reduce((sum,k) => sum + (k.days30 || 0), 0);
+  let offset = 0;
+  const rings = kinds.map(k => {
+    const share = total ? (k.days30 || 0) * 100 / total : 0;
+    const ring = `<circle cx="56" cy="56" r="47" fill="none" stroke="${k.color}" stroke-width="10" pathLength="100"
+      stroke-dasharray="${Math.max(0, share - (share < 100 ? .9 : 0))} 100" stroke-dashoffset="-${offset}" transform="rotate(-90 56 56)"/>`;
+    offset += share;
+    return ring;
+  }).join("");
+  return `<article class="tile creations" style="--brand:${css("--accent")};--wash:${alpha(css("--accent"),.08)}">
+    ${tileHeading(p, p.limitReached ? "Límite alcanzado hoy" : "Creaciones · sin avisos", p.limitReached)}
+    <div class="ring"><svg viewBox="0 0 112 112" aria-hidden="true">${total ? rings : arc(56,47,10,0,null,COLORS.gemini)}</svg>
+      <span class="value">${compact(total)}</span><small>30 días</small></div>
+    <div class="keys"><span></span><small>Hoy</small><small>30 d</small><small>Total</small>
+      ${kinds.map(k => `<span class="slot">${dot(k.color)}${k.label}</span><span>${k.today || 0}</span><span>${k.days30 || 0}</span><span>${k.total || 0}</span>`).join("")}
+    </div></article>`;
+}
+
+function renderTiles() {
+  const providers = [...(data.providers || [])].sort((a,b) => rank(a) - rank(b));
+  const count = providers.length;
+  byId("welcome").hidden = count > 0;
+  byId("tiles").hidden = !count;
+  byId("tiles").style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1,count));
+  byId("tiles").innerHTML = providers.map(p => {
+    if (p.layout === "app") return appTile(p);
+    const brand = colorOf(p.name);
+    const shades = [brand, mix(brand, "#ffffff", .48), css("--dim")];
+    const windows = p.layout === "models" ? p.windows || [] :
+      [...(p.windows || [])].sort((a,b) => {
+        const order = {weekly:0,monthly:1,short:2};
+        return (order[slotOf(a)] ?? 3) - (order[slotOf(b)] ?? 3);
+      });
+    const paused = p.status === "paused";
+    const meta = [];
+    if (p.plan) meta.push("Plan " + (p.plan === "Free" ? "gratis" : p.plan));
+    if (p.offline) meta.push("Sin conectar");
+    else if (p.stale) meta.push("Últimos datos");
+    else if (p.cachedAt) meta.push("Caché");
+    else if (p.layout === "models") meta.push("Cuota diaria");
+    if (p.cachedAt) meta.push(ago(p.cachedAt));
+    const head = tileHeading(p, meta.join(" · ") || (windows.length ? "Cuota disponible" : "Sin cuota disponible"), p.stale || p.offline || p.cachedAt);
+    const style = `--brand:${brand};--wash:${alpha(brand, windows.length ? .085 : .03)}`;
+    if (!windows.length) {
+      return `<article class="tile inactive" style="${style}">${head}
+        <div class="ring">${icon(paused ? "pause" : "info")}<small>${paused ? "En pausa" : "Sin datos"}</small></div>
+        <div class="err">${esc(p.error || "No hay límites disponibles.")}</div></article>`;
+    }
+    const rem = remainingOf(windows[0]);
+    return `<article class="tile" style="${style}">${head}
+      <div class="ring">
+        <svg viewBox="0 0 112 112" aria-hidden="true">
+          ${arc(56,47,9,rem,paceOf(windows[0]),brand)}
+          ${windows[1] ? arc(56,35,5,remainingOf(windows[1]),paceOf(windows[1]),shades[1]) : ""}
+        </svg>
+        <span class="value${rem === 100 ? " full" : ""}" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
+        <small>restante</small>
+      </div>
+      <div class="keys">${windows.map((w,i) => keyRow(w,i,shades[i] || brand)).join("")}</div></article>`;
+  }).join("") || '<p class="empty">No se han encontrado cuotas en este equipo.</p>';
+}
+function ago(when) {
+  const m = Math.max(0, Math.round((now - new Date(when).getTime()) / 60000));
+  return !m ? "ahora" : m < 60 ? `hace ${m} min` : m < 1440 ? `hace ${Math.round(m / 60)} h` : `hace ${Math.round(m / 1440)} d`;
+}
+function familyColor(f) { return graphColorOf({ anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" }[f] || f); }
+
+function renderExtras() {
+  const models = data.models || [];
+  const top = models[0]?.tokens || 1;
+  byId("models").innerHTML = models.map(m => `<tr>
+    <td>${esc(m.model)}<small>${esc(m.tool)}</small>
+      <div class="track"><div style="width:${Math.max(1.5, 100 * m.tokens / top)}%;background:${familyColor(m.family)}"></div></div></td>
+    <td>${compact(m.tokens)}</td><td>${m.today ? compact(m.today) : "—"}</td>
+    <td>${moneySpan(m.unpriced && !m.cost30 ? null : m.cost30)}</td></tr>`).join("") ||
+    '<tr><td colspan="4">Sin datos de modelos</td></tr>';
+  byId("tools").innerHTML = (data.tools || []).map(t => `<tr>
+    <td><span class="tool">${dot(toolColor(t.tool))}${esc(t.tool)}</span></td>
+    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t.cost30)}</td>
+    </tr>`).join("") || '<tr><td colspan="5">Sin datos de herramientas</td></tr>';
+  const streak = data.streak || 0;
+  byId("streak").innerHTML = `<b>${streak} ${streak === 1 ? "día" : "días"}</b> de actividad consecutiva`;
+}
+
+const GROUP_COLORS = { "Gemini (Antigravity)": COLORS.gemini, "Claude (Antigravity)": COLORS.claude, "GPT (Antigravity)": COLORS.codex };
+const shortDate = d => d ? new Date(d + "T12:00:00").toLocaleDateString("es", { day: "numeric", month: "short", year: "2-digit" }) : "—";
+
+function toolColor(tool) {
+  if (tool.startsWith("Claude")) {
+    const names = (data.claudeAccounts || []).map(a => "Claude · " + (a.account ? a.name : "sin identificar"));
+    const i = Math.max(0, names.indexOf(tool));
+    return [COLORS.claude, "#ffc4a0", "#ce774f", "#9aa0b4"][tool.includes("sin identificar") ? 3 : Math.min(i, 2)];
+  }
+  if (tool.startsWith("Codex")) {
+    const names = (data.codexAccounts || []).map(a => "Codex · " + a.name);
+    return [COLORS.codex, "#a2edd8", "#4aaf90"][Math.min(Math.max(0, names.indexOf(tool)), 2)];
+  }
+  if (tool === "Antigravity") return COLORS.gemini;
+  if (tool === "Gemini CLI") return "#8fbcff";
+  return "#a4a8bd";
+}
+
+function renderProjects() {
+  const projects = data.projects || [];
+  const query = byId("query").value.trim().toLocaleLowerCase("es");
+  const sort = byId("sort").value;
+  const list = projects.filter(p => [p.name, ...p.models, ...p.tools.map(t => t.tool)]
+    .some(value => value.toLocaleLowerCase("es").includes(query)));
+  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") : b[sort] - a[sort]);
+  byId("projectCount").textContent = !projects.length ? "Sin proyectos en los últimos 30 días." :
+    !list.length ? "Sin coincidencias. Prueba con otro nombre." :
+    `${list.length} de ${projects.length} proyectos con más uso · Últimos 30 días`;
+  byId("projectTable").hidden = !list.length;
+  const top = projects[0]?.tokens || 1;
+  byId("projRows").innerHTML = list.map(p => `<tr>
+    <td class="p" title="${esc(p.path || "")}"><b>${esc(p.name)}</b><small>${esc(p.models.join(" · "))}</small>
+      <div class="seg" style="width:${Math.max(3, 100 * p.tokens / top)}%">${p.tools.map(t =>
+        `<div style="flex:${t.tokens};background:${toolColor(t.tool)}"></div>`).join("")}</div></td>
+    <td data-label="Hoy">${p.today ? compact(p.today) : "—"}</td>
+    <td data-label="30 días"><b>${compact(p.tokens)}</b></td><td data-label="Valor API">${moneySpan(p.cost30)}</td>
+    <td class="t">${p.tools.map(t => `${dot(toolColor(t.tool))}${esc(t.tool)} ${compact(t.tokens)}`).join("<br>")}</td>
+  </tr>`).join("");
+}
+
+function renderAccounts() {
+  const list = [...(data.claudeAccounts || []), ...(data.codexAccounts || [])];
+  const profiles = byId("profiles");
+  profiles.replaceChildren();
+  for (const {alias,provider} of data.profiles || []) {
+    const button = document.createElement("button");
+    button.textContent = tools[provider].name + " · " + alias;
+    button.onclick = () => {
+      byId("provider").value = provider;
+      byId("alias").value = alias;
+      profilePreview();
+      byId("connect").showModal();
+    };
+    profiles.append(button);
+  }
+  profiles.hidden = !profiles.childElementCount;
+  profiles.previousElementSibling.textContent = profiles.hidden ?
+    "Añade una cuenta secundaria sin salir de tu perfil principal." :
+    "Selecciona un perfil para abrirlo en su propia terminal.";
+  byId("accts").innerHTML = list.map(a => {
+    const stat = (period,tokens,cost) => `<div>${period}<b>${compact(tokens)}</b>${moneySpan(cost)}</div>`;
+    return `<article class="box acct" style="--brand:${colorOf(a.service)}">
+      <h2 class="name who">${brandIcon(a.service)}${esc(a.service)} · ${esc(a.account ? a.name : "Sin identificar")}</h2>
+      <div class="sub">${a.account ? (a.plan ? "Plan " + esc(a.plan) : "Tokens y valor de API") : "Sesiones sin cuenta registrada"}</div>
+      <div class="nums">${stat("Hoy",a.today,a.costToday)}${stat("30 días",a.days30,a.cost30)}${stat("Histórico",a.total,a.cost)}</div>
+      ${a.images ? `<div class="meta">Imágenes generadas · <b>${a.images.total}</b> en total · ${a.images.days30} en 30 días</div>` : ""}
+      <div class="meta">Desde ${shortDate(a.first)} · Último uso ${shortDate(a.last)}<br>
+        ${a.models.map(m => `${esc(m.model)} <b>${compact(m.tokens)}</b>`).join(" · ")}</div>
+    </article>`;
+  }).join("") || '<p class="empty">El historial aparecerá cuando uses Claude Code o Codex en este equipo.</p>';
+}
+
+function renderAntigravity() {
+  const ag = data.antigravity;
+  const empty = !ag?.models?.length;
+  byId("agBox").hidden = empty;
+  byId("noAg").hidden = !empty;
+  if (empty) { byId("agSince").textContent = ""; return; }
+  byId("agSince").textContent = `desde ${shortDate(ag.since)} · ${compact(ag.total)} en total`;
+  const top = ag.models[0].total || 1;
+  const cell = (v,label) => `<td data-label="${label}">${v ? compact(v) : "—"}</td>`;
+  byId("agRows").innerHTML = ag.models.map(m => `<tr>
+      <td class="m">${esc(m.name)}${m.efforts.length ? `<small>${m.efforts.map(esc).join(" · ")}</small>` : ""}
+        <div class="track"><div style="width:${Math.max(1.5, 100 * m.total / top)}%;background:${GROUP_COLORS[m.group] || COLORS.gemini}"></div></div></td>
+      ${cell(m.today,"Hoy")}${cell(m.days30,"30 días")}<td data-label="Histórico"><b>${compact(m.total)}</b></td><td data-label="Valor API">${moneySpan(m.unpriced && !m.cost ? null : m.cost)}</td><td data-label="Último uso">${shortDate(m.last)}</td></tr>`).join("");
+  const peak = Math.max(...ag.months.map(m => m.total), 1);
+  byId("agMonths").innerHTML = ag.months.map(m => {
+    const segs = Object.entries(m.groups).map(([g, v]) =>
+      `<div style="flex:${v};background:${GROUP_COLORS[g] || "#888"}"></div>`).join("");
+    const label = new Date(m.month + "-15T12:00:00").toLocaleDateString("es", { month: "short", year: "2-digit" });
+    return `<div class="col" title="${compact(m.total)} tokens · ${money(m.cost)}"><span class="v">${compact(m.total)}</span>
+      <div class="bar" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span></div>`;
+  }).join("");
+  const best = ag.months.reduce((a, b) => (!a || b.total > a.total ? b : a), null);
+  const media = ag.media || {};
+  const stat = (label, m, empty) => {
+    if (!m || !m.total) return `<div class="stat"><div class="k">${label}</div><div class="n" style="color:var(--faint)">0</div><div class="d">${empty}</div></div>`;
+    return `<div class="stat"><div class="k">${label}</div><div class="n">${m.total}</div>
+      <div class="d">hoy ${m.today} · 30 días ${m.days30}<br>última: ${shortDate(m.last)}<br>${m.models.map(x => `${esc(x.name)} (${x.count})`).join("<br>")}</div></div>`;
+  };
+  byId("agMedia").innerHTML = stat("IMÁGENES", media.image, "Ninguna generada") + stat("VÍDEOS", media.video, "Ninguno generado");
+  const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString("es", {month:"long",year:"numeric"}) : "";
+  byId("agTotal").innerHTML = `Valor estimado de API · <b>${money(ag.cost)}</b><br>` +
+    (best ? `Mes con más uso · <b>${bestMonth}</b> (${compact(best.total)})<br>` : "") +
+    (ag.total ? `Modelo más usado · <b>${esc(ag.models[0].name)}</b> (${Math.round(100 * ag.models[0].total / ag.total)} %)` : "");
+}
+
+function rank(p) {
+  const n = (p.name || "").toLowerCase();
+  const i = ORDER.indexOf(n);
+  if (i >= 0) return i;
+  const pause = p.status === "paused" ? 0.3 : 0;
+  if (n.startsWith("claude") && !n.includes("antigravity")) return 0.5 + pause;
+  if (n.startsWith("codex")) return 1.5 + pause;
+  return ORDER.length;
+}
+
+// ---- gráfico de tokens
+const integer = new Intl.NumberFormat("es-ES", {useGrouping:"always", maximumFractionDigits:0});
+const decimal = new Intl.NumberFormat("es-ES", {maximumFractionDigits:1});
+const prices = new Map();
+function compact(v) {
+  if (v >= 1e9) return integer.format(v / 1e6) + " M";
+  const [scale, unit] = v >= 1e6 ? [1e6," M"] : v >= 1e3 ? [1e3," k"] : [1,""];
+  return (scale === 1 ? integer : decimal).format(v / scale) + unit;
+}
+// ---- moneda: los costes llegan en USD; se muestran en € o $ según el botón
+let currency = "EUR", currencyChosen = false;
+try { if (localStorage.getItem("aiusage.currency") === "USD") currency = "USD"; } catch { /* Sin almacenamiento local. */ }
+function money(usd) {
+  if (usd === null || usd === undefined || !isFinite(usd)) return "—";
+  const rate = currency === "EUR" ? ((data && data.cost && data.cost.usdEur) || 0.92) : 1;
+  const v = usd * rate;
+  const digits = v >= 100 ? 0 : v >= 1 ? 2 : v > 0 ? 3 : 0;
+  const key = currency + digits;
+  if (!prices.has(key)) {
+    prices.set(key, new Intl.NumberFormat(currency === "EUR" ? "es-ES" : "en-US", {
+      style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }));
+  }
+  return prices.get(key).format(v);
+}
+const moneySpan = usd => `<span class="money">${money(usd)}</span>`;
+const dateKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+
+function chartData(spend) {
+  const series = spend.providers.filter(p => p.tokens > 0).sort((a, b) => b.tokens - a.tokens)
+    .map(p => ({ id: p.provider, label: p.label }));
+  const byDate = Object.fromEntries(spend.days.map(d => [d.date, d]));
+  const days = []; let total = 0, peak = 0;
+  for (let i = period-1; i >= 0; i--) {
+    const d = new Date(data.refreshedAt); d.setDate(d.getDate() - i);
+    const key = dateKey(d);
+    const values = series.map(s => {
+      const slice = ((byDate[key] || {}).providers || []).find(x => x.provider === s.id);
+      return slice ? Math.max(0, slice.tokens) : 0;
+    });
+    const sum = values.reduce((a, b) => a + b, 0);
+    total += sum; peak = Math.max(peak, sum);
+    days.push({ key, values, total: sum });
+  }
+  return { series, days, total, peak };
+}
+
+// Curva suave (monótona) que no se pasa de los puntos.
+function smooth(points) {
+  if (points.length < 2) return "";
+  let d = `M${points[0][0]},${points[0][1]}`;
+  for (let i = 0; i < points.length - 1; i++) {
+    const [x0, y0] = points[i], [x1, y1] = points[i + 1];
+    const mx = (x0 + x1) / 2;
+    d += ` C${mx},${y0} ${mx},${y1} ${x1},${y1}`;
+  }
+  return d;
+}
+
+let period = 30;
+let chart;
+let selectedDay = null;
+const plot = byId("plot");
+
+function renderChart() {
+  const c = chart = chartData(data.spend || {providers: [], days: []});
+  const costs = data.cost || {};
+  const estimate = costs.byDay ? c.days.reduce((sum,d) => sum + (costs.byDay[d.key] || 0), 0)
+    : period === 30 ? costs.cost30 : null;
+  byId("total").textContent = compact(c.total);
+  byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
+  byId("value").textContent = money(estimate);
+  byId("legend").innerHTML = c.series.map(s => `<span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>`).join("");
+  const today = c.days[c.days.length-1];
+  byId("todayBig").textContent = compact(today.total);
+  byId("todayBig").title = today.total.toLocaleString("es-ES") + " tokens";
+  byId("todayCost").textContent = money(costs.today);
+  byId("todayBar").innerHTML = c.series.map((s,i) => today.values[i] ?
+    `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
+  byId("todayParts").innerHTML = c.series.map((s,i) => `<div class="part">
+    <span>${dot(graphColorOf(s.label))}${esc(s.label)}</span><b>${compact(today.values[i])}</b></div>`).join("") ||
+    '<p class="muted">Sin actividad registrada hoy.</p>';
+  plot.hidden = !c.peak;
+  byId("noTokens").hidden = !!c.peak;
+  byId("noTokens").textContent = `Sin tokens en los últimos ${period} días`;
+  if (!c.peak) { hideDay(); return; }
+
+  // Escala en cuatro intervalos redondos, común a todas las capas apiladas.
+  const unit = 10 ** Math.floor(Math.log10(c.peak / 4));
+  const max = 4 * Math.ceil(c.peak / (4 * unit)) * unit;
+  const x = i => 1000 * i / (period - 1);
+  const y = v => 150 * (1 - v / max);
+  let grid = "", axes = "";
+  for (let i=0; i<=4; i++) {
+    grid += `<path d="M0 ${i*37.5}H1000" stroke="#363a49" stroke-dasharray="${i===4 ? "none" : "4 5"}"/>`;
+    axes += `<span class="axis y" style="top:${i*25}%">${compact(max * (4-i)/4)}</span>`;
+  }
+  for (let n=0; n<=6; n++) {
+    const i = Math.round(n * (period - 1) / 6);
+    const date = new Date(c.days[i].key + "T12:00:00");
+    const label = n === 6 ? "Hoy" : date.toLocaleDateString("es-ES",{day:"numeric",month:"short"});
+    axes += `<span class="axis x${n%2 ? " minor" : ""}" style="left:${x(i)/10}%">${label}</span>`;
+  }
+  byId("axes").innerHTML = axes;
+  const base = c.days.map(() => 0);
+  const layers = [];
+  for (let si = c.series.length-1; si >= 0; si--) {
+    const color = graphColorOf(c.series[si].label);
+    const lower = base.map((v,i) => [x(i),y(v)]);
+    c.days.forEach((d,i) => { base[i] += d.values[si]; });
+    const upper = smooth(base.map((v,i) => [x(i),y(v)]));
+    const area = upper + " L" + smooth(lower.reverse()).slice(1) + " Z";
+    layers.push(`<defs><linearGradient id="fill${si}" x2="0" y2="1">
+      <stop stop-color="${color}" stop-opacity=".68"/><stop offset="1" stop-color="${color}" stop-opacity=".16"/>
+      </linearGradient></defs><path d="${area}" fill="url(#fill${si})"/>
+      <path d="${upper}" fill="none" stroke="${color}" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`);
+  }
+  byId("chart").innerHTML = grid + layers.reverse().join("");
+  plot.setAttribute("aria-valuemax", period);
+  showDay(selectedDay ?? period-1, selectedDay !== null);
+}
+
+function showDay(index, visible = true) {
+  if (!chart?.peak) return;
+  const i = Math.max(0, Math.min(period-1, index));
+  const d = chart.days[i];
+  const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES", {weekday:"long",day:"numeric",month:"short"});
+  const value = money(data.cost?.byDay?.[d.key] ?? (d.total ? null : 0));
+  const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString("es-ES")}));
+  plot.setAttribute("aria-valuenow", i+1);
+  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", value, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
+  if (!visible) return;
+  selectedDay = i;
+  const tip = byId("tooltip");
+  tip.hidden = byId("cursor").hidden = false;
+  tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString("es-ES")} tokens <span class="money">${value}</span></div>` +
+    parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("");
+  const x = i * plot.clientWidth / (period-1);
+  byId("cursor").style.left = x + "px";
+  tip.style.left = Math.max(-35, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
+    plot.clientWidth-tip.offsetWidth)) + "px";
+}
+function hideDay() {
+  selectedDay = null;
+  byId("tooltip").hidden = byId("cursor").hidden = true;
+}
+
+for (const event of ["pointermove","pointerdown"]) plot.addEventListener(event, e => {
+  const rect = plot.getBoundingClientRect();
+  const day = Math.round((e.clientX-rect.left) / rect.width * (period-1));
+  if (day !== selectedDay) showDay(day);
+});
+plot.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") hideDay(); });
+document.addEventListener("pointerdown", e => { if (!plot.contains(e.target)) hideDay(); });
+plot.addEventListener("focus", () => showDay(selectedDay ?? period-1));
+plot.addEventListener("blur", hideDay);
+window.addEventListener("resize", hideDay);
+plot.addEventListener("keydown", e => {
+  const i = selectedDay ?? period-1;
+  const keys = { ArrowLeft:i-1, ArrowDown:i-1, ArrowRight:i+1, ArrowUp:i+1, Home:0, End:period-1 };
+  if (e.key === "Escape") hideDay();
+  if (Number.isInteger(keys[e.key])) { e.preventDefault(); showDay(keys[e.key]); }
+});
+function renderPrices(costs) {
+  byId("unpriced").textContent = costs.unpricedTokens ? `${compact(costs.unpricedTokens)} tokens sin precio en 30 días.` : "";
+  byId("costNote").textContent = `Precios de LiteLLM (${costs.pricesDate || "sin fecha"}) · 1 $ = ${(costs.usdEur || .92).toLocaleString("es-ES", { maximumFractionDigits: 4 })} € (${costs.fxDate || "copia guardada"}).` +
+    (costs.unpricedTokens ? ` Se excluyen del valor ${compact(costs.unpricedTokens)} tokens sin precio conocido en los últimos 30 días.` : "");
+}
+
+// Cada vista conserva su última versión. Un refresco de la hora no debe rehacer las tablas.
+let view = "resumen";
+const rendered = new Map();
+function changed(part, ...inputs) {
+  const key = JSON.stringify(inputs);
+  if (rendered.get(part) === key) return;
+  try {
+    part();
+    rendered.set(part, key);
+  } catch (error) {
+    console.error("Error al mostrar la sección", part.name, error);
+  }
+}
+
+function renderView() {
+  if (!data) return;
+  const {cost, providers, spend, models, tools, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
+  const rate = cost?.usdEur;
+  const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
+  if (view === "resumen") {
+    changed(renderTiles, providers, Math.floor(now / 30000));
+    changed(renderChart, spend, cost, currency, period, dateKey(new Date(data.refreshedAt)));
+    changed(renderExtras, models, tools, streak, accounts, currency, rate);
+  } else if (view === "proyectos") {
+    changed(renderProjects, projects, accounts, currency, rate, byId("query").value, byId("sort").value);
+  } else if (view === "cuentas") {
+    changed(renderAccounts, claudeAccounts, codexAccounts, currency, rate, data.profiles);
+  } else {
+    changed(renderAntigravity, antigravity, currency, rate);
+  }
+}
+
+function render() {
+  if (!data) return;
+  renderPrices(data.cost || {});
+  renderView();
+  const time = new Date(data.refreshedAt);
+  byId("stamp").textContent = isFinite(time) ? time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}) : "—";
+  byId("status").title = "Última actualización · " + time.toLocaleString("es-ES");
+}
+
+const tools = {
+  claude: {name:"Claude",env:"CLAUDE_CONFIG_DIR",folder:".claude-",login:"claude auth login --claudeai",use:"claude"},
+  codex: {name:"Codex",env:"CODEX_HOME",folder:".codex-",login:"codex login",use:"codex"},
+  gemini: {name:"Gemini CLI",env:"GEMINI_CLI_HOME",folder:".chostoken-",login:"gemini",use:"gemini"}
+};
+function selectedProfile() {
+  const provider = byId("provider").value;
+  const alias = byId("alias").value.trim().toLowerCase();
+  const valid = /^[a-z0-9][a-z0-9_-]{0,23}$/.test(alias);
+  const known = data?.profiles?.some(p => p.alias === alias && p.provider === provider);
+  return {provider,alias,valid,known};
+}
+function profilePreview() {
+  const {provider,alias,valid,known} = selectedProfile();
+  const t = tools[provider];
+  const folder = t.folder + (valid ? alias : "trabajo");
+  const run = known ? t.use : t.login;
+  const windows = data?.platform === "Windows";
+  byId("command").textContent = windows ?
+    `$env:${t.env} = Join-Path $HOME '${folder}'\nNew-Item -ItemType Directory -Force $env:${t.env} | Out-Null\n${run}` :
+    `(export ${t.env}="$HOME/${folder}" && mkdir -p "$${t.env}" && ${run})`;
+  byId("manual").querySelector("summary").textContent = (known ? "Usar este perfil en " : "Configurar desde ") + (windows ? "PowerShell" : "la terminal");
+  byId("manual").open = data?.platform === "Linux";
+  byId("launch").disabled = !valid;
+  byId("launch").hidden = data?.platform === "Linux";
+  byId("launch").textContent = known ? "Abrir perfil" : "1 · Abrir terminal";
+  byId("connectTitle").textContent = known ? t.name + " · " + alias : "Añadir cuenta";
+  byId("check").disabled = byId("copy").disabled = !valid;
+  byId("check").textContent = known || data?.platform === "Linux" ? "Comprobar" : "2 · Comprobar";
+  byId("feedback").textContent = known ? "Perfil detectado. La cuota se muestra en Resumen cuando el servicio la facilita." :
+    !valid && alias ? "Empieza con una letra o un número y evita espacios y símbolos." : "";
+}
+byId("alias").oninput = byId("provider").onchange = profilePreview;
+byId("launch").onclick = async () => {
+  const {provider,alias,valid,known} = selectedProfile();
+  if (!valid) return;
+  byId("launch").disabled = true;
+  try {
+    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
+    if (!result.ok) throw new Error();
+    byId("feedback").textContent = (await result.json()).message;
+  } catch {
+    byId("feedback").textContent = "No se pudo iniciar el asistente. Usa el comando manual.";
+    byId("manual").open = true;
+  } finally {
+    byId("launch").disabled = !selectedProfile().valid;
+  }
+};
+byId("copy").onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(byId("command").textContent);
+    byId("feedback").textContent = "Comando copiado.";
+  } catch {
+    const range = document.createRange();
+    range.selectNodeContents(byId("command"));
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    byId("feedback").textContent = "Copia el texto seleccionado.";
+  }
+};
+byId("check").onclick = async () => {
+  byId("check").disabled = true;
+  byId("feedback").textContent = "Buscando perfiles…";
+  const updated = await load(true);
+  profilePreview();
+  if (!updated) byId("feedback").textContent = "No se pudo actualizar. Vuelve a intentarlo.";
+  else if (!selectedProfile().known) byId("feedback").textContent = "Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.";
+};
+let currentLoad;
+async function load(force, wait = Boolean(data)) {
+  if (currentLoad) {
+    if (!force) return currentLoad;
+    await currentLoad;
+  }
+  currentLoad = readUsage(force, wait);
+  try { return await currentLoad; } finally { currentLoad = null; }
+}
+async function readUsage(force, wait) {
+  const button = byId("refresh");
+  button.disabled = force;
+  button.setAttribute("aria-busy","true");
+  try {
+    const query = force ? "?refresh=1" : wait ? "?wait=1" : "";
+    const request = q => fetch("/api/usage" + q, {cache:"no-store",headers:{"X-ChosToken":"1"}});
+    let res = await request(query);
+    while (res.status === 202) {
+      byId("loading").textContent = "Leyendo tus registros y consultando cuotas…";
+      await new Promise(resolve => setTimeout(resolve, 600));
+      res = await request("?wait=1");
+    }
+    if (!res.ok) throw new Error("No se pudieron leer los datos");
+    const fresh = await res.json();
+    if (!fresh.refreshedAt) throw new Error("Datos incompletos");
+    data = fresh;
+    now = Date.now();
+    byId("content").hidden = false;
+    if (panelOpen && !document.hidden) render();
+    byId("error").hidden = true;
+    byId("status").classList.remove("problem");
+    // Al abrir se ve primero la copia inmediata y, si es antigua, se espera al cálculo en curso.
+    if (!wait && !force && panelOpen && !document.hidden && now - Date.parse(data.refreshedAt) > 45000) {
+      setTimeout(() => load(false, true), 0);
+    }
+    return true;
+  } catch {
+    byId("error").textContent = data ? "No se pudo actualizar. Se conservan los últimos datos. Vuelve a pulsar Actualizar." :
+      "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.";
+    byId("error").hidden = false;
+    byId("status").classList.add("problem");
+  } finally {
+    byId("loading").hidden = true;
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+  }
+}
+
+function navigate() {
+  const links = [...document.querySelectorAll("nav a")];
+  const active = links.find(a => a.hash === location.hash) || links[0];
+  links.forEach(a => a === active ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
+  document.querySelectorAll("[data-view]").forEach(el => { el.hidden = "#" + el.dataset.view !== active.hash; });
+  view = active.hash.slice(1);
+  hideDay();
+  now = Date.now();
+  renderView();
+  window.scrollTo(0,0);
+}
+function markButtons(key,value) {
+  document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute("aria-pressed",b.dataset[key] === String(value)));
+}
+window.addEventListener("hashchange", navigate);
+byId("refresh").addEventListener("click", () => load(true));
+byId("query").addEventListener("input", renderView);
+byId("sort").addEventListener("change", renderView);
+document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
+  currencyChosen = true;
+  currency = b.dataset.currency;
+  fetch("/api/currency", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+    body:JSON.stringify({currency}),keepalive:true}).catch(() => {});
+  try { localStorage.setItem("aiusage.currency", currency); } catch { /* Preferencia solo para esta ventana. */ }
+  markButtons("currency", currency);
+  render();
+}));
+document.querySelectorAll("[data-days]").forEach(b => b.addEventListener("click", () => {
+  period = Number(b.dataset.days);
+  markButtons("days",period);
+  hideDay();
+  renderView();
+}));
+document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
+  if (b.dataset.dialog === "connect") {
+    byId("alias").value = "";
+    profilePreview();
+  }
+  byId(b.dataset.dialog).showModal();
+}));
+document.querySelectorAll("dialog").forEach(d => {
+  d.querySelector("button").addEventListener("click", () => d.close());
+  d.addEventListener("click", e => { if (e.target === d) d.close(); });
+});
+let panelOpen = true;
+let pollTimer, clockTimer;
+function setPanelOpen(open) {
+  panelOpen = open;
+  clearInterval(pollTimer);
+  clearInterval(clockTimer);
+  if (!open || document.hidden) {
+    // Solo la ventana independiente mantiene vivo el servidor con cierre automático.
+    if (!document.documentElement.classList.contains("embed")) {
+      pollTimer = setInterval(() => fetch("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
+    }
+    return;
+  }
+  now = Date.now();
+  render();
+  load(false);
+  pollTimer = setInterval(() => load(false), 60000);
+  clockTimer = setInterval(() => {
+    now = Date.now();
+    if (data && view === "resumen") changed(renderTiles, data.providers, Math.floor(now / 30000));
+  }, 30000);
+}
+document.addEventListener("visibilitychange", () => setPanelOpen(panelOpen));
+navigate();
+markButtons("currency",currency);
+setPanelOpen(true);
+// Los contenedores nativos usan un puerto nuevo en cada arranque.
+fetch("/api/currency", {cache:"no-store"}).then(r => r.json()).then(saved => {
+  if (!currencyChosen && ["USD","EUR"].includes(saved) && saved !== currency) {
+    currency = saved;
+    markButtons("currency", currency);
+    render();
+  }
+}).catch(() => {});
+</script>
+</body>
+</html>
