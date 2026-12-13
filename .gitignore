@@ -1,0 +1,16 @@
+# Generado al usar el panel
+.cache/
+.window-profile/
+.ai-usage-state.json
+__pycache__/
+.build-icon/
+
+# Se crea con ./crear-app-mac.sh
+AI Usage.app/
+
+.DS_Store
+*.zip
+ChosToken.app/
+dist/
+nombres.json
+conectar-*.command
