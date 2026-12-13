@@ -1,29 +1,89 @@
 # ChosToken
 
-Hice ChosToken para ver de un vistazo cuánto me queda de Codex, Claude Code y Gemini sin tener que ir mirando herramienta por herramienta. También te dice cuándo se reinicia el límite y en qué proyectos se te van más tokens.
+**Controla el consumo de tus IA desde un mismo sitio.**
 
-[Descargar ChosToken 1.0 para Mac y Windows](../../releases/tag/v1.0)
+Creé ChosToken porque utilizo varias herramientas de inteligencia artificial para desarrollar mis proyectos y quería saber cuánto estaba consumiendo sin tener que entrar en cada una por separado.
 
-## Qué puedes ver
+La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos tokens he gastado, cuándo se reinician los límites y en qué proyectos estoy consumiendo más. También quería hacerme una idea de cuánto dinero equivaldría todo ese consumo si utilizara las API.
 
-- Cuota que te queda y cuándo se reinicia, según lo que informe cada herramienta.
-- Tokens de los últimos 7 o 30 días, con desglose por herramienta, modelo y proyecto.
-- Cuánto costarían esos tokens por API en euros o dólares. Es una estimación del precio de API.
-- Varias cuentas de Codex, Claude Code y Gemini CLI desde el mismo panel. También recoge datos de Antigravity y de la app de Gemini en Mac cuando los encuentra en el equipo.
+[**Descargar ChosToken 1.0 para Mac y Windows**](../../releases/tag/v1.0)
 
-## Cómo lo abro
+## ¿Qué puedes hacer con ChosToken?
 
-Descarga `ChosToken-1.0.zip` y descomprímelo entero. Las dos apps traen Python incluido.
+- **Consultar tus límites:** ver el porcentaje de uso que te queda y cuándo se reinicia, según los datos que proporciona cada herramienta.
+- **Controlar tus tokens:** consultar el consumo de los últimos 7 o 30 días y ver cómo se reparte entre herramientas, modelos y proyectos.
+- **Calcular el valor de tu consumo:** saber cuánto costarían los tokens utilizados a precio de API, tanto en euros como en dólares.
+- **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel.
+- **Comparar proyectos:** descubrir cuáles consumen más tokens y cuáles tendrían un mayor coste de API.
 
-- **Mac.** Mueve `macOS/ChosToken.app` a Aplicaciones, ábrela y pulsa el icono **CT** de la barra de menús. El paquete es para macOS 12 o superior y lleva firma local sin notarizar.
-- **Windows.** Abre `Windows/ChosToken.exe` y deja los demás archivos en esa misma carpeta. El paquete es para Windows 10 y 11 de 64 bits, con .NET Framework 4.8 y WebView2 para el panel integrado. El ejecutable va sin firma comercial y queda pendiente probarlo en un Windows real.
+El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción.
 
-Si quieres lanzarlo desde el código, sirve en Mac, Windows y Linux con Python 3.9 o superior.
+## Herramientas compatibles
+
+| Herramienta | Qué puedes consultar |
+| --- | --- |
+| Codex | Cuotas, tokens, modelos, proyectos y varias cuentas. |
+| Claude Code | Cuotas, tokens, modelos, proyectos y varias cuentas. |
+| Gemini CLI | Cuotas, consumo y perfiles de distintas cuentas. |
+| Antigravity | Datos de uso, modelos y creaciones que se puedan identificar en el equipo. |
+| Gemini para macOS | Creaciones identificables, como imágenes descargadas, vídeos y música. |
+
+Antigravity y la aplicación de Gemini para Mac se detectan automáticamente cuando hay registros compatibles en el equipo. Los datos disponibles dependen de cada herramienta y de sus registros.
+
+## Descarga e instalación
+
+Descarga [ChosToken-1.0.zip](../../releases/tag/v1.0) y descomprime el archivo completo. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
+
+### macOS
+
+1. Mueve `macOS/ChosToken.app` a la carpeta Aplicaciones.
+2. Abre ChosToken.
+3. Pulsa el icono **CT** que aparece en la barra de menús para consultar el panel.
+
+Compatible con Mac Intel y Apple Silicon a partir de macOS 12. La aplicación tiene firma local, pero no está notarizada por Apple, por lo que macOS puede mostrar un aviso o bloquear su apertura según la configuración del equipo.
+
+### Windows
+
+1. Abre la carpeta `Windows` que viene dentro del ZIP.
+2. Ejecuta `ChosToken.exe` sin separar el resto de archivos de la carpeta.
+3. Utiliza el icono del área de notificación para volver a abrir el panel.
+
+Compatible en principio con Windows 10 y 11 de 64 bits. Requiere .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime.
+
+**Importante:** esta versión se ha compilado desde macOS y todavía está pendiente de probarse en un equipo Windows real. El ejecutable no tiene firma comercial y Windows puede mostrar un aviso.
+
+### Ejecutar desde el código
+
+Si prefieres utilizar directamente el código fuente, puedes hacerlo desde macOS, Windows o Linux con Python 3.9 o superior.
+
+Desde la carpeta que contiene `ai_usage.py`, ejecuta:
 
 ```bash
 python3 ai_usage.py --no-open
 ```
 
-Abre `http://127.0.0.1:8787/` o el enlace que te diga la terminal. Si quieres meter otra cuenta, entra en **Cuentas → Añadir cuenta** y termina el inicio de sesión en la herramienta oficial.
+En Windows puedes utilizar `py -3 ai_usage.py --no-open` si lo necesitas.
 
-El panel va en local. ChosToken lee los registros que ya tienes en el equipo y consulta a los proveedores para actualizar las cuotas. Los pasos de instalación, perfiles y compilación están en el [LEEME](LEEME.md).
+Abre [http://127.0.0.1:8787/](http://127.0.0.1:8787/) o la dirección que aparezca en la terminal.
+
+## ¿Cómo añado otra cuenta?
+
+Desde el propio panel, entra en **Cuentas → Añadir cuenta**, selecciona la herramienta que quieres conectar y sigue los pasos para iniciar sesión desde su herramienta oficial.
+
+Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil para distinguir tus cuentas personales o de trabajo sin tener que mezclar sus datos.
+
+## ¿Dónde se guardan mis datos?
+
+ChosToken funciona en local. Lee los registros de uso que ya existen en tu ordenador y consulta a los proveedores por Internet para actualizar las cuotas. También realiza consultas para obtener precios de API y tipos de cambio.
+
+Los límites de uso pueden incluir lo que hayas consumido desde otros dispositivos, pero las estadísticas de tokens y proyectos se basan en los registros de este equipo.
+
+Los inicios de sesión se gestionan desde las herramientas oficiales. ChosToken no guarda las credenciales de los proveedores.
+
+## Sobre el proyecto
+
+Esta es la primera versión de ChosToken. Nació de una necesidad que tenía al trabajar con distintas IA y quiero compartirla por si también le resulta útil a alguien que las utiliza a diario.
+
+Si encuentras algún fallo o tienes alguna idea para mejorar la aplicación, puedes dejarla en [Issues](../../issues).
+
+Para consultar los requisitos, la configuración de cuentas y los pasos de compilación con más detalle, tienes toda la información en el [LEEME](LEEME.md).
