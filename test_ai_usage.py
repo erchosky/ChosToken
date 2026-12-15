@@ -24,7 +24,8 @@ class Rendimiento(unittest.TestCase):
                              CACHE_FILE=self.root / "cache" / "prueba.pickle", CACHES={},
                              SNAPSHOT={"body": None, "bar": None, "at": 0.0},
                              _last_cache_write=0.0, _known_names={}, _codex_memo=app.LastResult(),
-                             PRICES=dict(app.PRICES), _rate_memo={})
+                             PRICES=dict(app.PRICES), _rate_memo={}, _timeline=None, _renewals={}, _quota_history={}, _quota_saved_at=0.0,
+                             _claude_memo=app.LastResult())
         env.start()
         self.addCleanup(env.stop)
 
@@ -125,7 +126,7 @@ class Rendimiento(unittest.TestCase):
         log.write_text(line(1) * 2)
         parsed = app.parse_claude_file(log)
         self.assertEqual(len(parsed), 1)
-        self.assertEqual(app.cost_of("claude", next(iter(parsed.values()))[-1]), 192.5)
+        self.assertEqual(app.cost_of("claude", next(iter(parsed.values()))[6]), 192.5)
         with log.open("a") as out:
             out.write(line(2))
         with patch.object(app.json, "loads", wraps=json.loads) as loads:
@@ -157,7 +158,8 @@ class Rendimiento(unittest.TestCase):
                      for i, day in enumerate(days)]
         summary = app.usage_summary([registros])
         self.assertEqual(summary["streak"], 50)
-        self.assertEqual(len(summary["spend"]["days"]), 30)
+        # El gráfico recibe todo el historial diario (7, 30, 90 días o todo); los totales siguen siendo de 30.
+        self.assertEqual(len(summary["spend"]["days"]), 50)
         self.assertEqual(len(set(p["name"] for p in summary["projects"])), 2)
 
     def test_estado_ilegible(self):
@@ -276,6 +278,661 @@ class Rendimiento(unittest.TestCase):
             with app.urllib.request.urlopen(request, timeout=1) as res:
                 self.assertEqual(res.read(), b"[]")
             refresh.assert_called_with(True)
+
+    def test_perfiles_pendientes_y_windows(self):
+        with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
+                patch.object(app.subprocess, "Popen") as popen:
+            msg = app.start_profile("gemini", "trabajo")
+            self.assertIn("No se encontró Gemini CLI", msg)
+            self.assertFalse((self.root / ".chostoken-trabajo").exists())
+            popen.assert_not_called()
+
+        # Carpeta creada a medias (sin oauth_creds.json): permite reintentar y descartar.
+        incomplete = self.root / ".chostoken-trabajo"
+        incomplete.mkdir()
+        self.assertEqual(app.configured_profiles(), [])
+        self.assertEqual(app.pending_profiles(), [{"provider": "gemini", "alias": "trabajo"}])
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.object(app, "find_profile_cli", return_value=r"C:\npm\gemini.cmd"), \
+                patch.object(app.subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True), \
+                patch.object(app.subprocess, "Popen") as popen:
+            msg = app.start_profile("gemini", "trabajo")
+            self.assertIn("Reintentando", msg)
+            self.assertEqual(popen.call_count, 1)
+
+        msg = app.start_profile("gemini", "trabajo", mode="delete")
+        self.assertIn("descartado", msg)
+        self.assertFalse(incomplete.exists())
+
+        # Un perfil ya autenticado nunca se borra con mode="delete".
+        ready = self.root / ".chostoken-bueno" / ".gemini" / "oauth_creds.json"
+        ready.parent.mkdir(parents=True)
+        ready.write_text(json.dumps({"access_token": "tok"}), encoding="utf-8")
+        msg = app.start_profile("gemini", "bueno", mode="delete")
+        self.assertIn("sin sesión", msg)
+        self.assertTrue(ready.exists())
+
+        # Si falla al abrir la terminal en un perfil recién creado, no deja carpeta vacía.
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.object(app, "find_profile_cli", return_value=r"C:\npm\gemini.cmd"), \
+                patch.object(app.subprocess, "CREATE_NEW_CONSOLE", 0x10, create=True), \
+                patch.object(app.subprocess, "Popen", side_effect=OSError("fallo")):
+            with self.assertRaises(OSError):
+                app.start_profile("gemini", "limpio")
+            self.assertFalse((self.root / ".chostoken-limpio").exists())
+
+    def test_rutas_proyecto_y_subprocesos_windows(self):
+        today = dt.date.today().isoformat()
+        registros = [
+            (today, "gemini", "Antigravity", "gemini-pro", 100, "/c:/workspace/MiApp", 0.0),
+            (today, "anthropic", "Claude Code", "claude-sonnet", 200, r"C:\workspace\MiApp\\", 0.0),
+            (today, "openai", "Codex", "gpt-5", 300, r"c:/workspace/miapp", 0.0),
+        ]
+        with patch.object(app, "SYSTEM", "Windows"):
+            app.project_name.cache_clear()
+            summary = app.usage_summary([registros])
+            self.assertEqual(len(summary["projects"]), 1)
+            self.assertEqual(summary["projects"][0]["tokens"], 600)
+            self.assertEqual(summary["projects"][0]["name"].lower(), "miapp")
+            kwargs = app.hidden_subprocess_kwargs()
+            self.assertEqual(kwargs["stdin"], app.subprocess.DEVNULL)
+            if hasattr(app.subprocess, "CREATE_NO_WINDOW"):
+                self.assertEqual(kwargs["creationflags"], app.subprocess.CREATE_NO_WINDOW)
+            if hasattr(app.subprocess, "STARTUPINFO"):
+                self.assertEqual(kwargs["startupinfo"].wShowWindow, 0)
+
+    def test_huella_ambiental_electricidad_y_agua(self):
+        wh_in, wd_in, wt_in = app.impact_of("anthropic", "claude-sonnet-4", (1_000_000, 0, 0, 0), 1_000_000)
+        wh_out, _, _ = app.impact_of("anthropic", "claude-sonnet-4", (0, 1_000_000, 0, 0), 1_000_000)
+        wh_cache, _, _ = app.impact_of("anthropic", "claude-sonnet-4", (0, 0, 1_000_000, 0), 1_000_000)
+        self.assertAlmostEqual(wh_out / wh_in, 5.0, places=5)
+        self.assertAlmostEqual(wh_cache / wh_in, 0.1, places=5)
+        self.assertGreater(wt_in, wd_in)
+        self.assertGreater(wd_in, 0)
+
+        wh_lite = app.impact_of("gemini", "gemini-2.5-flash-lite", (1_000_000, 0, 0, 0), 1_000_000)[0]
+        wh_pro = app.impact_of("gemini", "gemini-2.5-pro", (1_000_000, 0, 0, 0), 1_000_000)[0]
+        self.assertLess(wh_lite, wh_pro)
+
+        today = dt.date.today().isoformat()
+        imp = app.impact_of("openai", "gpt-5", (500_000, 500_000, 0, 0), 1_000_000)
+        summary = app.usage_summary([[(today, "openai", "Codex", "gpt-5", 1_000_000, "/tmp/demo", 1.0, imp)]])
+        self.assertAlmostEqual(summary["impact"]["wh30"], imp[0], places=2)
+        self.assertAlmostEqual(summary["impact"]["whToday"], imp[0], places=2)
+        self.assertAlmostEqual(summary["impact"]["waterTotalMl30"], imp[2], places=2)
+        self.assertEqual(summary["impact"]["byFamily"][0]["family"], "openai")
+        self.assertTrue(summary["impact"]["reference"])
+        self.assertNotIn("@", json.dumps(summary["impact"]))
+
+    def test_ocultar_tarjetas_y_eliminar_perfil_secundario(self):
+        # Perfil secundario configurado + tarjeta recordada en lastTiles.
+        main_codex = self.root / ".codex" / "auth.json"
+        main_codex.parent.mkdir(parents=True)
+        main_codex.write_text(json.dumps({"tokens": {"account_id": "principal"}}), encoding="utf-8")
+        sec = self.root / ".codex-extra" / "auth.json"
+        sec.parent.mkdir(parents=True)
+        sec.write_text(json.dumps({"tokens": {"account_id": "secundaria"}}), encoding="utf-8")
+        app.remember_tiles([
+            {"name": "Codex · Principal", "status": "ok", "windows": [{"usedPercent": 20}]},
+            {"name": "Codex · Extra", "status": "ok", "windows": [{"usedPercent": 80}]},
+        ])
+        app.flush_tiles()
+
+        # Ocultar tarjeta en Inicio la excluye también de la barra.
+        self.assertEqual(app.update_hidden_tiles("hide", "Codex · Extra"), ["Codex · Extra"])
+        with patch.object(app, "collect", return_value={
+            "providers": [
+                {"name": "Codex · Principal", "status": "ok", "windows": [{"usedPercent": 20}]},
+                {"name": "Codex · Extra", "status": "ok", "windows": [{"usedPercent": 80}]},
+            ],
+            "hiddenTiles": ["Codex · Extra"],
+        }):
+            app.refresh()
+            bar = json.loads(app.SNAPSHOT["bar"])
+            self.assertEqual([b["name"] for b in bar], ["Codex · Principal"])
+
+        # Restaurar todas deja hiddenTiles vacío.
+        self.assertEqual(app.update_hidden_tiles("show_all"), [])
+
+        # Eliminar el perfil secundario borra su carpeta y su tarjeta recordada, sin tocar el principal.
+        msg = app.start_profile("codex", "extra", mode="remove")
+        self.assertIn("eliminado", msg)
+        self.assertFalse(sec.parent.exists())
+        self.assertTrue(main_codex.exists())
+        self.assertNotIn("Codex · Extra", app.load_state().get("lastTiles") or {})
+
+
+class Auditoria(unittest.TestCase):
+    """Fallos corregidos en la auditoría del 15 de diciembre de 2026."""
+
+    setUp = Rendimiento.setUp
+
+    def test_error_http_con_texto_no_borra_la_cuenta(self):
+        import io
+        for code, body in ((500, b'{"error": "texto"}'), (502, b"<html>")):
+            error = app.urllib.error.HTTPError("https://x", code, "error", {}, io.BytesIO(body))
+            self.addCleanup(error.close)
+            with patch.object(app.urllib.request, "urlopen", side_effect=error):
+                self.assertEqual(app.fetch_claude_usage("t"), (None, f"HTTP {code}"))
+
+    def test_token_caducado_conserva_el_nombre(self):
+        app._profile_info[("cuenta-1", b"viejo")] = (1.0, {"uuid": "cuenta-1", "email": "ana@example.com"})
+        sessions = [{"account": "cuenta-1", "expires": 1000, "token": "nuevo", "plan": "pro"}]
+        with patch.object(app, "claude_credentials", return_value=sessions), \
+                patch.object(app, "claude_profile_info") as info:
+            tile = app.claude_limits_uncached([], False)[0]
+        info.assert_not_called()
+        self.assertEqual(tile["name"], "Claude · ana")
+        self.assertIn("caducada", tile["error"])
+
+    def test_gemini_tool_es_entrada(self):
+        path = self.root / ".gemini" / "tmp" / "p" / "chats" / "session-1.json"
+        path.parent.mkdir(parents=True)
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        path.write_text(json.dumps({"messages": [{"id": "m", "timestamp": stamp, "model": "gemini-x", "tokens": {
+            "input": 100, "cached": 40, "output": 10, "thoughts": 5, "tool": 7, "total": 122}}]}))
+        record = next(iter(app.parse_gemini_file(str(path)).values()))
+        self.assertEqual(record[4], 122)
+        self.assertEqual(record[6], (67, 15, 40, 0))
+
+    def test_sin_tabla_de_precios_no_invalida_cachés(self):
+        with patch.object(app, "HERE", self.root / "vacio"):
+            app.load_prices()
+            version = app.PRICES["version"]
+            app.load_prices()
+            self.assertEqual(app.PRICES["version"], version)
+            self.assertTrue(app.PRICES["loaded"])
+
+    def test_resumen_agrupado_con_y_sin_precio(self):
+        today = dt.date.today().isoformat()
+        rows = [(today, "openai", "Codex", "m", 10, "/p", 0.5, (1.0, 0.1, 2.0)),
+                (today, "openai", "Codex", "m", 5, "/p", None, (1.0, 0.1, 2.0)),
+                (today, "openai", "Codex", "m", 3, "/p", 0.25, (1.0, 0.1, 2.0))]
+        summary = app.usage_summary((rows,))
+        self.assertEqual(summary["cost"]["unpricedTokens"], 5)
+        self.assertAlmostEqual(summary["cost"]["today"], 0.75)
+        self.assertTrue(summary["models"][0]["unpriced"])
+        self.assertEqual(summary["models"][0]["tokens"], 18)
+        self.assertAlmostEqual(summary["impact"]["whToday"], 3.0)
+        self.assertEqual(summary["projects"][0]["tokens"], 18)
+
+    def test_agy_lento_no_pide_iniciar_sesion(self):
+        (self.root / ".gemini" / "antigravity").mkdir(parents=True)
+        app.save_state("agyHasUsage", {})
+        with patch.object(app, "ANTIGRAVITY_DIRS", [self.root / ".gemini" / "antigravity"]), \
+                patch.object(app, "find_agy", return_value=str(self.root / "agy")), \
+                patch.object(app.os.path, "getmtime", return_value=1.0), \
+                patch.object(app.subprocess, "run") as run:
+            run.return_value.returncode, run.return_value.stdout, run.return_value.stderr = 0, "Usage: agy usage", ""
+            run.side_effect = [run.return_value, app.subprocess.TimeoutExpired("agy", 5)]
+            tile = app.antigravity_limits_uncached()[0]
+        self.assertIn("no responde", tile["error"])
+
+
+def pb(number, value):
+    """Codificador mínimo de protobuf para las pruebas (enteros y bytes)."""
+    def varint(n):
+        out = b""
+        while True:
+            byte, n = n & 0x7F, n >> 7
+            out += bytes([byte | (0x80 if n else 0)])
+            if not n:
+                return out
+    if isinstance(value, int):
+        return varint(number << 3) + varint(value)
+    value = value.encode() if isinstance(value, str) else value
+    return varint(number << 3 | 2) + varint(len(value)) + value
+
+
+class Incoherencias(unittest.TestCase):
+    """Incoherencias corregidas tras la auditoría del 15 de diciembre de 2026."""
+
+    setUp = Rendimiento.setUp
+
+    def test_antigravity_sin_hora_hereda_la_anterior(self):
+        path = self.root / "conversacion.db"
+        db = app.sqlite3.connect(path)
+        self.addCleanup(db.close)
+        for table in ("steps(idx integer primary key, metadata, step_payload)", "gen_metadata(data)",
+                      "trajectory_metadata_blob(data)"):
+            db.execute("CREATE TABLE " + table)
+        old = int((dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=10)).timestamp())
+        db.execute("INSERT INTO steps VALUES (1, ?, '')", (pb(1, pb(1, old)),))
+        db.execute("INSERT INTO steps VALUES (2, NULL, '')")
+        for step, model in ((1, "gemini-alfa"), (2, "gemini-beta"), (None, "claude-c")):
+            inner = pb(4, pb(2, 100) + pb(3, 10)) + pb(19, model)
+            if step:
+                inner += pb(20, pb(1, "last_step_index") + pb(2, str(step)))
+            db.execute("INSERT INTO gen_metadata VALUES (?)", (pb(1, inner),))
+        db.commit()
+        records = app.parse_antigravity_db(str(path))["tokens"]
+        expected = app.local_day(dt.datetime.fromtimestamp(old, dt.timezone.utc))
+        self.assertEqual([r[0] for r in records], [expected] * 3)
+        # Solo modelos de Google: Claude dentro de Antigravity no se cuenta.
+        summary = app.antigravity_summary(records, [])[1]
+        self.assertEqual([m["name"] for m in summary["models"]], ["Gemini Alfa", "Gemini Beta"])
+
+    def test_renombrar_cuenta_no_deja_tarjeta_fantasma(self):
+        window = [{"usedPercent": 10}]
+        # Tarjeta guardada por una versión anterior: por nombre y sin clave.
+        app.save_state("lastTiles", {"Codex · Viejo": {"tile": {"name": "Codex · Viejo", "status": "ok",
+                                                                 "windows": window}, "seenAt": app.time.time()}})
+        out = app.remember_tiles([{"name": "Codex · Viejo", "key": "codex:1", "status": "ok", "windows": window}])
+        self.assertEqual([t["name"] for t in out], ["Codex · Viejo"])
+        # Se renombra en nombres.json y además falla la consulta: una sola tarjeta, con el nombre nuevo.
+        out = app.remember_tiles([{"name": "Codex · Nuevo", "key": "codex:1", "status": "error", "error": "x"}])
+        self.assertEqual([(t["name"], t.get("stale")) for t in out], [("Codex · Nuevo", True)])
+        app.flush_tiles()
+        self.assertEqual(list(app.load_state()["lastTiles"]), ["codex:1"])
+        # Borrar el perfil busca por nombre visible, no por la clave.
+        app.forget_profile_tiles("codex", "viejo")
+        self.assertEqual(app.load_state()["lastTiles"], {})
+
+    def test_gemini_sin_cuotas_no_pide_sesion(self):
+        path = self.root / "cuenta.json"
+        path.write_text(json.dumps({"access_token": True, "expiry_date": 9e12}))
+        cache = {"project": "p", "projectAt": app.time.monotonic()}
+        with patch.object(app, "google_post", return_value=(200, {"buckets": []})):
+            tile = app.gemini_cli_limits_uncached(None, path, cache, "Gemini CLI")[0]
+        self.assertEqual(tile["status"], "paused")
+        self.assertEqual(cache["project"], "p")
+
+    def test_codex_solo_imagenes(self):
+        image = self.root / "generated_images" / "sesion" / "a.png"
+        image.parent.mkdir(parents=True)
+        image.write_bytes(b"png")
+        profile = {"account": "cuenta-img", "dir": self.root, "email": None, "plan": "plus", "label": ""}
+        stamp = app.file_stamp(image)
+        accounts = app.codex_history([profile], [], [("cuenta-img", self.root / "generated_images",
+                                                           str(image), stamp)])[1]
+        self.assertEqual([(a["total"], a["images"]["total"]) for a in accounts], [(0, 1)])
+
+    def test_dos_cuentas_en_la_misma_carpeta(self):
+        log = self.root / ".claude" / "projects" / "p" / "s.jsonl"
+        log.parent.mkdir(parents=True)
+
+        def linea(n, moment):
+            return json.dumps({"timestamp": moment.isoformat(), "requestId": str(n), "message": {
+                "id": str(n), "model": "claude-x", "usage": {"input_tokens": 10, "output_tokens": 1}}}) + "\n"
+
+        now = dt.datetime.now(dt.timezone.utc)
+        profile = {"dir": self.root / ".claude", "config": self.root / ".claude.json", "account": "cuenta-a",
+                   "email": None, "label": "", "cache": {}}
+        with patch.object(app, "desktop_sessions", return_value={}), \
+                patch.object(app, "claude_files", app.FileCache(app.parse_claude_file)), \
+                patch.object(app.time, "time", return_value=(now - dt.timedelta(hours=2)).timestamp()):
+            log.write_text(linea(1, now - dt.timedelta(hours=3)), encoding="utf-8")
+            app.claude_records([profile])
+        with patch.object(app, "desktop_sessions", return_value={}), \
+                patch.object(app, "claude_files", app.FileCache(app.parse_claude_file)):
+            # Se cierra sesión y se entra con otra cuenta Pro en la misma carpeta.
+            log.write_text(linea(1, now - dt.timedelta(hours=3)) + linea(2, now + dt.timedelta(minutes=1)), encoding="utf-8")
+            app.save_state("knownAccounts", {"cuenta-a": "Ana", "cuenta-b": "Bea"})
+            app._known_names.clear()
+            accounts = app.claude_records([dict(profile, account="cuenta-b")])[1]
+        self.assertEqual(sorted((a["name"], a["total"]) for a in accounts), [("Ana", 11), ("Bea", 11)])
+        self.assertNotIn("@", json.dumps(app.load_state()["claudeTimeline"]))
+
+    def test_renovar_claude_y_guardar_en_su_sitio(self):
+        file = self.root / ".credentials.json"
+        old = {"claudeAiOauth": {"accessToken": "viejo", "refreshToken": "r1", "expiresAt": 1000,
+                                 "subscriptionType": "pro"}, "mcpOAuth": {"x": 1}}
+        file.write_text(json.dumps(old))
+        session = {"token": "viejo", "expires": 1000, "refresh": "r1", "store": ("file", str(file))}
+        reply = (200, {"access_token": "nuevo", "refresh_token": "r2", "expires_in": 28800})
+        with patch.object(app, "oauth_refresh", return_value=reply) as call:
+            self.assertTrue(app.renew_claude(session))
+        self.assertEqual(call.call_args[0][1]["client_id"], app.CLAUDE_OAUTH[1])
+        saved = json.loads(file.read_text())
+        self.assertEqual((saved["claudeAiOauth"]["accessToken"], saved["claudeAiOauth"]["refreshToken"]), ("nuevo", "r2"))
+        self.assertEqual(saved["mcpOAuth"], {"x": 1})  # lo demás no se toca
+        self.assertEqual(saved["claudeAiOauth"]["subscriptionType"], "pro")
+        self.assertGreater(session["expires"] / 1000, app.time.time() + 3600)
+        if app.SYSTEM != "Windows":
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        # Ya vigente (la renovó Claude Code o nosotros): no se vuelve a pedir.
+        with patch.object(app, "oauth_refresh") as call:
+            self.assertTrue(app.renew_claude(dict(session, token="viejo")))
+            call.assert_not_called()
+
+    def test_renovacion_rechazada_no_insiste(self):
+        file = self.root / ".credentials.json"
+        file.write_text(json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": 1}}))
+        session = {"token": "a", "expires": 1, "refresh": "r", "store": ("file", str(file))}
+        with patch.object(app, "oauth_refresh", return_value=(400, {})) as call:
+            self.assertFalse(app.renew_claude(session))
+            app._renewals["claude:file:" + str(file)] = (-10_000.0, app._renewals["claude:file:" + str(file)][1])
+            self.assertFalse(app.renew_claude(session))
+        self.assertEqual(call.call_count, 1)
+        self.assertNotIn('"r"', json.dumps(app._renewals))  # solo una huella, nunca el secreto
+
+    def test_cli_renueva_a_la_vez_no_se_pisa(self):
+        file = self.root / ".credentials.json"
+        file.write_text(json.dumps({"claudeAiOauth": {"accessToken": "a", "refreshToken": "r1", "expiresAt": 1}}))
+        session = {"token": "a", "expires": 1, "refresh": "r1", "store": ("file", str(file))}
+
+        def cli_renueva(*_):
+            file.write_text(json.dumps({"claudeAiOauth": {"accessToken": "cli", "refreshToken": "r9", "expiresAt": 1}}))
+            return 200, {"access_token": "nuestro", "refresh_token": "r2", "expires_in": 100}
+
+        with patch.object(app, "oauth_refresh", side_effect=cli_renueva):
+            self.assertTrue(app.renew_claude(session))
+        self.assertEqual(json.loads(file.read_text())["claudeAiOauth"]["refreshToken"], "r9")
+
+    def test_renovar_codex(self):
+        import base64
+
+        def jwt(exp):
+            body = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=")
+            return "x." + body + ".y"
+
+        auth = self.root / "auth.json"
+        auth.write_text(json.dumps({"auth_mode": "chatgpt", "tokens": {
+            "access_token": jwt(1), "refresh_token": "r1", "id_token": "i1", "account_id": "acc"}}))
+        fresh = jwt(int(app.time.time()) + 864000)
+        with patch.object(app, "oauth_refresh", return_value=(200, {"access_token": fresh, "refresh_token": "r2"})):
+            tokens = app.renew_codex(auth)
+        saved = json.loads(auth.read_text())
+        self.assertEqual(tokens["access_token"], fresh)
+        self.assertEqual((saved["tokens"]["refresh_token"], saved["tokens"]["account_id"], saved["auth_mode"]),
+                         ("r2", "acc", "chatgpt"))
+        self.assertTrue(saved["last_refresh"].endswith("Z"))
+
+    def test_llavero_por_stdin(self):
+        with patch.object(app.subprocess, "run") as run, \
+                patch.object(app, "keychain_item", return_value=("yo", '{"a":1}')):
+            self.assertTrue(app.keychain_save("Claude Code-credentials", "yo", '{"a":1}'))
+        args, kwargs = run.call_args
+        self.assertEqual(args[0], ["security", "-i"])
+        self.assertIn(b'{"a":1}'.hex(), kwargs["input"])  # el secreto va por la entrada, no en los argumentos
+        self.assertFalse(app.keychain_save('ma"l', "yo", "{}"))
+
+    def test_antigravity_solo_google_aunque_el_id_sea_opaco(self):
+        today = dt.date.today().isoformat()
+        raw = [(today, "gemini", "MODEL_PLACEHOLDER_M26", "Claude Sonnet 4.6 (Thinking)", 10, "", (10, 0, 0, 0)),
+               (today, "gemini", "MODEL_PLACEHOLDER_M9", "GPT-OSS 120B (Medium)", 10, "", (10, 0, 0, 0)),
+               (today, "gemini", "MODEL_PLACEHOLDER_M1", "", 10, "", (10, 0, 0, 0)),
+               (today, "gemini", "gemini-4-neon", "Gemini 4 Neon (High)", 7, "", (7, 0, 0, 0))]
+        records, summary = app.antigravity_summary(raw, [])
+        self.assertEqual([m["name"] for m in summary["models"]], ["Gemini 4 Neon"])
+        self.assertEqual(summary["total"], 7)
+        self.assertEqual([r[3] for r in records], ["Gemini 4 Neon"])
+
+    def test_dos_cuentas_de_claude_y_dos_de_codex(self):
+        import base64
+        now = dt.datetime.now(dt.timezone.utc)
+
+        def jwt(claims):
+            return "x." + base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=") + ".y"
+
+        # --- Claude: perfil por defecto (Ana) y perfil secundario «trabajo» (Bea), sesiones en el Llavero.
+        for folder, config, uuid, email in ((".claude", ".claude.json", "uuid-ana", "ana@correo.es"),
+                                            (".claude-trabajo", ".claude-trabajo/.claude.json", "uuid-bea", "bea@empresa.com")):
+            (self.root / folder / "projects" / "p").mkdir(parents=True)
+            (self.root / config).write_text(json.dumps({"oauthAccount": {"accountUuid": uuid, "emailAddress": email}}))
+            (self.root / folder / "projects" / "p" / "s.jsonl").write_text(json.dumps({
+                "timestamp": now.isoformat(), "requestId": uuid, "sessionId": uuid, "cwd": "/proyecto",
+                "message": {"id": uuid, "model": "claude-x", "usage": {
+                    "input_tokens": 100 if uuid == "uuid-ana" else 300, "output_tokens": 0}}}) + "\n")
+        second = "Claude Code-credentials-" + app.hashlib.sha256(str(self.root / ".claude-trabajo").encode()).hexdigest()[:8]
+        keychain = {"Claude Code-credentials": "token-ana", second: "token-bea"}
+
+        def security(args, **_):
+            result = app.subprocess.CompletedProcess(args, 0, "", "")
+            # Sin accountUuid en el Llavero: el emparejamiento debe salir del nombre de la entrada.
+            result.stdout = json.dumps({"claudeAiOauth": {"accessToken": keychain[args[3]], "expiresAt": 9e12,
+                                                          "subscriptionType": "pro"}})
+            return result
+
+        usage = {"token-ana": 20.0, "token-bea": 70.0}
+        # --- Codex: ~/.codex (Carla) y ~/.codex-trabajo (Dani), cada uno con su sesión y su cuenta.
+        for folder, account, email, tokens in ((".codex", "acc-carla", "carla@correo.es", 40),
+                                               (".codex-trabajo", "acc-dani", "dani@empresa.com", 90)):
+            (self.root / folder / "sessions").mkdir(parents=True)
+            (self.root / folder / "auth.json").write_text(json.dumps({"tokens": {
+                "access_token": jwt({"exp": now.timestamp() + 86400}), "account_id": account,
+                "id_token": jwt({"email": email, "https://api.openai.com/auth": {"chatgpt_plan_type": "plus"}})}}))
+            (self.root / folder / "sessions" / f"{account}.jsonl").write_text(
+                json.dumps({"timestamp": now.isoformat(), "type": "session_meta",
+                            "payload": {"id": account, "creator_account_id": account, "cwd": "/proyecto"}}) + "\n" +
+                json.dumps({"timestamp": now.isoformat(), "payload": {"type": "token_count", "info": {
+                    "total_token_usage": {"total_tokens": tokens, "input_tokens": tokens}}}}) + "\n")
+
+        class Respuesta:
+            def __init__(self, body): self.body = json.dumps(body).encode()
+            def read(self): return self.body
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+
+        def red(request, timeout=None):
+            account = request.get_header("Chatgpt-account-id")
+            used = {"acc-carla": 10, "acc-dani": 55}[account]
+            return Respuesta({"rate_limit": {"primary_window": {"used_percent": used, "limit_window_seconds": 18000}}})
+
+        with patch.multiple(app, SYSTEM="Darwin", ANTIGRAVITY_DIRS=[], CODEX_DIR=self.root / ".codex",
+                            _claude_tiles={"at": 0.0, "key": None, "value": None},
+                            _codex_live_cache={"at": 0.0, "value": {}}, _codex_memo=app.LastResult(),
+                            _summary_memo=app.LastResult(), _gemini_paths={}, _gemini_caches={}), \
+                patch.object(app, "keychain_services", return_value=list(keychain)), \
+                patch.object(app.subprocess, "run", side_effect=security), \
+                patch.object(app, "claude_profile_info", return_value={}), \
+                patch.object(app, "fetch_claude_usage",
+                             side_effect=lambda token: ([app.window("5 hours", 18000, usage[token], None)], None)), \
+                patch.object(app.urllib.request, "urlopen", side_effect=red), \
+                patch.object(app, "desktop_sessions", return_value={}), \
+                patch.object(app, "gemini_app_data", return_value=([], None)), \
+                patch.object(app, "antigravity_limits", return_value=[]), \
+                patch.object(app, "gemini_cli_limits", return_value=[]), \
+                patch.object(app, "claude_files", app.FileCache(app.parse_claude_file)), \
+                patch.object(app, "codex_files", app.FileCache(app.parse_codex_file)):
+            data = app.collect(force=True)
+
+        tiles = {t["name"]: t["windows"][0]["usedPercent"] for t in data["providers"]}
+        self.assertEqual(tiles, {"Claude · ana": 20.0, "Claude · Trabajo": 70.0,
+                                 "Codex · carla": 10.0, "Codex · Trabajo": 55.0})
+        self.assertEqual(sorted((a["name"], a["total"]) for a in data["claudeAccounts"]),
+                         [("Trabajo", 300), ("ana", 100)])
+        self.assertEqual(sorted((a["name"], a["total"], a["plan"]) for a in data["codexAccounts"]),
+                         [("Trabajo", 90, "plus"), ("carla", 40, "plus")])
+        self.assertEqual(sorted(t["tool"] for t in data["tools"]),
+                         ["Claude · Trabajo", "Claude · ana", "Codex · Trabajo", "Codex · carla"])
+        self.assertNotIn("@", json.dumps(data))
+
+    def test_dos_cuentas_de_claude_en_windows(self):
+        profiles = []
+        for folder, uuid, label in ((".claude", "uuid-ana", ""), (".claude-trabajo", "uuid-bea", "trabajo")):
+            (self.root / folder).mkdir()
+            (self.root / folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
+                "accessToken": "token-" + uuid, "expiresAt": 9e12, "subscriptionType": "max"}}))
+            profiles.append({"dir": self.root / folder, "account": uuid, "email": None, "label": label, "cache": {}})
+        app.save_state("knownAccounts", {"uuid-ana": "Ana"})
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.object(app, "claude_profile_info", return_value={}), \
+                patch.object(app, "fetch_claude_usage", side_effect=lambda token: (
+                    [app.window("weekly", 604800, 30.0 if token == "token-uuid-ana" else 80.0, None)], None)):
+            tiles = app.claude_limits_uncached(profiles, False)
+        self.assertEqual(sorted((t["name"], t["windows"][0]["usedPercent"], t["plan"]) for t in tiles),
+                         [("Claude · Ana", 30.0, "Max"), ("Claude · Trabajo", 80.0, "Max")])
+
+    def test_llavero_con_tildes_y_sin_cuenta(self):
+        self.assertEqual(app.keychain_account('    "acct"<blob>=0x4A6F73C3A9  "Jos\\303\\251"'), "José")
+        self.assertEqual(app.keychain_account('    "acct"<blob>="ana"'), "ana")
+        self.assertIsNone(app.keychain_account('    "acct"<blob>=<NULL>'))
+        # Si no se sabe la cuenta del Llavero no se podría guardar: no se renueva (no se gasta el refresh).
+        data = {"claudeAiOauth": {"accessToken": "a", "refreshToken": "r", "expiresAt": 1}}
+        with patch.object(app, "read_claude_store", return_value=(None, data)), \
+                patch.object(app, "oauth_refresh") as call:
+            self.assertFalse(app.renew_claude({"token": "a", "expires": 1, "store": ("keychain", "Claude Code-credentials")}))
+            call.assert_not_called()
+
+    def test_relectura_fallida_guarda_igualmente(self):
+        file = self.root / ".credentials.json"
+        data = {"claudeAiOauth": {"accessToken": "a", "refreshToken": "r1", "expiresAt": 1}, "otro": 1}
+        file.write_text(json.dumps(data))
+        reads = iter([(None, data), (None, None)])  # la segunda lectura (justo antes de guardar) falla
+        with patch.object(app, "read_claude_store", side_effect=lambda store: next(reads)), \
+                patch.object(app, "oauth_refresh", return_value=(200, {"access_token": "b", "refresh_token": "r2"})):
+            self.assertTrue(app.renew_claude({"token": "a", "expires": 1, "store": ("file", str(file))}))
+        saved = json.loads(file.read_text())
+        self.assertEqual((saved["claudeAiOauth"]["refreshToken"], saved["otro"]), ("r2", 1))
+
+    def test_error_en_cache_no_se_repite_tras_renovar(self):
+        sessions = [{"account": "c", "expires": 9e12, "token": "t1", "plan": "pro"}]
+        replies = iter([(None, "Sin conexión"), ([app.window("5 hours", 18000, 40, None)], None)])
+        with patch.object(app, "claude_credentials", side_effect=lambda _: [dict(s) for s in sessions]), \
+                patch.object(app, "claude_profile_info", return_value={}), \
+                patch.object(app, "fetch_claude_usage", side_effect=lambda token: next(replies)):
+            self.assertEqual(app.claude_limits_uncached([], False)[0]["status"], "error")
+            self.assertEqual(app.claude_limits_uncached([], False)[0]["status"], "ok")
+
+    def test_preferencias_en_el_motor(self):
+        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        url = f"http://127.0.0.1:{server.server_port}/api/prefs"
+        headers = {"X-ChosToken": "1", "Content-Type": "application/json"}
+
+        def post(body):
+            request = app.urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
+            return app.urllib.request.urlopen(request, timeout=2)
+
+        post({"name": "waterScope", "value": "direct"}).close()
+        post({"name": "currency", "value": "USD"}).close()
+        for bad in ({"name": "waterScope", "value": "x"}, {"name": "otra", "value": "direct"}):
+            with self.assertRaises(app.urllib.error.HTTPError) as error:
+                post(bad)
+            self.assertEqual(error.exception.code, 400)
+            error.exception.close()
+        with app.urllib.request.urlopen(url, timeout=2) as res:
+            self.assertEqual(json.loads(res.read()), {"currency": "USD", "waterScope": "direct"})
+
+    def test_codex_renovacion_con_las_mismas_protecciones(self):
+        import base64
+        jwt = lambda exp: "x." + base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode().rstrip("=") + ".y"
+        auth = self.root / "auth.json"
+        data = {"tokens": {"access_token": jwt(1), "refresh_token": "r1", "account_id": "a"}, "otro": 1}
+        auth.write_text(json.dumps(data))
+        fresh = jwt(int(app.time.time()) + 864000)
+        # 1) La relectura falla: se guarda igualmente.
+        real_read = Path.read_text
+        calls = {"n": 0}
+
+        def read_text(path, *args, **kwargs):
+            calls["n"] += 1
+            if path == auth and calls["n"] == 2:
+                raise OSError("bloqueado")
+            return real_read(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", read_text), \
+                patch.object(app, "oauth_refresh", return_value=(200, {"access_token": fresh, "refresh_token": "r2"})):
+            self.assertEqual(app.renew_codex(auth)["access_token"], fresh)
+        saved = json.loads(auth.read_text())
+        self.assertEqual((saved["tokens"]["refresh_token"], saved["otro"]), ("r2", 1))
+        # 2) Sin permiso de escritura no se renueva (no se gasta el refresh).
+        auth.write_text(json.dumps(data))
+        with patch.object(app.os, "access", return_value=False), patch.object(app, "oauth_refresh") as call:
+            self.assertIsNone(app.renew_codex(auth))
+            call.assert_not_called()
+
+    def test_carpeta_antigravity_por_longitud(self):
+        uri = "file:///Users/ana/Proyectos/caf%C3%A9 app".encode()
+        # Tras la URI viene otro campo cuyo byte de etiqueta es imprimible («"», campo 4): no debe tragárselo.
+        meta = b"\x0a" + bytes([len(uri)]) + uri + b'"\x05extra'
+        self.assertEqual(app.antigravity_workspace(meta), "/Users/ana/Proyectos/café app")
+        long_uri = ("file:///" + "x" * 200).encode()
+        self.assertEqual(app.antigravity_workspace(b"\x0a" + bytes([0x80 | (len(long_uri) & 0x7F), len(long_uri) >> 7]) + long_uri),
+                         "/" + "x" * 200)
+
+    def test_prevision_de_agotamiento(self):
+        reset = app.iso(dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=4))
+        start = app.time.time()
+        app._quota_history = {}
+
+        def tile(used):
+            return {"name": "Claude · Ana", "key": "claude:1", "status": "ok",
+                    "windows": [{"label": "5 hours", "windowSeconds": 18000, "usedPercent": used, "resetsAt": reset}]}
+
+        # 20 % → 40 % en 40 minutos: 30 % por hora; quedan 60 % → se agota en ~2 h, antes del reinicio (4 h).
+        for minute, used in ((0, 20), (10, 25), (20, 30), (30, 35), (40, 40)):
+            t = tile(used)
+            app.forecast_windows([t], now=start + minute * 60)
+        forecast = t["windows"][0]["forecast"]
+        self.assertAlmostEqual(forecast["ratePerHour"], 30, delta=0.5)
+        eta = app.parse_time(forecast["exhaustsAt"]).timestamp() - (start + 40 * 60)
+        self.assertAlmostEqual(eta / 3600, 2, delta=0.05)
+        # Ritmo lento (2 % por hora): en el minuto 60 quedan 3 h para el reinicio.
+        app._quota_history = {}
+        for minute, used in ((0, 10), (30, 11), (60, 12)):
+            t = tile(used)
+            app.forecast_windows([t], now=start + minute * 60)
+        self.assertAlmostEqual(t["windows"][0]["forecast"]["leftAtReset"], 82, delta=0.5)  # 88 % − 2 %/h × 3 h
+        # Una tarjeta sin conexión nunca lleva previsión, ni la guarda en «lastTiles».
+        stale = dict(tile(50), stale=True)
+        app.forecast_windows([stale], now=start + 3600)
+        self.assertNotIn("forecast", stale["windows"][0])
+        self.assertNotIn("forecast", app.without_forecast(t)["windows"][0])
+        # Se reinicia la ventana: el ritmo anterior se descarta.
+        later = app.iso(dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=9))
+        moved = tile(2)
+        moved["windows"][0]["resetsAt"] = later
+        app.forecast_windows([moved], now=start + 2 * 3600)
+        self.assertEqual(len(app._quota_history["claude:1|5 hours"]["samples"]), 1)
+
+    def test_historial_completo_para_periodos(self):
+        old = (dt.date.today() - dt.timedelta(days=80)).isoformat()
+        today = dt.date.today().isoformat()
+        rows = [(old, "openai", "Codex", "m", 10, "/p", 1.0, (1.0, 0.1, 2.0)),
+                (today, "openai", "Codex", "m", 5, "/p", 0.5, (1.0, 0.1, 2.0))]
+        summary = app.usage_summary((rows,))
+        self.assertEqual([d["date"] for d in summary["spend"]["days"]], [old, today])
+        self.assertIn(old, summary["cost"]["byDay"])
+        self.assertEqual(summary["cost"]["cost30"], 0.5)          # los totales siguen siendo de 30 días
+        self.assertEqual(summary["models"][0]["tokens"], 5)
+
+    def test_ocultas_por_clave_y_migracion(self):
+        app.save_state("hiddenTiles", ["Codex · Viejo"])
+        providers = [{"name": "Codex · Viejo", "key": "codex:9"}]
+        self.assertEqual(app.migrate_hidden(providers), ["codex:9"])
+        self.assertTrue(app.tile_hidden({"name": "Codex · Nuevo", "key": "codex:9"}, {"codex:9"}))
+
+    def test_lineas_raras_no_borran_el_historial(self):
+        log = self.root / "s.jsonl"
+        stamp = dt.datetime.now(dt.timezone.utc).isoformat()
+        good = {"timestamp": stamp, "requestId": "r", "message": {"id": "m", "model": "claude-x",
+                "usage": {"input_tokens": 10, "output_tokens": 1}}}
+        bad = dict(good, requestId="r2", message={"id": "m2", "model": "claude-x", "usage": {"input_tokens": "mucho"}})
+        log.write_text("null\n[\"usage\"]\n" + json.dumps(bad) + "\n" + json.dumps(good) + "\n")
+        self.assertEqual([v[3] for v in app.parse_claude_file(str(log)).values()], [11])
+        codex = self.root / "c.jsonl"
+        # Un mensaje que habla de «session_meta» no cambia la sesión; una fila rota no tumba la sesión.
+        codex.write_text("\n".join(json.dumps(r) for r in (
+            {"timestamp": stamp, "type": "session_meta", "payload": {"id": "sesion-1", "creator_account_id": "acc"}},
+            {"timestamp": stamp, "type": "response_item", "payload": {"id": "msg-x", "text": "el \"session_meta\" y \"turn_context\""}},
+            {"timestamp": stamp, "payload": {"type": "token_count", "info": {"total_token_usage": {"total_tokens": "x"}}}},
+            {"timestamp": stamp, "payload": {"type": "token_count", "info": {"total_token_usage": {"total_tokens": 30, "input_tokens": 30}}}},
+        )) + "\n")
+        records, _, account, session_id = app.parse_codex_file(str(codex))
+        self.assertEqual((session_id, account, [r[4] for r in records]), ("sesion-1", "acc", [30]))
+
+    def test_utilizacion_nula_y_nan(self):
+        windows = app.claude_windows({"five_hour": {"utilization": 40, "utilization_precise": None},
+                                      "seven_day": {"utilization": None}})
+        self.assertEqual([w["usedPercent"] for w in windows], [40.0])
+        self.assertEqual(app.window("x", 1, float("nan"), None)["usedPercent"], 0.0)
+        self.assertEqual(app.seconds_or("abc", 3600), 3600)
+
+    def test_servidor_local_y_tiempo_limite(self):
+        server = app.LocalServer(("127.0.0.1", 0), app.Handler)
+        self.addCleanup(server.server_close)
+        self.assertEqual(app.Handler.timeout, 10)
+        self.assertEqual(server.allow_reuse_address, app.SYSTEM != "Windows")
+
+    def test_version_unica(self):
+        import re
+        source = Path(app.__file__).with_name("distribuir.py").read_text(encoding="utf-8")
+        self.assertNotIn('"1.0"', re.sub(r'"1\.0\.[\d.]+"', "", source))
+        self.assertRegex(app.USER_AGENT, r"^ChosToken/\d")
 
 
 if __name__ == "__main__":

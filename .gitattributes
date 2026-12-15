@@ -1,0 +1,21 @@
+# Mantener finales de linea consistentes entre macOS, Windows y Linux
+* text=auto eol=lf
+
+# Scripts de macOS/Linux deben conservar siempre LF (CRLF rompe el shebang)
+*.sh text eol=lf
+*.command text eol=lf
+
+# Scripts de Windows deben usar CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binarios
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.icns binary
+*.zip binary
+*.exe binary
+*.dll binary
