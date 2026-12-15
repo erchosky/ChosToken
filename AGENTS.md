@@ -1,9 +1,9 @@
 # AGENTS.md — guía para IAs que editen este proyecto
 
 ChosToken es un panel local de uso de IA que muestra límites, tokens, valor en € / $,
-proyectos, cuentas e imágenes. Funciona en macOS (con icono en la barra de menús),
-Windows y Linux. Para el usuario está [LEEME.md](LEEME.md). Este archivo es para quien
-programa.
+huella estimada de electricidad y agua, proyectos, cuentas e imágenes. Funciona en macOS
+(con icono en la barra de menús), Windows y Linux. Para el usuario está [LEEME.md](LEEME.md).
+Este archivo es para quien programa.
 
 ## Reglas del proyecto
 
@@ -53,10 +53,13 @@ macos/AIUsageBar.swift  app de la barra de menús: arranca ai_usage.py y lo mues
 | Antigravity | SQLite `~/.gemini/antigravity*/conversations/*.db`, protobuf → `parse_antigravity_db` | `agy usage --json` → `antigravity_limits` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json(l)` → `parse_gemini_file` | `retrieveUserQuota` → `gemini_cli_limits` |
 | Precios | `precios.json` / `.cache/prices.json` (LiteLLM) → `rates_for`, `cost_of` | — |
+| Huella ambiental | Factores locales por modelo/proveedor (`IMPACT_CLOUD`, `IMPACT_TIERS`) sobre el mismo desglose de tokens → `impact_of` | — |
 
 ### Formato de un registro de uso
 
-`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None)`
+`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None, impacto | None)`
+
+donde `impacto` es `(electricidad_Wh, agua_directa_mL, agua_total_mL)`. Si un registro sintético llega sin el 8.º campo, `usage_summary()` lo estima automáticamente con `impact_of()`.
 
 Los lectores guardan además el desglose `(entrada sin caché, salida, caché leída, escritura de caché de 5 min, escritura de 1 h opcional)`,
 que es lo que usa `cost_of()`.
@@ -89,6 +92,7 @@ consulta (`stale`).
 
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
+En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o descartar perfiles sin sesión iniciada (`mode="delete"`) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
-Para distribuir usa python3 distribuir.py todo. Nunca copies la carpeta de trabajo completa
+Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Nunca copies la carpeta de trabajo completa
 ni incluyas nombres.json personalizado, datos locales, SDK, dist/ o sesiones en Proyecto.

@@ -13,10 +13,10 @@ La aplicación tiene firma local y carece de notarización de Apple. macOS puede
 ## Windows
 
 1. Conserva junta toda la carpeta Windows y abre ChosToken.exe. Requiere Windows 10 u 11 x64 con .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime.
-2. Cerrar la ventana la oculta en el área de notificación. Pulsa el icono para volver al panel. Con clic derecho puedes actualizar o salir.
-3. Si WebView2 no está disponible, se intenta abrir el panel en el navegador predeterminado.
+2. Cerrar la ventana la oculta en el área de notificación. Pulsa el icono para volver al panel. Con clic derecho puedes actualizar, activar el inicio automático con Windows, abrir la carpeta de datos o salir.
+3. El motor se ejecuta en segundo plano con `pythonw.exe` (sin ventanas de consola) y registra avisos en `%LOCALAPPDATA%\ChosToken\motor.log`. Si WebView2 no está disponible, se intenta abrir el panel en el navegador predeterminado.
 
-El ejecutable está compilado para x64 y carece de firma comercial. Windows puede mostrar un aviso. Esta edición se compiló desde macOS y queda pendiente su prueba en Windows.
+El ejecutable está compilado para x64 y carece de firma comercial. Windows puede mostrar un aviso.
 
 ## Añadir perfiles secundarios
 
@@ -36,6 +36,7 @@ Si una sesión caduca, renueva el acceso en la herramienta oficial. ChosToken no
 - Resumen muestra el porcentaje restante y la hora del siguiente reinicio. El anillo exterior corresponde a la primera fila. El interior corresponde a la segunda. La marca roja indica el ritmo uniforme. Las copias antiguas se identifican con su antigüedad y se excluyen del mínimo de la barra.
 - El gráfico permite elegir 7 o 30 días, incluido hoy. Para consultar un día pasa el ratón, toca el gráfico o usa Tab y las flechas. La moneda se guarda localmente.
 - Los límites del proveedor pueden incluir uso desde otros dispositivos. Los tokens, proyectos y creaciones proceden de registros de este equipo. El valor de API estima el precio de los tokens y no implica un cargo adicional en tu suscripción.
+- Huella ambiental estima la electricidad (Wh / kWh) y el agua (mL / L) de tu consumo y tu media por millón de tokens, diferenciando entrada sin caché, lectura de caché KV, escritura y salida, y permitiendo alternar entre agua total (con red eléctrica) y solo refrigeración directa del centro de datos.
 - Proyectos muestra hasta 12 carpetas por consumo de los últimos 30 días. Puedes buscar por nombre, herramienta o modelo y ordenar por uso o valor.
 - Cuentas desglosa el historial de Claude Code y Codex. Gemini CLI aparece en Resumen y Herramientas. Antigravity muestra modelos, meses y creaciones. Gemini para macOS permite contar imágenes descargadas, vídeos y música identificables en sus registros locales.
 - Para cambiar nombres puedes crear nombres.json en la carpeta de datos con una equivalencia como {"trabajo":"Oficina"}. Usa fragmentos sin correo completo. Los perfiles secundarios utilizan preferentemente su alias de carpeta.
