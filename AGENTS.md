@@ -1,19 +1,24 @@
 # AGENTS.md — guía para IAs que editen este proyecto
 
 ChosToken es un panel local de uso de IA que muestra límites, tokens, valor en € / $,
-proyectos, cuentas e imágenes. Funciona en macOS (con icono en la barra de menús),
-Windows y Linux. Para el usuario está [LEEME.md](LEEME.md). Este archivo es para quien
-programa.
+huella estimada de electricidad y agua, proyectos, cuentas e imágenes. Funciona en macOS
+(con icono en la barra de menús), Windows y Linux. Para el usuario está [LEEME.md](LEEME.md).
+Este archivo es para quien programa.
 
 ## Reglas del proyecto
 
 1. **Sin dependencias.** `ai_usage.py` usa solo la biblioteca estándar de Python 3.9+. No
    añadas paquetes de pip. El panel es un único `dashboard.html` sin frameworks ni CDN.
 2. **Privacidad.** Nunca envíes correos al panel ni los guardes en disco: se muestran
-   nombres (`nombres.json`). Los tokens de sesión solo se **leen**. Nunca los renueves ni
-   los escribas, salvo Gemini, que se renueva **en memoria**. Nunca imprimas un token.
+   nombres (`nombres.json`). Nunca imprimas un token ni lo guardes fuera de donde lo guarda su CLI.
+   **Sesiones:** solo se renuevan las que ya han caducado (`renew_claude`, `renew_codex`), con el
+   cliente público de cada CLI, y se guardan exactamente donde las guarda la CLI (Llavero con
+   `security -i` por la entrada estándar, `.credentials.json` o `auth.json`), sin tocar nada más.
+   Antes de pedir y antes de guardar se relee lo guardado: si la CLI ya renovó, manda lo suyo. Un
+   refresh rechazado no se reintenta. Gemini se renueva **en memoria** y no se guarda.
 3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Las únicas
-   peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la tabla de precios de
+   peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
+   de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
    LiteLLM y al cambio de open.er-api.com.
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
@@ -46,26 +51,34 @@ macos/AIUsageBar.swift  app de la barra de menús: arranca ai_usage.py y lo mues
 
 | Fuente | Tokens | Límites |
 | --- | --- | --- |
-| Claude Code | `~/.claude*/projects/**/*.jsonl` → `parse_claude_file` | API `oauth/usage` con el token del Llavero o de `.credentials.json` → `claude_limits` |
-| Cuenta de cada sesión de Claude | app de escritorio: `claude-code-sessions/<cuenta>/…json` → `desktop_sessions` | — |
+| Claude Code | `~/.claude*/projects/**/*.jsonl` → `parse_claude_file` | API `oauth/usage` con el token del Llavero o de `.credentials.json` → `claude_limits`. Cada entrada del Llavero se empareja con su perfil por su nombre (`keychain_profile`: sufijo = 8 primeros hex del SHA-256 de la carpeta) |
+| Cuenta de cada sesión de Claude | app de escritorio: `claude-code-sessions/<cuenta>/…json` → `desktop_sessions`; si no, la cuenta abierta en el perfil a esa hora (`account_timeline`, solo ids) | — |
 | Codex | `~/.codex*/sessions/**/*.jsonl` → `parse_codex_file` (cuenta = `creator_account_id`) | en vivo `chatgpt.com/backend-api/wham/usage` → `codex_live_limits`; si falla, el último `rate_limits` de los registros |
 | App de Gemini (macOS) | — (no guarda tokens) | creaciones: registros `~/Library/Caches/com.google.GeminiMacOS/Logs` + caché `Cache.db` (`gg-dl`) → `gemini_app_data`; se acumulan en el estado |
-| Antigravity | SQLite `~/.gemini/antigravity*/conversations/*.db`, protobuf → `parse_antigravity_db` | `agy usage --json` → `antigravity_limits` |
+| Antigravity (solo modelos de Google confirmados por id o nombre visible, `google_model`; Claude, GPT y los dudosos se descartan) | SQLite `~/.gemini/antigravity*/conversations/*.db`, protobuf → `parse_antigravity_db` | `agy usage --json` → `antigravity_limits` |
 | Gemini CLI | `~/.gemini/tmp/*/chats/session-*.json(l)` → `parse_gemini_file` | `retrieveUserQuota` → `gemini_cli_limits` |
 | Precios | `precios.json` / `.cache/prices.json` (LiteLLM) → `rates_for`, `cost_of` | — |
+| Huella ambiental | Factores locales por modelo/proveedor (`IMPACT_CLOUD`, `IMPACT_TIERS`) sobre el mismo desglose de tokens → `impact_of` | — |
 
 ### Formato de un registro de uso
 
-`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None)`
+`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None, impacto | None)`
+
+donde `impacto` es `(electricidad_Wh, agua_directa_mL, agua_total_mL)`. Si un registro sintético llega sin el 8.º campo, `usage_summary()` lo estima automáticamente con `impact_of()`.
 
 Los lectores guardan además el desglose `(entrada sin caché, salida, caché leída, escritura de caché de 5 min, escritura de 1 h opcional)`,
 que es lo que usa `cost_of()`.
 
 ### Tarjetas de límites (`providers` en el JSON)
 
-`{name, status: ok|error|paused, windows: [{label, windowSeconds, usedPercent, resetsAt}], plan?,
-cachedAt?, offline?, stale?, layout?}`. `remember_tiles()` guarda la última tarjeta buena de cada cuenta
-en `.ai-usage-state.json` para seguir mostrándola si cambias de sesión (`offline`) o si falla la
+`{name, key?, status: ok|error|paused, windows: [{label, windowSeconds, usedPercent, resetsAt, forecast?}], plan?,
+cachedAt?, offline?, stale?, layout?}`. `key` es un identificador estable y anónimo (`tile_key()`, un hash,
+nunca el id de la cuenta ni el correo). `remember_tiles()` guarda la última tarjeta buena de cada cuenta
+por su `key` (o por su nombre si no tiene) en `.ai-usage-state.json`. `forecast_windows()` guarda muestras del % usado
+(`quotaHistory`, solo números) y añade `forecast: {ratePerHour, exhaustsAt | leftAtReset}` a las ventanas en vivo.
+Las tarjetas ocultas (`hiddenTiles`) también van por `key`. `spend.days`, `cost.byDay` e `impact.byDay` llevan todo el
+historial (el panel elige 7/30/90 días o todo); los totales y las tablas son de 30 días. Las preferencias del panel
+(`currency`, `waterScope`, `period`) se guardan en el motor con `/api/prefs` para seguir mostrándola si cambias de sesión (`offline`) o si falla la
 consulta (`stale`).
 
 ### Rendimiento
@@ -87,8 +100,13 @@ consulta (`stale`).
 
 `.cache/`, `.window-profile/`, `.ai-usage-state.json`, `__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
 
+La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
+En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o descartar perfiles sin sesión iniciada (`mode="delete"`) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
-Para distribuir usa python3 distribuir.py todo. Nunca copies la carpeta de trabajo completa
+El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
+biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas
+listas, quítalo de ellas: la compilación de Mac carga el motor con el Python recortado y falla si falta algo.
+Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Nunca copies la carpeta de trabajo completa
 ni incluyas nombres.json personalizado, datos locales, SDK, dist/ o sesiones en Proyecto.

@@ -2,7 +2,7 @@
 //
 // Arranca el motor incluido en la aplicación, muestra en la barra
 // el porcentaje que menos te queda y, al pulsarlo, despliega el panel en un popover.
-// Clic derecho: menú con ventana, refrescar, carpeta, inicio automático y salir.
+// Clic derecho: menú con ventana, actualizar, carpeta de datos, inicio automático y salir.
 //
 // Se compila con ./crear-app-mac.sh (usa Python 3 y swiftc de Xcode o sus
 // herramientas de línea de comandos).
@@ -32,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var manual = false
     private var stopping = false
     private var retries = 0
+    private let logQueue = DispatchQueue(label: "chostoken.motor-log")
+    // El motor es local: nunca debe pasar por el proxy del sistema (VPN o PAC corporativos).
+    private lazy var localSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [:]
+        config.urlCache = nil
+        return URLSession(configuration: config)
+    }()
+    private var pollFailures = 0  // como en Windows: un fallo suelto (p. ej. al despertar el Mac) no reinicia el motor
 
     // MARK: - Arranque
 
@@ -44,10 +53,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         termSource?.setEventHandler { NSApp.terminate(nil) }
         termSource?.resume()
 
-        // WKWebView necesita el menú de edición para los atajos de teclado en macOS.
+        // Sin icono en el Dock la barra de menús no se ve, pero sus atajos (⌘W, ⌘R, ⌘C…)
+        // siguen funcionando en la ventana y en el popover.
         let main = NSMenu()
+        let appMenu = NSMenu(title: "ChosToken")
+        appMenu.addItem(withTitle: "Actualizar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
+        appMenu.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: "Salir de ChosToken", action: #selector(quit), keyEquivalent: "q").target = self
+        main.addItem(withTitle: "ChosToken", action: nil, keyEquivalent: "").submenu = appMenu
         let edit = NSMenu(title: "Edición")
         edit.addItem(withTitle: "Deshacer", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Rehacer", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
         edit.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
         edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
@@ -87,6 +105,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     private func startServer() {
+        pollFailures = 0  // un fallo del motor anterior no cuenta para el nuevo
         let process = Process()
         let engine = resources.appendingPathComponent("motor")
         process.executableURL = engine.appendingPathComponent("bin/python3.14")
@@ -103,10 +122,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         process.environment = env
         process.currentDirectoryURL = resources
         let output = Pipe()
+        let errors = Pipe()
         input = Pipe()
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = errors
+        // Los avisos del motor van a motor.log (como en Windows) para poder diagnosticar en otros equipos.
+        errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            self?.appendLog(data)
+        }
         process.terminationHandler = { [weak self] child in
             DispatchQueue.main.async {
                 guard let self, self.server === child, !self.stopping else { return }
@@ -124,9 +150,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             retry()
             return
         }
-        // El propio motor comunica el puerto asignado por macOS.
-        DispatchQueue.global(qos: .utility).async {
-            let bytes = output.fileHandleForReading.availableData
+        // El propio motor comunica el puerto asignado por macOS en su primera línea. Se lee hasta el salto
+        // de línea y después se sigue vaciando la salida para que el motor nunca se bloquee al escribir.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            guard let self, self.server === process, self.baseURL == nil, process.isRunning else { return }
+            self.appendLog(Data("El motor no anunció su puerto en 20 s. Se reinicia.\n".utf8))
+            process.terminate()
+        }
+        var buffer = Data()
+        var announced = false
+        output.fileHandleForReading.readabilityHandler = { handle in
+            let data = handle.availableData
+            if data.isEmpty { handle.readabilityHandler = nil; return }
+            guard !announced else { return }
+            buffer.append(data)
+            guard let end = buffer.firstIndex(of: 10) else { return }
+            announced = true
+            let bytes = buffer[buffer.startIndex..<end]
             DispatchQueue.main.async {
                 guard self.server === process, process.isRunning else { return }
                 guard let line = String(data: bytes, encoding: .utf8),
@@ -147,6 +187,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     self.opening = false
                     self.togglePopover(button)
                 }
+            }
+        }
+    }
+
+    private func appendLog(_ data: Data) {
+        logQueue.async {
+            let folder = self.projectFolder
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let log = folder.appendingPathComponent("motor.log")
+            // Rotación: como mucho 256 KB más la copia anterior (motor.log.old).
+            if let size = (try? FileManager.default.attributesOfItem(atPath: log.path))?[.size] as? Int, size > 256 * 1024 {
+                let old = folder.appendingPathComponent("motor.log.old")
+                try? FileManager.default.removeItem(at: old)
+                try? FileManager.default.moveItem(at: log, to: old)
+            }
+            let stamp = ISO8601DateFormatter.string(from: Date(), timeZone: .current, formatOptions: [.withFullDate, .withTime, .withColonSeparatorInTime, .withSpaceBetweenDateAndTime])
+            let text = (String(data: data, encoding: .utf8) ?? "").split(separator: "\n", omittingEmptySubsequences: true)
+                .map { "\(stamp) \($0)\n" }.joined()
+            if !FileManager.default.fileExists(atPath: log.path) {
+                FileManager.default.createFile(atPath: log.path, contents: nil)
+            }
+            if let file = try? FileHandle(forWritingTo: log) {
+                defer { try? file.close() }
+                _ = try? file.seekToEnd()
+                try? file.write(contentsOf: Data(text.utf8))
             }
         }
     }
@@ -173,18 +238,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let requested = manual
         manual = false
         let path = "api/usage?bar=1" + (requested ? "&refresh=1" : "")
-        var request = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 6)
+        var request = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 15)
         request.setValue("1", forHTTPHeaderField: "X-ChosToken")
         updatingTitle = true
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        localSession.dataTask(with: request) { [weak self] data, response, _ in
             DispatchQueue.main.async {
                 guard let self, self.baseURL == base else { return }
                 self.updatingTitle = false
                 guard let response = response as? HTTPURLResponse else {
-                    self.showProblem("El motor no responde. Reconectando…")
-                    self.server?.terminate()
+                    self.pollFailures += 1
+                    if self.pollFailures >= 2 || self.server?.isRunning != true {
+                        self.pollFailures = 0
+                        self.showProblem("El motor no responde. Reconectando…")
+                        self.server?.terminate()
+                    } else {
+                        self.showProblem("El motor tarda en responder. Reintentando…")
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                            if self.baseURL == base { self.updateTitle() }
+                        }
+                    }
                     return
                 }
+                self.pollFailures = 0
                 let pending = response.statusCode == 202 || response.value(forHTTPHeaderField: "X-ChosToken-Updating") == "1"
                 if let data, let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
                     self.retries = 0
@@ -303,12 +378,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func showMenu() {
         let menu = NSMenu()
         menu.addItem(withTitle: "Abrir en ventana", action: #selector(openWindow), keyEquivalent: "o").target = self
-        menu.addItem(withTitle: "Refrescar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
-        menu.addItem(withTitle: "Abrir datos de ChosToken", action: #selector(openFolder), keyEquivalent: "").target = self
-        menu.addItem(.separator())
-        let login = menu.addItem(withTitle: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
-        login.target = self
-        if #available(macOS 13.0, *) { login.state = SMAppService.mainApp.status == .enabled ? .on : .off }
+        menu.addItem(withTitle: "Actualizar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
+        menu.addItem(withTitle: "Abrir carpeta de datos", action: #selector(openFolder), keyEquivalent: "").target = self
+        // El inicio automático necesita macOS 13: en versiones anteriores no se ofrece.
+        if #available(macOS 13.0, *) {
+            menu.addItem(.separator())
+            let login = menu.addItem(withTitle: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
+            login.target = self
+            login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Salir de ChosToken", action: #selector(quit), keyEquivalent: "q").target = self
         statusItem.menu = menu
@@ -351,6 +429,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func openFolder() {
+        try? FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
         NSWorkspace.shared.open(projectFolder)
     }
 

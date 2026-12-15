@@ -49,8 +49,12 @@
   .primary { background: #b6a5ff; color: #141127; border-color: transparent; }
   .primary:hover { color: #141127; background: #cabbff; }
   .primary:disabled { background: var(--platter); }
+  .danger { color: var(--critical); border-color: #ff727f44; }
+  .danger:hover { background: #ff727f22; color: #ffb4bc; border-color: #ff727f88; }
   .add { white-space: nowrap; padding: 7px 12px; }
   .add::before { content: "+"; font-size: 19px; line-height: 1; }
+  .add-like { white-space: nowrap; padding: 7px 12px; color: var(--faint); }
+  .add-like .icon { width: 15px; height: 15px; }
   #connect { width: min(94%, 490px); max-height: 92vh; overflow-y: auto; box-shadow: 0 24px 80px #0008; }
   #connect label { display: grid; gap: 6px; flex: 1; min-width: 135px; }
   #connect input, #connect select { width: 100%; min-width: 0; height: 42px; }
@@ -60,10 +64,13 @@
   #connect code { white-space: pre-wrap; display: block; margin-top: 9px; color: #b8e3ff; font-size: 12px; padding: 12px; background: #10121a; border-radius: 9px; overflow-wrap: anywhere; user-select: all; }
   #connect summary { cursor: pointer; color: var(--accent); margin-top: 15px; }
   #connect #feedback { color: var(--codex); }
+  #connect #feedback.warn { color: var(--warn); }
   #connect #feedback:empty { margin: 0; }
   .profiles { display: flex; gap: 9px; flex-wrap: wrap; margin-bottom: 20px; }
   .profiles button { border-radius: 18px; overflow-wrap: anywhere; }
   .profiles button::after { content: "↗"; color: var(--accent); }
+  .profiles button.pending { border-style: dashed; color: var(--warn); }
+  .profiles button.pending::after { content: "!"; color: var(--warn); }
   #welcome { margin-bottom: 18px; border-left: 3px solid var(--accent); background: linear-gradient(105deg, #28243f, var(--card)); }
   #welcome p, .intro { color: var(--dim); margin: 6px 0 16px; }
   .page-head .hint { margin-left: auto; }
@@ -105,8 +112,15 @@
 
   /* Cuotas y creaciones */
   .tiles { display: grid; grid-template-columns: repeat(var(--columns,6),minmax(0,1fr)); gap: 14px; }
-  .tile { display: flex; flex-direction: column; padding: 16px; container-type: inline-size; background: linear-gradient(155deg,var(--wash),transparent 64%),var(--card); }
-  .name { font-weight: 650; font-size: 15px; letter-spacing: -.25px; display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; }
+  .tile { position: relative; display: flex; flex-direction: column; padding: 16px; container-type: inline-size; background: linear-gradient(155deg,var(--wash),transparent 64%),var(--card); }
+  .tile-hide { position: absolute; top: 10px; right: 10px; padding: 4px; border: 0; border-radius: 50%; background: transparent; color: var(--faint); opacity: 0; transition: opacity .15s ease; }
+  .tile-hide .icon { width: 14px; height: 14px; }
+  .tile:hover .tile-hide, .tile:focus-within .tile-hide { opacity: 1; }
+  .tile-hide:hover { background: #ffffff14; color: var(--text); }
+  @media (hover: none) { .tile-hide { opacity: .75; } }
+  .hidden-list { display: grid; gap: 8px; margin-top: 14px; }
+  .hidden-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border-radius: 10px; background: var(--platter); border: 1px solid var(--border); font-size: 13px; }
+  .name { font-weight: 650; font-size: 15px; letter-spacing: -.25px; display: flex; align-items: center; gap: 7px; overflow-wrap: anywhere; padding-right: 22px; }
   .brand { height: 20px; width: 20px; color: var(--brand); flex: none; }
   .sub { font-size: 12px; color: var(--faint); margin-top: 3px; min-height: 17px; overflow-wrap: anywhere; }
   .warning { color: var(--warn); }
@@ -119,6 +133,9 @@
   .inactive .icon { width: 27px; height: 27px; margin: 0 auto 4px; }
   .keys, .err { margin-top: auto; border-top: 1px solid #ffffff16; padding-top: 10px; display: grid; align-items: center; font-size: 12px; }
   .keys { grid-template-columns: auto 1fr auto; gap: 7px 5px; }
+  .forecast { margin-top: 8px; font-size: 11.5px; line-height: 1.35; color: var(--dim); text-align: center; }
+  .forecast.warn { color: var(--warn); }
+  .trend { font-size: 13px; font-weight: 600; color: var(--dim); white-space: nowrap; }
   .slot, .reset { color: var(--dim); display: flex; align-items: center; gap: 5px; }
   .sw { width: 11px; border-radius: 3px; }
   .pct { text-align: right; font-weight: 650; }
@@ -214,6 +231,24 @@
   .media .stat { border-radius: 10px; background: var(--platter); padding: 13px; overflow-wrap: anywhere; }
   .media .k { color: var(--dim); font-size: 12px; }
   .media .n { font-weight: 700; font-size: 24px; }
+  .impact-box { margin-top: 18px; }
+  .impact-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-top: 15px; }
+  .impact-card { background: var(--platter); border: 1px solid var(--border); border-radius: 12px; padding: 15px 17px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .impact-card .label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--dim); }
+  .impact-card .label span { display: inline-flex; align-items: center; gap: 6px; }
+  .impact-card .label .icon { width: 15px; height: 15px; }
+  .impact-card .big { font-size: 26px; letter-spacing: -.8px; }
+  .impact-card .energy { color: var(--warn); }
+  .impact-card .water { color: var(--gemini); }
+  .impact-card .rate { font-size: 12px; color: var(--dim); }
+  .impact-card .equiv { font-size: 12px; color: var(--faint); margin-top: auto; padding-top: 8px; border-top: 1px solid #ffffff12; }
+  .impact-card .bar { margin: 4px 0; }
+  .impact-card .part { font-size: 12px; padding: 3px 0; gap: 8px; }
+  .impact-card .part b { white-space: nowrap; }
+  #impactHelp { width: min(94%, 640px); max-height: 90vh; overflow-y: auto; }
+  #impactHelp table { margin-top: 14px; font-size: 12px; }
+  #impactHelp th, #impactHelp td { padding: 7px 6px; }
+  .tip-eco { border-top: 1px solid #ffffff16; padding-top: 6px; color: var(--dim); }
 
   @media (max-width: 1320px) {
     .wrap { width: 96%; }
@@ -224,6 +259,7 @@
     .top { gap: 26px; }
     .actions { gap: 8px; }
     .activity, .extras { gap: 13px; margin-top: 13px; }
+    .impact-box { margin-top: 13px; }
     .status span:first-child { display: none; }
     .ag { grid-template-columns: 1fr; }
   }
@@ -252,6 +288,7 @@
     nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
     nav a, .embed nav a { height: 46px; }
     .activity { grid-template-columns: 1fr; }
+    .impact-grid { grid-template-columns: 1fr; }
     .streak { margin-top: 12px; }
     #todayBar { margin: 14px 0 8px; }
     .today h2 { min-height: 0; }
@@ -337,6 +374,7 @@
       <div class="head page-head">
         <h1>Límites de uso</h1>
         <div class="hint"><i class="pace"></i> Ritmo uniforme <button class="info" data-dialog="help" aria-label="Cómo leer los límites"><i data-icon="info"></i></button></div>
+        <button id="hiddenBtn" class="add-like" data-dialog="hiddenTilesDialog" hidden></button>
         <button class="add" data-dialog="connect">Añadir cuenta</button>
       </div>
       <div class="box" id="welcome" hidden>
@@ -350,10 +388,10 @@
           <div class="head">
             <h2><i data-icon="chart"></i>Consumo de tokens</h2>
             <div class="switch" role="group" aria-label="Periodo del gráfico">
-              <button data-days="7" aria-pressed="false">7 días</button><button data-days="30" aria-pressed="true">30 días</button>
+              <button data-days="7" aria-pressed="false">7 días</button><button data-days="30" aria-pressed="true">30 días</button><button data-days="90" aria-pressed="false">90 días</button><button data-days="all" aria-pressed="false">Todo</button>
             </div>
           </div>
-          <div class="summary"><span class="big" id="total"></span>
+          <div class="summary"><span class="big" id="total"></span><span class="trend" id="trend" hidden></span>
             <span class="estimate"><span id="value" class="money"></span> en API <button class="info" data-dialog="prices" aria-label="Cómo se calcula el valor de API"><i data-icon="info"></i></button></span>
           </div>
           <div class="plot" id="plot" tabindex="0" role="slider" aria-label="Consumo por día" aria-valuemin="1">
@@ -371,6 +409,19 @@
           <div class="streak"><i data-icon="flame"></i><span id="streak"></span></div>
         </section>
       </div>
+      <section class="box impact-box" id="impactBox">
+        <div class="head">
+          <h2><i data-icon="leaf"></i>Huella ambiental</h2>
+          <div class="hint">
+            <span id="impactPeriod">Últimos 30 días</span>
+            <div class="switch" id="waterScope" role="group" aria-label="Alcance del cálculo de agua">
+              <button data-water="total" aria-pressed="true" title="Refrigeración del centro de datos más agua de generación eléctrica">Agua total</button><button data-water="direct" aria-pressed="false" title="Solo refrigeración directa en el centro de datos">Solo refrigeración</button>
+            </div>
+            <button class="info" data-dialog="impactHelp" aria-label="Cómo se estima la huella ambiental"><i data-icon="info"></i></button>
+          </div>
+        </div>
+        <div class="impact-grid" id="impactGrid"></div>
+      </section>
       <div class="extras">
         <section class="box">
           <div class="head"><h2><i data-icon="layers"></i>Modelos más usados</h2><span class="muted">Últimos 30 días</span></div>
@@ -430,22 +481,36 @@
     <label>Nombre del perfil<input id="alias" maxlength="24" autocomplete="off" placeholder="trabajo" spellcheck="false"></label>
   </div>
   <p class="muted" id="hint">Usa letras sin acentos, números, guiones o guiones bajos. No introduzcas correos ni claves.</p>
-  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button></div>
+  <p class="muted" id="providerNote" hidden></p>
+  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button><button id="discard" hidden>Descartar pendiente</button><button id="removeProfile" class="danger" hidden>Eliminar perfil</button></div>
   <p role="status" id="feedback"></p>
   <details id="manual"><summary>Configurar desde la terminal</summary>
     <code id="command"></code><div class="steps"><button id="copy" disabled>Copiar comando</button></div>
   </details>
 </dialog>
+<dialog id="hiddenTilesDialog" aria-labelledby="hiddenTilesTitle">
+  <div class="head"><h2 id="hiddenTilesTitle">Tarjetas ocultas</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p id="hiddenNote">Estas cuentas siguen conectadas, pero no se muestran en Resumen.</p>
+  <div class="hidden-list" id="hiddenList"></div>
+  <div class="steps" style="margin-top:16px"><button class="primary" id="showAllTiles">Mostrar todas</button></div>
+</dialog>
 <dialog id="help" aria-labelledby="helpTitle">
   <div class="head"><h2 id="helpTitle">Cómo leer los límites</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p>Los anillos muestran el porcentaje disponible. El exterior corresponde a la primera fila y el interior a la segunda. El reloj indica cuánto falta para el reinicio.</p>
   <p>La marca roja indica cuánto te quedaría si repartieras el consumo de manera uniforme. En cuotas semanales y mensuales toma como referencia el final del día.</p>
-  <p>Gemini muestra tus creaciones en la app del Mac durante los últimos 30 días. No indica la cuota disponible.</p>
+  <p id="geminiAppHelp" hidden>La tarjeta Gemini cuenta tus creaciones en la app de Gemini del Mac durante los últimos 30 días. No indica la cuota disponible.</p>
 </dialog>
 <dialog id="prices" aria-labelledby="pricesTitle">
   <div class="head"><h2 id="pricesTitle">Valor estimado de API</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p>Es lo que costaría pagar por los tokens registrados en este equipo. Si usas una suscripción, este importe no es un cargo adicional.</p>
   <p id="costNote"></p>
+</dialog>
+<dialog id="impactHelp" aria-labelledby="impactHelpTitle">
+  <div class="head"><h2 id="impactHelpTitle">Consumo eléctrico y de agua estimado</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p>Estimación calculada sobre el desglose real de tokens de este equipo: <b>entrada sin caché (1×)</b>, <b>lectura de caché KV (0,1×)</b>, <b>escritura en caché (1,25×)</b> y <b>salida o razonamiento (5×)</b>, ajustada con el PUE y el WUE de cada proveedor.</p>
+  <p><b>Agua total</b> suma la refrigeración directa del centro de datos y el agua evaporada al generar la electricidad en la red. <b>Solo refrigeración</b> muestra únicamente el agua directa <i>in situ</i>.</p>
+  <table><thead><tr><th>Modelo / familia</th><th>Entrada / 1M</th><th>Salida / 1M</th><th>Caché / 1M</th><th>Agua / kWh</th></tr></thead><tbody id="impactRef"></tbody></table>
+  <p class="muted">Fuentes (2025–2026): Google Cloud (Elsworth et al., arXiv:2508.15734), OpenAI (Chun et al., dic. 2026), Jegham et al. («How Hungry is AI?», arXiv:2505.09598), Epoch AI, Microsoft FY25 y AWS 2026. Son estimaciones orientativas, no telemetría facturada.</p>
 </dialog>
 <script>
 "use strict";
@@ -457,7 +522,7 @@ function css(name) {
   return palette.get(name);
 }
 const COLORS = { claude: css("--claude"), gemini: css("--gemini"), codex: css("--codex") };
-const ORDER = ["claude", "codex", "antigravity", "gemini", "gemini cli", "opencode go", "glm"];
+const ORDER = ["claude", "codex", "antigravity", "gemini", "gemini cli"];
 let data = null;
 let now = Date.now();
 
@@ -469,6 +534,8 @@ const paths = {
   refresh: '<path d="M20 10a8.3 8.3 0 0 0-14-4L3 9m0-5v5h5m-4 5a8.3 8.3 0 0 0 14 4l3-3m0 5v-5h-5"/>',
   info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 16v-5m0-3.5v.1"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
+  eyeOff: '<path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.3 3.2M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/>',
   chart: '<path d="M3 4v16h18M6 14l5-6 4 4 6-7"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.2m4 0h.2"/>',
   flame: '<path d="M13 2c1 6-5 7-3 11-2 0-3-2-3-4-7 9 2 15 8 12 6-2 7-10-2-19Z"/>',
@@ -476,6 +543,9 @@ const paths = {
   tools: '<path d="M21 5a6 6 0 0 1-7 8L6 21a2.2 2.2 0 0 1-3-3l8-8a6 6 0 0 1 8-7l-4 4 2 2Z"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   pause: '<path stroke-width="4" d="M8 5v14m8-14v14"/>',
+  bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
+  drop: '<path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5Z"/>',
+  leaf: '<path d="M19 5c-7 0-12 4-13 11 4 1 11 0 13-11ZM6 16c2-3 5-5 9-7M6 16l-2 4"/>',
   claude: Array.from({length: 14}, (_,i) => '<path transform="rotate(' + i*360/14 + ' 12 12)" stroke-width="2.3" d="M12 12V' + (i%3 ? 1.5 : 3) + '"/>').join(""),
   codex: '<path stroke-width="2.2" d="m9 8 4 4-4 4m5 0h3"/><path d="m10 2-7 4v12l9 5 9-5V6l-9-5Z"/>',
   antigravity: '<path d="M2 19C8 18 7 5 12 5s4 13 10 14" stroke-width="3.5"/>',
@@ -491,23 +561,17 @@ const dot = color => `<i class="dot" style="background:${color}"></i>`;
 function keyOf(name) {
   const n = (name || "").toLowerCase();
   if (n === "antigravity" || n === "gemini") return "gemini";
-  if (n.includes("antigravity")) return "antigravity-claude";
   if (n.includes("claude") || n.includes("anthropic")) return "claude";
   if (n.includes("codex") || n.includes("openai") || n.includes("gpt")) return "codex";
   if (n.includes("gemini") || n.includes("google")) return "gemini";
-  if (n.includes("opencode")) return "opencode-go";
-  if (n.includes("glm") || n.includes("z.ai") || n.includes("zai")) return "glm";
   return "";
 }
 function colorOf(name) {
   const k = keyOf(name);
-  if (k === "antigravity-claude") return COLORS.claude;
   return COLORS[k] || css("--accent");
 }
 function graphColorOf(name) {
   const k = keyOf(name);
-  if (k === "opencode-go") return "#9a9cab";
-  if (k === "glm") return "#6c6f82";
   if (!k) return css("--faint");
   return colorOf(name);
 }
@@ -594,8 +658,33 @@ function keyRow(w, i, color) {
     <span class="reset" title="${esc(time)}">${icon("clock")}${compactReset(w)}</span>`;
 }
 
+// «~1 h 40 m», «~25 min», «~2 d 3 h».
+function duration(ms) {
+  const min = Math.max(1, Math.round(ms / 60000));
+  if (min < 60) return min + " min";
+  const h = Math.floor(min / 60), m = min % 60;
+  if (h < 24) return m ? `${h} h ${m} m` : `${h} h`;
+  const d = Math.floor(h / 24), hh = h % 24;
+  return hh ? `${d} d ${hh} h` : `${d} d`;
+}
+// Previsión del motor con el ritmo reciente: se avisa de la ventana que antes se agotaría.
+function forecastLine(windows) {
+  const named = w => windows.length > 1 ? (SLOT[slotOf(w)] || w.slotLabel || w.label) + ": " : "";
+  const start = (w, text) => { const n = named(w); return n ? n + text : text[0].toUpperCase() + text.slice(1); };
+  const rate = w => `Según tu ritmo reciente: ${decimal.format(w.forecast.ratePerHour || 0)} % por hora`;
+  const soon = windows.filter(w => w.forecast?.exhaustsAt && Date.parse(w.forecast.exhaustsAt) > now)
+    .sort((a, b) => Date.parse(a.forecast.exhaustsAt) - Date.parse(b.forecast.exhaustsAt))[0];
+  if (soon) return `<div class="forecast warn" title="${esc(rate(soon))}">${esc(start(soon,
+    "a este ritmo se agota en ~" + duration(Date.parse(soon.forecast.exhaustsAt) - now)))}</div>`;
+  const calm = windows.find(w => typeof w.forecast?.leftAtReset === "number");
+  if (calm) return `<div class="forecast" title="${esc(rate(calm))}">${esc(start(calm,
+    "llegarás al reinicio con ~" + Math.round(calm.forecast.leftAtReset) + " % libre"))}</div>`;
+  return "";
+}
+
 function tileHeading(p, subtitle, warning = false) {
-  return `<h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
+  return `<button class="tile-hide" data-hide-tile="${esc(p.key || p.name)}" aria-label="Ocultar ${esc(p.name)} de Resumen" title="Ocultar de Resumen">${icon("eyeOff")}</button>
+    <h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
     <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}</div>`;
 }
 
@@ -621,11 +710,50 @@ function appTile(p) {
     </div></article>`;
 }
 
+function renderHiddenDialog() {
+  // Se ocultan por clave estable de la cuenta (o por nombre si la tarjeta no tiene clave).
+  const ids = new Set(data?.hiddenTiles || []);
+  const hidden = [...(data?.providers || [])].filter(p => ids.has(p.key || p.name) || ids.has(p.name))
+    .map(p => ({id: p.key || p.name, name: p.name}));
+  const btn = byId("hiddenBtn");
+  btn.hidden = !hidden.length;
+  btn.innerHTML = `${icon("eye")}<span>Ocultas (${hidden.length})</span>`;
+  btn.title = "Ver las tarjetas ocultas";
+  const where = {Darwin: " ni cuentan para el porcentaje de la barra de menús",
+                 Windows: " ni cuentan para el aviso del icono del área de notificación"}[data?.platform] || "";
+  byId("hiddenNote").textContent = `Estas cuentas siguen conectadas, pero no se muestran en Resumen${where}.`;
+  byId("hiddenList").innerHTML = hidden.map(item => `<div class="hidden-row">
+    <span>${esc(item.name)}</span>
+    <button data-show-tile="${esc(item.id)}">Mostrar</button>
+  </div>`).join("") || '<p class="muted">No hay tarjetas ocultas.</p>';
+  byId("showAllTiles").hidden = !hidden.length;
+}
+async function changeHiddenTile(action, name) {
+  try {
+    const res = await fetch("/api/tiles", {
+      method: "POST",
+      headers: {"X-ChosToken": "1", "Content-Type": "application/json"},
+      body: JSON.stringify(name ? {action, name} : {action}),
+    });
+    if (!res.ok) throw new Error();
+    const out = await res.json();
+    if (data) data.hiddenTiles = out.hiddenTiles || [];
+    rendered.delete(renderTiles);
+    renderView();
+    if (action === "show_all" || byId("hiddenBtn").hidden) byId("hiddenTilesDialog").close();
+  } catch {
+    byId("error").textContent = "No se pudo actualizar la visibilidad de la tarjeta.";
+    byId("error").hidden = false;
+  }
+}
 function renderTiles() {
-  const providers = [...(data.providers || [])].sort((a,b) => rank(a) - rank(b));
+  const all = [...(data.providers || [])].sort((a,b) => rank(a) - rank(b));
+  const hiddenSet = new Set(data.hiddenTiles || []);
+  const providers = all.filter(p => !hiddenSet.has(p.key || p.name) && !hiddenSet.has(p.name));
   const count = providers.length;
-  byId("welcome").hidden = count > 0;
-  byId("tiles").hidden = !count;
+  renderHiddenDialog();
+  byId("welcome").hidden = all.length > 0;
+  byId("tiles").hidden = !all.length;
   byId("tiles").style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1,count));
   byId("tiles").innerHTML = providers.map(p => {
     if (p.layout === "app") return appTile(p);
@@ -661,8 +789,10 @@ function renderTiles() {
         <span class="value${rem === 100 ? " full" : ""}" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
         <small>restante</small>
       </div>
-      <div class="keys">${windows.map((w,i) => keyRow(w,i,shades[i] || brand)).join("")}</div></article>`;
-  }).join("") || '<p class="empty">No se han encontrado cuotas en este equipo.</p>';
+      <div class="keys">${windows.map((w,i) => keyRow(w,i,shades[i] || brand)).join("")}</div>
+      ${p.offline || p.stale ? "" : forecastLine(windows)}</article>`;
+  }).join("") || (all.length ? '<p class="empty">Has ocultado todas las tarjetas. Pulsa «Ocultas» arriba para mostrarlas.</p>' :
+    '<p class="empty">No se han encontrado cuotas en este equipo.</p>');
 }
 function ago(when) {
   const m = Math.max(0, Math.round((now - new Date(when).getTime()) / 60000));
@@ -687,7 +817,7 @@ function renderExtras() {
   byId("streak").innerHTML = `<b>${streak} ${streak === 1 ? "día" : "días"}</b> de actividad consecutiva`;
 }
 
-const GROUP_COLORS = { "Gemini (Antigravity)": COLORS.gemini, "Claude (Antigravity)": COLORS.claude, "GPT (Antigravity)": COLORS.codex };
+const GROUP_COLORS = { "Gemini (Antigravity)": COLORS.gemini };  // de Antigravity solo se cuentan modelos de Google
 const shortDate = d => d ? new Date(d + "T12:00:00").toLocaleDateString("es", { day: "numeric", month: "short", year: "2-digit" }) : "—";
 
 function toolColor(tool) {
@@ -701,7 +831,7 @@ function toolColor(tool) {
     return [COLORS.codex, "#a2edd8", "#4aaf90"][Math.min(Math.max(0, names.indexOf(tool)), 2)];
   }
   if (tool === "Antigravity") return COLORS.gemini;
-  if (tool === "Gemini CLI") return "#8fbcff";
+  if (tool.startsWith("Gemini CLI")) return "#8fbcff";
   return "#a4a8bd";
 }
 
@@ -734,6 +864,19 @@ function renderAccounts() {
   for (const {alias,provider} of data.profiles || []) {
     const button = document.createElement("button");
     button.textContent = tools[provider].name + " · " + alias;
+    button.onclick = () => {
+      byId("provider").value = provider;
+      byId("alias").value = alias;
+      profilePreview();
+      byId("connect").showModal();
+    };
+    profiles.append(button);
+  }
+  for (const {alias,provider} of data.pendingProfiles || []) {
+    const button = document.createElement("button");
+    button.className = "pending";
+    button.textContent = tools[provider].name + " · " + alias + " (pendiente)";
+    button.title = "Perfil sin sesión iniciada: reintenta el acceso o descártalo";
     button.onclick = () => {
       byId("provider").value = provider;
       byId("alias").value = alias;
@@ -831,14 +974,31 @@ function money(usd) {
 const moneySpan = usd => `<span class="money">${money(usd)}</span>`;
 const dateKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
+const FAMILY_LABELS = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" };
+// Días del periodo elegido. «Todo» va desde el primer día con actividad (al menos una semana).
+function spanDays(spend) {
+  if (period !== "all") return period;
+  const first = spend.days.length ? new Date(spend.days[0].date + "T12:00:00") : null;
+  if (!first) return 7;
+  const last = new Date(data.refreshedAt); last.setHours(12, 0, 0, 0);
+  return Math.max(7, Math.round((last - first) / 86400000) + 1);
+}
+const periodText = () => period === "all" ? "todo el historial" : `los últimos ${period} días`;
 function chartData(spend) {
-  const series = spend.providers.filter(p => p.tokens > 0).sort((a, b) => b.tokens - a.tokens)
-    .map(p => ({ id: p.provider, label: p.label }));
+  const n = spanDays(spend);
   const byDate = Object.fromEntries(spend.days.map(d => [d.date, d]));
+  const keyAt = i => { const d = new Date(data.refreshedAt); d.setDate(d.getDate() - i); return dateKey(d); };
+  // La leyenda sale de los días del periodo: un proveedor sin tokens en él no aparece.
+  const sums = {};
+  for (let i = n-1; i >= 0; i--) {
+    for (const slice of (byDate[keyAt(i)] || {}).providers || []) sums[slice.provider] = (sums[slice.provider] || 0) + slice.tokens;
+  }
+  const labels = Object.fromEntries((spend.providers || []).map(p => [p.provider, p.label]));
+  const series = Object.entries(sums).filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1])
+    .map(([id]) => ({ id, label: labels[id] || FAMILY_LABELS[id] || id }));
   const days = []; let total = 0, peak = 0;
-  for (let i = period-1; i >= 0; i--) {
-    const d = new Date(data.refreshedAt); d.setDate(d.getDate() - i);
-    const key = dateKey(d);
+  for (let i = n-1; i >= 0; i--) {
+    const key = keyAt(i);
     const values = series.map(s => {
       const slice = ((byDate[key] || {}).providers || []).find(x => x.provider === s.id);
       return slice ? Math.max(0, slice.tokens) : 0;
@@ -847,7 +1007,15 @@ function chartData(spend) {
     total += sum; peak = Math.max(peak, sum);
     days.push({ key, values, total: sum });
   }
-  return { series, days, total, peak };
+  // Mismo número de días justo antes, para la comparativa (no en «Todo»).
+  let previous = null;
+  if (period !== "all") {
+    previous = 0;
+    for (let i = 2*n-1; i >= n; i--) {
+      for (const slice of (byDate[keyAt(i)] || {}).providers || []) previous += Math.max(0, slice.tokens);
+    }
+  }
+  return { series, days, total, peak, n, previous };
 }
 
 // Curva suave (monótona) que no se pasa de los puntos.
@@ -862,7 +1030,103 @@ function smooth(points) {
   return d;
 }
 
-let period = 30;
+// ---- huella ambiental (Wh / kWh y mL / L)
+let waterScope = "total", waterChosen = false;
+try { if (localStorage.getItem("aiusage.waterScope") === "direct") waterScope = "direct"; } catch { /* Sin almacenamiento local. */ }
+const decimal2 = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
+function formatWh(wh) {
+  if (wh === null || wh === undefined || !isFinite(wh)) return "—";
+  if (wh >= 1000) return decimal2.format(wh / 1000) + " kWh";
+  if (wh >= 100) return integer.format(wh) + " Wh";
+  if (wh >= 1) return decimal.format(wh) + " Wh";
+  if (wh > 0) return decimal2.format(wh) + " Wh";
+  return "0 Wh";
+}
+function formatWater(ml) {
+  if (ml === null || ml === undefined || !isFinite(ml)) return "—";
+  if (ml >= 1000) return decimal2.format(ml / 1000) + " L";
+  if (ml >= 100) return integer.format(ml) + " mL";
+  if (ml >= 1) return decimal.format(ml) + " mL";
+  if (ml > 0) return decimal2.format(ml) + " mL";
+  return "0 mL";
+}
+function formatEquivEnergy(wh) {
+  if (!(wh > 0)) return "Sin consumo eléctrico en este periodo";
+  const charges = wh / 15; // ~15 Wh por carga completa de smartphone
+  if (charges >= 0.5) return `≈ ${decimal.format(charges)} cargas de móvil (15 Wh)`;
+  const ledMin = (wh / 10) * 60; // bombilla LED de 10 W
+  return `≈ ${decimal.format(ledMin)} min de bombilla LED (10 W)`;
+}
+function formatEquivWater(ml) {
+  if (!(ml > 0)) return "Sin consumo hídrico en este periodo";
+  if (ml >= 1500) return `≈ ${decimal.format(ml / 1000)} botellas de 1 L`;
+  const glasses = ml / 250; // 250 mL por vaso
+  if (glasses >= 0.2) return `≈ ${decimal.format(glasses)} vasos de agua (250 mL)`;
+  return `≈ ${integer.format(Math.max(1, Math.round(ml / 5)))} cucharaditas (5 mL)`;
+}
+function renderImpact() {
+  const imp = data.impact;
+  if (!imp) { byId("impactBox").hidden = true; return; }
+  byId("impactBox").hidden = false;
+  byId("impactPeriod").textContent = period === "all" ? "Todo el historial" : `Últimos ${period} días`;
+  const days = (chart || chartData(data.spend || {providers: [], days: []})).days;
+  const dayKeys = new Set(days.map(d => d.key));
+  const totalTokens = days.reduce((s, d) => s + d.total, 0);
+  const waterKey = waterScope === "direct" ? "waterDirectMl" : "waterTotalMl";
+  const whTotal = days.reduce((s, d) => s + ((imp.byDay?.[d.key]?.wh) || 0), 0);
+  const waterTotal = days.reduce((s, d) => s + ((imp.byDay?.[d.key]?.[waterKey]) || 0), 0);
+  const whToday = imp.whToday || 0;
+  const waterToday = (waterScope === "direct" ? imp.waterDirectMlToday : imp.waterTotalMlToday) || 0;
+  const whPerM = totalTokens > 0 ? whTotal / (totalTokens / 1e6) : null;
+  const waterPerM = totalTokens > 0 ? waterTotal / (totalTokens / 1e6) : null;
+
+  const families = (imp.byFamily || []).map(f => {
+    let tokens = 0, wh = 0, water = 0;
+    for (const [day, vals] of Object.entries(f.byDay || {})) {
+      if (!dayKeys.has(day)) continue;
+      tokens += vals[0] || 0;
+      wh += vals[1] || 0;
+      water += vals[waterScope === "direct" ? 2 : 3] || 0;
+    }
+    return { family: f.family, label: f.label, tokens, wh, water };
+  }).filter(f => f.tokens > 0).sort((a, b) => b.wh - a.wh);
+
+  const famBar = families.map(f => `<div style="flex:${Math.max(f.wh, 0.001)};background:${familyColor(f.family)}"></div>`).join("");
+  const famRows = families.map(f => {
+    const rate = f.tokens > 0 ? formatWh(f.wh / (f.tokens / 1e6)) + "/M" : "—";
+    return `<div class="part" title="${esc(f.label)}: ${rate} · ${compact(f.tokens)} tokens">
+      <span>${dot(familyColor(f.family))}${esc(f.label)}</span>
+      <b>${formatWh(f.wh)} · ${formatWater(f.water)}</b></div>`;
+  }).join("") || '<p class="muted">Sin tokens registrados en este periodo.</p>';
+
+  byId("impactGrid").innerHTML = `
+    <div class="impact-card">
+      <div class="label"><span>${icon("bolt")}Electricidad estimada</span><span class="muted">Hoy: ${formatWh(whToday)}</span></div>
+      <div class="big energy">${formatWh(whTotal)}</div>
+      <div class="rate">${whPerM !== null ? `Media real: <b>${formatWh(whPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="equiv">${formatEquivEnergy(whTotal)}</div>
+    </div>
+    <div class="impact-card">
+      <div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua (solo refrigeración)" : "Agua total (con red)"}</span><span class="muted">Hoy: ${formatWater(waterToday)}</span></div>
+      <div class="big water">${formatWater(waterTotal)}</div>
+      <div class="rate">${waterPerM !== null ? `Media real: <b>${formatWater(waterPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="equiv">${formatEquivWater(waterTotal)}</div>
+    </div>
+    <div class="impact-card">
+      <div class="label"><span>Por proveedor</span><span class="muted">${compact(totalTokens)} tok</span></div>
+      <div class="bar">${famBar}</div>
+      <div>${famRows}</div>
+      <div class="equiv">Incluye ahorro del 90 % en lectura de caché KV</div>
+    </div>`;
+
+  byId("impactRef").innerHTML = (imp.reference || []).map(r => `<tr>
+    <td><span class="tool">${dot(familyColor(r.family))}${esc(r.tier)}</span></td>
+    <td>${formatWh(r.inWhPerM)}</td><td>${formatWh(r.outWhPerM)}</td><td>${formatWh(r.cacheWhPerM)}</td>
+    <td>${waterScope === "direct" ? formatWater(r.waterDirectMlPerKwh) : formatWater(r.waterTotalMlPerKwh)}</td>
+  </tr>`).join("");
+}
+
+let period = 30, periodChosen = false;
 let chart;
 let selectedDay = null;
 const plot = byId("plot");
@@ -875,6 +1139,14 @@ function renderChart() {
   byId("total").textContent = compact(c.total);
   byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
   byId("value").textContent = money(estimate);
+  const trend = byId("trend");
+  trend.hidden = !(c.previous > 0);
+  if (c.previous > 0) {
+    const change = (c.total - c.previous) / c.previous * 100;
+    const word = period === 7 ? "la semana anterior" : `los ${period} días anteriores`;
+    trend.textContent = `${change >= 0 ? "▲" : "▼"} ${integer.format(Math.abs(change))} % vs ${word}`;
+    trend.title = `${c.previous.toLocaleString("es-ES")} tokens en ${word}`;
+  }
   byId("legend").innerHTML = c.series.map(s => `<span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>`).join("");
   const today = c.days[c.days.length-1];
   byId("todayBig").textContent = compact(today.total);
@@ -887,13 +1159,13 @@ function renderChart() {
     '<p class="muted">Sin actividad registrada hoy.</p>';
   plot.hidden = !c.peak;
   byId("noTokens").hidden = !!c.peak;
-  byId("noTokens").textContent = `Sin tokens en los últimos ${period} días`;
+  byId("noTokens").textContent = `Sin tokens en ${periodText()}`;
   if (!c.peak) { hideDay(); return; }
 
   // Escala en cuatro intervalos redondos, común a todas las capas apiladas.
   const unit = 10 ** Math.floor(Math.log10(c.peak / 4));
   const max = 4 * Math.ceil(c.peak / (4 * unit)) * unit;
-  const x = i => 1000 * i / (period - 1);
+  const x = i => 1000 * i / (c.n - 1);
   const y = v => 150 * (1 - v / max);
   let grid = "", axes = "";
   for (let i=0; i<=4; i++) {
@@ -901,9 +1173,10 @@ function renderChart() {
     axes += `<span class="axis y" style="top:${i*25}%">${compact(max * (4-i)/4)}</span>`;
   }
   for (let n=0; n<=6; n++) {
-    const i = Math.round(n * (period - 1) / 6);
+    const i = Math.round(n * (c.n - 1) / 6);
     const date = new Date(c.days[i].key + "T12:00:00");
-    const label = n === 6 ? "Hoy" : date.toLocaleDateString("es-ES",{day:"numeric",month:"short"});
+    const label = n === 6 ? "Hoy" : date.toLocaleDateString("es-ES",
+      c.n > 330 ? {month:"short", year:"2-digit"} : {day:"numeric",month:"short"});
     axes += `<span class="axis x${n%2 ? " minor" : ""}" style="left:${x(i)/10}%">${label}</span>`;
   }
   byId("axes").innerHTML = axes;
@@ -921,13 +1194,14 @@ function renderChart() {
       <path d="${upper}" fill="none" stroke="${color}" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`);
   }
   byId("chart").innerHTML = grid + layers.reverse().join("");
-  plot.setAttribute("aria-valuemax", period);
-  showDay(selectedDay ?? period-1, selectedDay !== null);
+  plot.setAttribute("aria-valuemax", c.n);
+  if (selectedDay !== null && selectedDay > c.n - 1) selectedDay = null;
+  showDay(selectedDay ?? c.n-1, selectedDay !== null);
 }
 
 function showDay(index, visible = true) {
   if (!chart?.peak) return;
-  const i = Math.max(0, Math.min(period-1, index));
+  const i = Math.max(0, Math.min(chart.n-1, index));
   const d = chart.days[i];
   const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES", {weekday:"long",day:"numeric",month:"short"});
   const value = money(data.cost?.byDay?.[d.key] ?? (d.total ? null : 0));
@@ -937,10 +1211,13 @@ function showDay(index, visible = true) {
   if (!visible) return;
   selectedDay = i;
   const tip = byId("tooltip");
+  const dayImp = data.impact?.byDay?.[d.key];
+  const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
   tip.hidden = byId("cursor").hidden = false;
   tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString("es-ES")} tokens <span class="money">${value}</span></div>` +
-    parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("");
-  const x = i * plot.clientWidth / (period-1);
+    parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
+    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>Electricidad · agua</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
+  const x = i * plot.clientWidth / (chart.n-1);
   byId("cursor").style.left = x + "px";
   tip.style.left = Math.max(-35, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
     plot.clientWidth-tip.offsetWidth)) + "px";
@@ -952,17 +1229,18 @@ function hideDay() {
 
 for (const event of ["pointermove","pointerdown"]) plot.addEventListener(event, e => {
   const rect = plot.getBoundingClientRect();
-  const day = Math.round((e.clientX-rect.left) / rect.width * (period-1));
+  const day = Math.round((e.clientX-rect.left) / rect.width * ((chart?.n || 2)-1));
   if (day !== selectedDay) showDay(day);
 });
 plot.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") hideDay(); });
 document.addEventListener("pointerdown", e => { if (!plot.contains(e.target)) hideDay(); });
-plot.addEventListener("focus", () => showDay(selectedDay ?? period-1));
+plot.addEventListener("focus", () => showDay(selectedDay ?? (chart?.n || 1)-1));
 plot.addEventListener("blur", hideDay);
 window.addEventListener("resize", hideDay);
 plot.addEventListener("keydown", e => {
-  const i = selectedDay ?? period-1;
-  const keys = { ArrowLeft:i-1, ArrowDown:i-1, ArrowRight:i+1, ArrowUp:i+1, Home:0, End:period-1 };
+  const last = (chart?.n || 1) - 1;
+  const i = selectedDay ?? last;
+  const keys = { ArrowLeft:i-1, ArrowDown:i-1, ArrowRight:i+1, ArrowUp:i+1, Home:0, End:last };
   if (e.key === "Escape") hideDay();
   if (Number.isInteger(keys[e.key])) { e.preventDefault(); showDay(keys[e.key]); }
 });
@@ -988,17 +1266,18 @@ function changed(part, ...inputs) {
 
 function renderView() {
   if (!data) return;
-  const {cost, providers, spend, models, tools, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
+  const {cost, impact, providers, spend, models, tools, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (view === "resumen") {
-    changed(renderTiles, providers, Math.floor(now / 30000));
+    changed(renderTiles, providers, data.hiddenTiles, Math.floor(now / 30000));
     changed(renderChart, spend, cost, currency, period, dateKey(new Date(data.refreshedAt)));
+    changed(renderImpact, impact, spend, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderExtras, models, tools, streak, accounts, currency, rate);
   } else if (view === "proyectos") {
     changed(renderProjects, projects, accounts, currency, rate, byId("query").value, byId("sort").value);
   } else if (view === "cuentas") {
-    changed(renderAccounts, claudeAccounts, codexAccounts, currency, rate, data.profiles);
+    changed(renderAccounts, claudeAccounts, codexAccounts, currency, rate, data.profiles, data.pendingProfiles);
   } else {
     changed(renderAntigravity, antigravity, currency, rate);
   }
@@ -1006,6 +1285,7 @@ function renderView() {
 
 function render() {
   if (!data) return;
+  byId("geminiAppHelp").hidden = data.platform !== "Darwin";
   renderPrices(data.cost || {});
   renderView();
   const time = new Date(data.refreshedAt);
@@ -1023,10 +1303,22 @@ function selectedProfile() {
   const alias = byId("alias").value.trim().toLowerCase();
   const valid = /^[a-z0-9][a-z0-9_-]{0,23}$/.test(alias);
   const known = data?.profiles?.some(p => p.alias === alias && p.provider === provider);
-  return {provider,alias,valid,known};
+  const pending = !known && data?.pendingProfiles?.some(p => p.alias === alias && p.provider === provider);
+  return {provider,alias,valid,known,pending};
+}
+function setFeedback(text, warn = false) {
+  const el = byId("feedback");
+  el.textContent = text;
+  el.classList.toggle("warn", warn);
+}
+let confirmRemove = false;
+function resetRemoveConfirm() {
+  confirmRemove = false;
+  byId("removeProfile").textContent = "Eliminar perfil";
 }
 function profilePreview() {
-  const {provider,alias,valid,known} = selectedProfile();
+  resetRemoveConfirm();
+  const {provider,alias,valid,known,pending} = selectedProfile();
   const t = tools[provider];
   const folder = t.folder + (valid ? alias : "trabajo");
   const run = known ? t.use : t.login;
@@ -1038,12 +1330,26 @@ function profilePreview() {
   byId("manual").open = data?.platform === "Linux";
   byId("launch").disabled = !valid;
   byId("launch").hidden = data?.platform === "Linux";
-  byId("launch").textContent = known ? "Abrir perfil" : "1 · Abrir terminal";
+  byId("launch").textContent = known ? "Abrir perfil" : pending ? "1 · Reintentar acceso" : "1 · Abrir terminal";
+  byId("discard").hidden = !pending;
+  byId("discard").disabled = !pending;
+  byId("removeProfile").hidden = !known;
+  byId("removeProfile").disabled = !known;
   byId("connectTitle").textContent = known ? t.name + " · " + alias : "Añadir cuenta";
   byId("check").disabled = byId("copy").disabled = !valid;
   byId("check").textContent = known || data?.platform === "Linux" ? "Comprobar" : "2 · Comprobar";
-  byId("feedback").textContent = known ? "Perfil detectado. La cuota se muestra en Resumen cuando el servicio la facilita." :
-    !valid && alias ? "Empieza con una letra o un número y evita espacios y símbolos." : "";
+  const note = byId("providerNote");
+  if (provider === "gemini") {
+    note.textContent = "Nota: Google cerró el inicio de sesión personal en Gemini CLI. Para cuentas personales de Gemini usa Antigravity (se detecta automáticamente). Gemini CLI solo funciona con Google Cloud/Enterprise o clave de API.";
+    note.hidden = false;
+  } else {
+    note.textContent = "";
+    note.hidden = true;
+  }
+  if (known) setFeedback("Perfil detectado. La cuota se muestra en Resumen cuando el servicio la facilita.");
+  else if (pending) setFeedback("Perfil pendiente sin sesión iniciada. Puedes reintentar el acceso o descartarlo.", true);
+  else if (!valid && alias) setFeedback("Empieza con una letra o un número y evita espacios y símbolos.", true);
+  else setFeedback("");
 }
 byId("alias").oninput = byId("provider").onchange = profilePreview;
 byId("launch").onclick = async () => {
@@ -1053,33 +1359,84 @@ byId("launch").onclick = async () => {
   try {
     const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
     if (!result.ok) throw new Error();
-    byId("feedback").textContent = (await result.json()).message;
+    const message = (await result.json()).message;
+    setFeedback(message, /No se encontró|ya existe/i.test(message));
   } catch {
-    byId("feedback").textContent = "No se pudo iniciar el asistente. Usa el comando manual.";
+    setFeedback("No se pudo iniciar el asistente. Usa el comando manual.", true);
     byId("manual").open = true;
   } finally {
     byId("launch").disabled = !selectedProfile().valid;
   }
 };
+byId("discard").onclick = async () => {
+  const {provider,alias,pending} = selectedProfile();
+  if (!pending) return;
+  byId("discard").disabled = true;
+  try {
+    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"delete"})});
+    if (!result.ok) throw new Error();
+    const message = (await result.json()).message;
+    await load(true);
+    profilePreview();
+    setFeedback(message);
+  } catch {
+    setFeedback("No se pudo descartar el perfil pendiente.", true);
+  } finally {
+    byId("discard").disabled = !selectedProfile().pending;
+  }
+};
+byId("removeProfile").onclick = async () => {
+  const {provider,alias,known} = selectedProfile();
+  if (!known) return;
+  if (!confirmRemove) {
+    confirmRemove = true;
+    byId("removeProfile").textContent = "¿Seguro? Pulsa de nuevo";
+    setFeedback("Se eliminará este perfil secundario y su tarjeta de Resumen. Tu cuenta principal no se toca.", true);
+    return;
+  }
+  byId("removeProfile").disabled = true;
+  try {
+    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"remove"})});
+    if (!result.ok) throw new Error();
+    const message = (await result.json()).message;
+    await load(true);
+    profilePreview();
+    setFeedback(message);
+  } catch {
+    resetRemoveConfirm();
+    setFeedback("No se pudo eliminar el perfil secundario.", true);
+  } finally {
+    byId("removeProfile").disabled = !selectedProfile().known;
+  }
+};
+byId("tiles").addEventListener("click", e => {
+  const btn = e.target.closest("[data-hide-tile]");
+  if (btn) changeHiddenTile("hide", btn.dataset.hideTile);
+});
+byId("hiddenList").addEventListener("click", e => {
+  const btn = e.target.closest("[data-show-tile]");
+  if (btn) changeHiddenTile("show", btn.dataset.showTile);
+});
+byId("showAllTiles").addEventListener("click", () => changeHiddenTile("show_all"));
 byId("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(byId("command").textContent);
-    byId("feedback").textContent = "Comando copiado.";
+    setFeedback("Comando copiado.");
   } catch {
     const range = document.createRange();
     range.selectNodeContents(byId("command"));
     getSelection().removeAllRanges();
     getSelection().addRange(range);
-    byId("feedback").textContent = "Copia el texto seleccionado.";
+    setFeedback("Copia el texto seleccionado.");
   }
 };
 byId("check").onclick = async () => {
   byId("check").disabled = true;
-  byId("feedback").textContent = "Buscando perfiles…";
+  setFeedback("Buscando perfiles…");
   const updated = await load(true);
   profilePreview();
-  if (!updated) byId("feedback").textContent = "No se pudo actualizar. Vuelve a intentarlo.";
-  else if (!selectedProfile().known) byId("feedback").textContent = "Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.";
+  if (!updated) setFeedback("No se pudo actualizar. Vuelve a intentarlo.", true);
+  else if (!selectedProfile().known) setFeedback("Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.", true);
 };
 let currentLoad;
 async function load(force, wait = Boolean(data)) {
@@ -1098,7 +1455,9 @@ async function readUsage(force, wait) {
     const query = force ? "?refresh=1" : wait ? "?wait=1" : "";
     const request = q => fetch("/api/usage" + q, {cache:"no-store",headers:{"X-ChosToken":"1"}});
     let res = await request(query);
-    while (res.status === 202) {
+    // Como mucho ~45 s esperando la primera lectura: si el motor no responde, se avisa en vez de seguir sin fin.
+    for (let tries = 0; res.status === 202; tries++) {
+      if (tries >= 75) throw new Error("El motor tarda demasiado");
       byId("loading").textContent = "Leyendo tus registros y consultando cuotas…";
       await new Promise(resolve => setTimeout(resolve, 600));
       res = await request("?wait=1");
@@ -1150,15 +1509,29 @@ byId("sort").addEventListener("change", renderView);
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
   currencyChosen = true;
   currency = b.dataset.currency;
-  fetch("/api/currency", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
-    body:JSON.stringify({currency}),keepalive:true}).catch(() => {});
+  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+    body:JSON.stringify({name:"currency", value:currency}),keepalive:true}).catch(() => {});
   try { localStorage.setItem("aiusage.currency", currency); } catch { /* Preferencia solo para esta ventana. */ }
   markButtons("currency", currency);
   render();
 }));
 document.querySelectorAll("[data-days]").forEach(b => b.addEventListener("click", () => {
-  period = Number(b.dataset.days);
+  periodChosen = true;
+  period = b.dataset.days === "all" ? "all" : Number(b.dataset.days);
+  selectedDay = null;
+  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+    body:JSON.stringify({name:"period", value:String(period)}),keepalive:true}).catch(() => {});
   markButtons("days",period);
+  hideDay();
+  renderView();
+}));
+document.querySelectorAll("[data-water]").forEach(b => b.addEventListener("click", () => {
+  waterChosen = true;
+  waterScope = b.dataset.water === "direct" ? "direct" : "total";
+  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+    body:JSON.stringify({name:"waterScope", value:waterScope}),keepalive:true}).catch(() => {});
+  try { localStorage.setItem("aiusage.waterScope", waterScope); } catch { /* Preferencia solo para esta ventana. */ }
+  markButtons("water", waterScope);
   hideDay();
   renderView();
 }));
@@ -1192,20 +1565,34 @@ function setPanelOpen(open) {
   pollTimer = setInterval(() => load(false), 60000);
   clockTimer = setInterval(() => {
     now = Date.now();
-    if (data && view === "resumen") changed(renderTiles, data.providers, Math.floor(now / 30000));
+    // Mismos argumentos que en renderView: si no, la tarjeta se redibuja aunque nada cambie.
+    if (data && view === "resumen") changed(renderTiles, data.providers, data.hiddenTiles, Math.floor(now / 30000));
   }, 30000);
 }
 document.addEventListener("visibilitychange", () => setPanelOpen(panelOpen));
 navigate();
 markButtons("currency",currency);
+markButtons("water",waterScope);
 setPanelOpen(true);
-// Los contenedores nativos usan un puerto nuevo en cada arranque.
-fetch("/api/currency", {cache:"no-store"}).then(r => r.json()).then(saved => {
-  if (!currencyChosen && ["USD","EUR"].includes(saved) && saved !== currency) {
-    currency = saved;
+// Los contenedores nativos usan un puerto nuevo en cada arranque: las preferencias se guardan en el motor.
+fetch("/api/prefs", {cache:"no-store"}).then(r => r.json()).then(saved => {
+  let redraw = false;
+  if (!currencyChosen && ["USD","EUR"].includes(saved.currency) && saved.currency !== currency) {
+    currency = saved.currency;
     markButtons("currency", currency);
-    render();
+    redraw = true;
   }
+  if (!periodChosen && ["7","30","90","all"].includes(saved.period) && saved.period !== String(period)) {
+    period = saved.period === "all" ? "all" : Number(saved.period);
+    markButtons("days", period);
+    redraw = true;
+  }
+  if (!waterChosen && ["total","direct"].includes(saved.waterScope) && saved.waterScope !== waterScope) {
+    waterScope = saved.waterScope;
+    markButtons("water", waterScope);
+    redraw = true;
+  }
+  if (redraw) render();
 }).catch(() => {});
 </script>
 </body>

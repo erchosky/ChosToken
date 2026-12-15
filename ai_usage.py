@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """ChosToken — panel local de límites y tokens de IA (Mac, Windows y Linux).
 
-Solo usa la biblioteca estándar de Python. Lee lo que ya guardan en tu equipo
-Claude Code, Codex y Antigravity, y sirve un panel en http://127.0.0.1:8787.
+Solo usa la biblioteca estándar de Python. Lee lo que ya guardan en tu equipo Claude Code
+(y la app de escritorio de Claude), Codex, Antigravity (solo modelos de Google), Gemini CLI
+y la app de Gemini para Mac, y sirve un panel local. Desde la carpeta escucha en
+http://127.0.0.1:8787 (o el siguiente puerto libre); las apps de Mac y Windows piden
+un puerto libre al sistema con --port 0.
 
     python3 ai_usage.py            # abre el panel en una ventana
     python3 ai_usage.py --no-open  # solo el servidor
@@ -16,9 +19,12 @@ Antigravity y `agy usage`) y de aiusage (todo local, solo en 127.0.0.1).
 from __future__ import annotations
 
 import argparse
+import bisect
 import collections
 import hashlib
 import signal
+import socket
+import math
 import base64
 import datetime as dt
 import glob
@@ -26,6 +32,7 @@ from functools import lru_cache
 from itertools import chain
 import json
 import mmap
+import ntpath
 import os
 import pickle
 import platform
@@ -55,9 +62,46 @@ ANTIGRAVITY_DIRS = [GEMINI_DIR / name for name in
                     ("antigravity", "antigravity-ide", "antigravity-insiders", "antigravity-cli")]
 DAYS = 30
 SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
+VERSION = "1.0"  # única fuente de la versión: la usan las peticiones y distribuir.py
+USER_AGENT = f"ChosToken/{VERSION}"
 
 
 # ---------------------------------------------------------------- utilidades
+
+def hidden_subprocess_kwargs() -> dict:
+    """Evita ventanas de consola CMD al ejecutar subprocesos auxiliares en Windows."""
+    kwargs: dict = {"stdin": subprocess.DEVNULL}
+    if SYSTEM != "Windows":
+        return kwargs
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if flags:
+        kwargs["creationflags"] = flags
+    startup_cls = getattr(subprocess, "STARTUPINFO", None)
+    if startup_cls is not None:
+        info = startup_cls()
+        info.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        info.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = info
+    return kwargs
+
+
+def normalize_project_path(folder: str) -> str:
+    """Unifica separadores y unidad en Windows (incl. file:///c:/... de Antigravity)."""
+    if not folder:
+        return ""
+    text = str(folder).strip()
+    if SYSTEM == "Windows":
+        if re.match(r"^/[a-zA-Z]:/", text):
+            text = text[1:]
+        if re.match(r"^[a-zA-Z]:[\\/]", text):
+            text = text[0].upper() + text[1:].replace("/", "\\")
+    return text.rstrip("/\\") or text
+
+
+def project_key(folder: str) -> str:
+    norm = normalize_project_path(folder)
+    return norm.lower() if SYSTEM == "Windows" else norm
+
 
 def period_start() -> str:
     """Primer día incluido en el gráfico y los totales (hoy cuenta como un día)."""
@@ -98,7 +142,7 @@ def private_text(value):
 def private_copy(value):
     if isinstance(value, dict):
         return {private_text(k): private_copy(v) for k, v in value.items()}
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple, set)):
         return [private_copy(v) for v in value]
     return private_text(value)
 
@@ -115,7 +159,7 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 7  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 13  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 CACHES: dict[str, "FileCache"] = {}
 
@@ -138,7 +182,10 @@ def tree_files(root: Path, endings=(".jsonl",)):
     """Una pasada por directorio. Evita seguir enlaces circulares y abrir carpetas ocultas."""
     files = []
 
-    def visit(folder, links):
+    def visit(folder, links, depth=0):
+        # Tope de profundidad: una unión NTFS circular (que no cuenta como enlace) no puede colgar la lectura.
+        if depth > 16:
+            return
         children = []
         try:
             with os.scandir(folder) as entries:
@@ -161,7 +208,7 @@ def tree_files(root: Path, endings=(".jsonl",)):
         except OSError:
             return
         for child, seen in children:
-            visit(child, seen)
+            visit(child, seen, depth + 1)
 
     visit(str(root), {os.path.realpath(root)})
     return files
@@ -176,7 +223,9 @@ def zone_key():
     # En macOS y Linux la zona del sistema se puede cambiar sin reiniciar la app.
     if hasattr(time, "tzset"):
         time.tzset()
-    return (time.tzname, time.timezone, time.altzone, os.environ.get("TZ"), file_stamp("/etc/localtime"))
+    offset = dt.datetime.now().astimezone().utcoffset()
+    return (time.tzname, time.timezone, time.altzone, int(offset.total_seconds()) if offset else 0,
+            os.environ.get("TZ"), file_stamp("/etc/localtime"))
 
 
 _zone = zone_key()
@@ -308,8 +357,11 @@ def add_cost(entry: dict, day: str, cutoff: str, today: str, cost):
 
 
 def window(label: str, seconds: int, used: float, resets) -> dict:
+    value = float(used)
+    if not math.isfinite(value):
+        value = 0.0  # NaN no debe aparecer como cuota agotada (min/max lo convertían en 100 %)
     return {"label": label, "windowSeconds": seconds,
-            "usedPercent": max(0.0, min(100.0, float(used))),
+            "usedPercent": max(0.0, min(100.0, value)),
             "resetsAt": iso(parse_time(resets)) if resets else None}
 
 
@@ -322,7 +374,7 @@ def window(label: str, seconds: int, used: float, resets) -> dict:
 
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 FX_URL = "https://open.er-api.com/v6/latest/USD"
-PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_date": None}
+PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_date": None, "loaded": False}
 _price_lock = threading.Lock()
 _rate_memo: dict = {}
 PRICE_PREFIXES = ("anthropic/", "openai/", "gemini/", "vertex_ai/", "azure_ai/", "azure/", "bedrock/",
@@ -347,13 +399,17 @@ def load_prices():
     except (OSError, ValueError):
         pass
     with _price_lock:
+        before = (len(PRICES["table"]), PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"])
         if best:
             PRICES.update(table=best["precios"], date=best.get("_fecha"),
                           usd_eur=float(best.get("_usd_eur") or PRICES["usd_eur"]))
         if isinstance(fx, dict) and isinstance(fx.get("usd_eur"), (int, float)) and fx["usd_eur"] > 0:
             PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=fx.get("date"))
-        PRICES["version"] += 1
-        _rate_memo.clear()
+        PRICES["loaded"] = True
+        # Solo cambia la versión (y se recalculan los agregados) si cambió algo de verdad.
+        if before != (len(PRICES["table"]), PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"]):
+            PRICES["version"] += 1
+            _rate_memo.clear()
 
 
 def refresh_prices_if_old():
@@ -365,7 +421,7 @@ def refresh_prices_if_old():
         cache.mkdir(exist_ok=True)
         if PRICES.get("date") != today:
             with urllib.request.urlopen(urllib.request.Request(
-                    LITELLM_URL, headers={"User-Agent": "ChosToken/1.4"}), timeout=5) as response:
+                    LITELLM_URL, headers={"User-Agent": USER_AGENT}), timeout=5) as response:
                 raw = json.loads(response.read().decode("utf-8"))
             table = {}
             for key, entry in raw.items():
@@ -377,19 +433,21 @@ def refresh_prices_if_old():
                                   entry.get("cache_creation_input_token_cost"),
                                   entry.get("cache_creation_input_token_cost_above_1hr")]
             if len(table) > 100:
-                (cache / "prices.json").write_text(json.dumps(
+                payload = json.dumps(
                     {"_fuente": "LiteLLM", "_fecha": today, "_usd_eur": PRICES["usd_eur"], "precios": table},
-                    separators=(",", ":")), encoding="utf-8")
+                    separators=(",", ":")).encode("utf-8")
+                atomic_write(cache / "prices.json", lambda f: f.write(payload))
                 changed = True
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
         pass
     try:
         if PRICES.get("fx_date") != today:
             with urllib.request.urlopen(urllib.request.Request(
-                    FX_URL, headers={"User-Agent": "ChosToken/1.4"}), timeout=5) as response:
+                    FX_URL, headers={"User-Agent": USER_AGENT}), timeout=5) as response:
                 rate = (json.loads(response.read().decode("utf-8")).get("rates") or {}).get("EUR")
             if isinstance(rate, (int, float)) and rate > 0:
-                (cache / "fx.json").write_text(json.dumps({"usd_eur": rate, "date": today}), encoding="utf-8")
+                payload = json.dumps({"usd_eur": rate, "date": today}).encode("utf-8")
+                atomic_write(cache / "fx.json", lambda f: f.write(payload))
                 changed = True
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
         pass
@@ -433,6 +491,109 @@ def cost_of(model: str, breakdown) -> float | None:
         long_rate = i * 2 if "claude" in model.lower() else (cache_write or i)
     return (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
             + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+
+
+# ---------------------------------------------------------------- huella ambiental (Wh y mL)
+#
+# Estimación operativa por millón de tokens combinando telemetría de proveedores y literatura
+# 2025–2026: Google Cloud (Elsworth et al., arXiv:2508.15734), OpenAI (Chun et al., dic. 2026),
+# Jegham et al. («How Hungry is AI?», arXiv:2505.09598), Epoch AI (2025), Microsoft FY25 y AWS 2026.
+# Relación física de inferencia: entrada sin caché 1x, lectura de caché KV 0,1x, escritura 1,25x,
+# salida/razonamiento 5x. El agua separa refrigeración directa in situ de la huella total con red.
+
+IMPACT_CLOUD = {
+    "gemini": {"pue": 1.09, "wue_direct": 1.15, "wue_indirect": 1.96},      # Google Cloud (L/kWh)
+    "openai": {"pue": 1.12, "wue_direct": 0.27, "wue_indirect": 2.50},      # OpenAI / Azure (L/kWh)
+    "anthropic": {"pue": 1.12, "wue_direct": 0.12, "wue_indirect": 2.50},   # Anthropic / AWS (L/kWh)
+    "other": {"pue": 1.12, "wue_direct": 0.30, "wue_indirect": 2.50},
+}
+
+# Energía base IT en Wh por 1 millón de tokens de entrada sin caché (antes de aplicar PUE).
+IMPACT_TIERS = {
+    "gemini": (
+        ("flash-lite", "Gemini Flash Lite", 60.0),
+        ("flash", "Gemini Flash", 120.0),
+        ("hydrogen", "Gemini Flash / Hydrogen", 120.0),
+        ("gemma", "Gemma / ligero", 60.0),
+        ("default", "Gemini Pro / Frontier", 260.0),
+    ),
+    "openai": (
+        ("nano", "GPT Nano / Mini", 100.0),
+        ("mini", "GPT Nano / Mini", 100.0),
+        ("spark", "GPT Nano / Mini", 100.0),
+        ("o3", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("o4", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("o1", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("pro", "OpenAI Razonamiento / Pro", 420.0),
+        ("default", "GPT / Codex estándar", 280.0),
+    ),
+    "anthropic": (
+        ("haiku", "Claude Haiku", 100.0),
+        ("opus", "Claude Opus", 480.0),
+        ("default", "Claude Sonnet", 300.0),
+    ),
+}
+
+IMPACT_REFERENCE = [
+    {"family": "gemini", "tier": "Gemini Flash Lite", "inWhPerM": round(60.0 * 1.09, 1),
+     "outWhPerM": round(60.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(60.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "gemini", "tier": "Gemini Flash", "inWhPerM": round(120.0 * 1.09, 1),
+     "outWhPerM": round(120.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(120.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "gemini", "tier": "Gemini Pro / Frontier", "inWhPerM": round(260.0 * 1.09, 1),
+     "outWhPerM": round(260.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(260.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "openai", "tier": "GPT Mini / Nano", "inWhPerM": round(100.0 * 1.12, 1),
+     "outWhPerM": round(100.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(100.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "openai", "tier": "GPT / Codex estándar", "inWhPerM": round(280.0 * 1.12, 1),
+     "outWhPerM": round(280.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(280.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "openai", "tier": "OpenAI Razonamiento (o3/o4)", "inWhPerM": round(420.0 * 1.12, 1),
+     "outWhPerM": round(420.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(420.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "anthropic", "tier": "Claude Haiku", "inWhPerM": round(100.0 * 1.12, 1),
+     "outWhPerM": round(100.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(100.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+    {"family": "anthropic", "tier": "Claude Sonnet", "inWhPerM": round(300.0 * 1.12, 1),
+     "outWhPerM": round(300.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(300.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+    {"family": "anthropic", "tier": "Claude Opus", "inWhPerM": round(480.0 * 1.12, 1),
+     "outWhPerM": round(480.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(480.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+]
+
+
+@lru_cache(maxsize=256)
+def impact_profile(family: str, model: str) -> tuple[float, float, float, float]:
+    """Devuelve (wh_entrada_por_M_con_PUE, wue_directo_ml_por_Wh, wue_total_ml_por_Wh, pue)."""
+    fam = family if family in IMPACT_CLOUD else family_of(model, "other")
+    cloud = IMPACT_CLOUD.get(fam, IMPACT_CLOUD["other"])
+    m = (model or "").lower()
+    base_in = 250.0
+    for token, _, wh in IMPACT_TIERS.get(fam, ()):
+        if token == "default" or token in m:
+            base_in = wh
+            break
+    # L/kWh equivale numéricamente a mL/Wh.
+    direct_ml_per_wh = cloud["wue_direct"]
+    total_ml_per_wh = cloud["wue_direct"] + cloud["wue_indirect"]
+    return base_in * cloud["pue"], direct_ml_per_wh, total_ml_per_wh, cloud["pue"]
+
+
+def impact_of(family: str, model: str, breakdown, total_tokens: int = 0) -> tuple[float, float, float]:
+    """Devuelve (electricidad_Wh, agua_directa_mL, agua_total_mL) de un registro."""
+    wh_in_m, direct_ml_wh, total_ml_wh, _ = impact_profile(family, model)
+    if breakdown:
+        inp, out, cr, cw = breakdown[:4]
+        long_cw = breakdown[4] if len(breakdown) > 4 else 0
+        equiv_in = inp + 5.0 * out + 0.1 * cr + 1.25 * (cw + long_cw)
+    else:
+        # Si llega un registro sin desglose (ej. pruebas sintéticas): mezcla conservadora 70% entrada / 30% salida.
+        equiv_in = total_tokens * (0.7 + 0.3 * 5.0)
+    wh = (equiv_in / 1_000_000.0) * wh_in_m
+    return wh, wh * direct_ml_wh, wh * total_ml_wh
 
 
 # Cada registro de uso: (día, familia, herramienta, modelo, tokens, proyecto, coste USD o None)
@@ -515,7 +676,7 @@ def resume_log(handle, path):
     stat = os.fstat(handle.fileno())
     if old:
         inode, end, digest, state = old
-        if stat.st_ino == inode and stat.st_size > end and digest and boundary(handle, end) == digest:
+        if inode and stat.st_ino == inode and stat.st_size > end and digest and boundary(handle, end) == digest:
             return state
     handle.seek(0)
     return None
@@ -537,30 +698,36 @@ def parse_claude_file(path: str):
                     row = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError:
                     continue
-                message = row.get("message") or {}
-                usage = message.get("usage") if isinstance(message, dict) else None
-                if not isinstance(usage, dict):
+                if not isinstance(row, dict):
                     continue
-                moment = parse_time(row.get("timestamp"))
-                if not moment:
+                try:  # una línea con tipos inesperados se salta, no tumba el historial entero
+                    message = row.get("message") or {}
+                    usage = message.get("usage") if isinstance(message, dict) else None
+                    if not isinstance(usage, dict):
+                        continue
+                    moment = parse_time(row.get("timestamp"))
+                    if not moment:
+                        continue
+                    tokens = sum(int(usage.get(k) or 0) for k in (
+                        "input_tokens", "output_tokens",
+                        "cache_creation_input_tokens", "cache_read_input_tokens"))
+                    model = private_text(message.get("model")) or "claude"
+                    if model == "<synthetic>" or tokens <= 0:
+                        continue
+                    key = (private_text(message.get("id") or row.get("uuid")), private_text(row.get("requestId")))
+                    # La misma respuesta se guarda varias veces mientras se transmite:
+                    # nos quedamos con la última (la más completa).
+                    written = int(usage.get("cache_creation_input_tokens") or 0)
+                    cache = usage.get("cache_creation") or {}
+                    hour = max(0, min(written, int(cache.get("ephemeral_1h_input_tokens") or 0)))
+                    breakdown = (int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
+                                 int(usage.get("cache_read_input_tokens") or 0),
+                                 written - hour, hour)
+                    seen[key] = (local_day(moment), family_of(model, "anthropic"), model, tokens,
+                                 private_text(row.get("sessionId")) or "", private_text(row.get("cwd")) or "", breakdown,
+                                 int(moment.timestamp()))
+                except (TypeError, ValueError, AttributeError):
                     continue
-                tokens = sum(int(usage.get(k) or 0) for k in (
-                    "input_tokens", "output_tokens",
-                    "cache_creation_input_tokens", "cache_read_input_tokens"))
-                model = private_text(message.get("model")) or "claude"
-                if model == "<synthetic>" or tokens <= 0:
-                    continue
-                key = (private_text(message.get("id") or row.get("uuid")), private_text(row.get("requestId")))
-                # La misma respuesta se guarda varias veces mientras se transmite:
-                # nos quedamos con la última (la más completa).
-                written = int(usage.get("cache_creation_input_tokens") or 0)
-                cache = usage.get("cache_creation") or {}
-                hour = max(0, min(written, int(cache.get("ephemeral_1h_input_tokens") or 0)))
-                breakdown = (int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
-                             int(usage.get("cache_read_input_tokens") or 0),
-                             written - hour, hour)
-                seen[key] = (local_day(moment), family_of(model, "anthropic"), model, tokens,
-                             private_text(row.get("sessionId")) or "", private_text(row.get("cwd")) or "", breakdown)
             mark_log(handle, path, seen)
     except OSError:
         return None
@@ -663,6 +830,43 @@ def remember_name(account: str, name: str):
 _claude_memo = LastResult()
 
 
+_timeline: dict | None = None
+
+
+def account_timeline(profiles: list) -> dict:
+    """Qué cuenta tenía abierta cada perfil de Claude Code y desde cuándo.
+
+    Si alguien cierra sesión y entra con otra cuenta en la misma carpeta (p. ej. dos cuentas Pro),
+    sus registros no dicen de qué cuenta son: se reparten según esta línea temporal. Solo guarda
+    ids de cuenta, nunca correos."""
+    global _timeline
+    if _timeline is None:
+        saved = load_state().get("claudeTimeline")
+        _timeline = {k: [[int(t), a] for t, a in v if isinstance(a, str)]
+                     for k, v in (saved.items() if isinstance(saved, dict) else ()) if isinstance(v, list)}
+    changed, now = False, int(time.time())
+    for profile in profiles:
+        account = profile.get("account")
+        if not account or account.startswith("local-"):
+            continue  # sin sesión o sin id real de cuenta: no hay nada que anotar
+        entries = _timeline.setdefault(profile_key(profile["dir"]), [])
+        if not entries or entries[-1][1] != account:
+            entries.append([now, account])
+            del entries[:-100]
+            changed = True
+    if changed:
+        save_state("claudeTimeline", _timeline)
+    return _timeline
+
+
+def timeline_owner(entries: list, moment: int):
+    """Cuenta abierta en ese momento. Lo anterior a la primera anotación, a la primera cuenta vista."""
+    if len(entries) == 1 or moment < entries[0][0]:
+        return entries[0][1]
+    index = bisect.bisect_right([t for t, _ in entries], moment) - 1
+    return entries[index][1]
+
+
 def claude_records(profiles: list) -> tuple[list, list]:
     """Solo agrupa de nuevo si cambian sesiones, cuentas, precios o fecha."""
     files = [(profile, tree_files(profile["dir"] / "projects")) for profile in profiles]
@@ -670,21 +874,25 @@ def claude_records(profiles: list) -> tuple[list, list]:
     for profile in profiles:
         if profile["account"] and profile["email"]:
             ACCOUNT_NAMES.setdefault(profile["account"], profile["email"])
+    timeline = account_timeline(profiles)
     key = ([(p["account"], p["label"], paths) for p, paths in files],
-           owners, ACCOUNT_NAMES.copy(), account_aliases())
-    return _claude_memo.get(key, lambda: claude_records_uncached(files, owners))
+           owners, ACCOUNT_NAMES.copy(), account_aliases(), json.dumps(timeline, sort_keys=True))
+    return _claude_memo.get(key, lambda: claude_records_uncached(files, owners, timeline))
 
 
-def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
+def claude_records_uncached(files: list, owners: dict, timeline: dict | None = None) -> tuple[list, list]:
     """Registros locales y el resumen histórico por cuenta de Claude."""
     merged: dict = {}
     for profile, paths in files:
         default_owner = profile["account"] if profile["label"] else None
+        entries = (timeline or {}).get(profile_key(profile["dir"]))
         for path, stamp in paths:
             parts = Path(path).parts
             path_owner = next((owners[part] for part in parts if part in owners), None) or owners.get(Path(path).stem)
-            for key, (day, family, model, tokens, session, cwd, breakdown) in (claude_files.get(path, stamp) or {}).items():
-                owner = owners.get(session) or path_owner or default_owner
+            for key, row in (claude_files.get(path, stamp) or {}).items():
+                day, family, model, tokens, session, cwd, breakdown = row[:7]
+                owner = (owners.get(session) or path_owner
+                         or (timeline_owner(entries, row[7]) if entries and len(row) > 7 else None) or default_owner)
                 merged[key] = (day, family, model, tokens, owner, cwd, breakdown)
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
@@ -698,7 +906,8 @@ def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
         name = labels[owner]
         tool = f"Claude · {name}" if several or not owner else "Claude Code"
         cost = cost_of(model, breakdown)
-        records.append((day, family, tool, model, tokens, cwd, cost))
+        impact = impact_of(family, model, breakdown, tokens)
+        records.append((day, family, tool, model, tokens, cwd, cost, impact))
         entry = accounts.setdefault(owner or "", {"account": owner, "name": name,
                                                   "today": 0, "days30": 0, "total": 0,
                                                   "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
@@ -740,11 +949,25 @@ def discover_services() -> list[str]:
     return sorted(names) or ["Claude Code-credentials"]
 
 
+def keychain_profile(service: str, profiles: list) -> dict | None:
+    """Perfil al que pertenece una entrada del Llavero, sin red y aunque la sesión haya caducado.
+
+    Claude Code llama «Claude Code-credentials» a la del perfil por defecto y añade
+    «-<8 primeros hex del SHA-256 de la carpeta>» a la de cada CLAUDE_CONFIG_DIR."""
+    suffix = service[len("Claude Code-credentials"):].lstrip("-")
+    for profile in profiles:
+        folder = str(profile["dir"])
+        if suffix and hashlib.sha256(folder.encode()).hexdigest()[:8] == suffix.lower():
+            return profile
+        if not suffix and Path(folder) == HOME / ".claude":
+            return profile
+    return None
+
+
 def claude_credentials(profiles: list) -> list[dict]:
     """Sesiones guardadas por Claude Code (Llavero en Mac, archivo en Windows/Linux).
 
-    Solo se leen, nunca se renuevan ni se escriben: renovarlas aquí podría
-    cerrar la sesión de Claude Code."""
+    Solo se leen aquí. Si una ya caducó, renew_claude() la renueva y la guarda en el mismo sitio."""
     raws = []
     if SYSTEM == "Darwin":
         for service in keychain_services():
@@ -754,16 +977,19 @@ def claude_credentials(profiles: list) -> list[dict]:
             except (OSError, subprocess.SubprocessError):
                 raw = ""
             if raw:
-                raws.append((raw, service, None))
+                profile = keychain_profile(service, profiles)
+                owner = profile["account"] if profile and profile.get("account") else None
+                raws.append((raw, service, owner, ("keychain", service)))
     for profile in profiles:
         file = profile["dir"] / ".credentials.json"
         if file.exists():
             try:
-                raws.append((file.read_text(encoding="utf-8", errors="replace"), str(file), profile["account"]))
+                raws.append((file.read_text(encoding="utf-8", errors="replace"), str(file), profile["account"],
+                             ("file", str(file))))
             except OSError:
                 continue
     sessions, seen = [], set()
-    for raw, source, owner in raws:
+    for raw, source, owner, store in raws:
         try:
             oauth = json.loads(raw).get("claudeAiOauth") or {}
         except (ValueError, AttributeError):
@@ -773,8 +999,260 @@ def claude_credentials(profiles: list) -> list[dict]:
             continue
         seen.add(account)
         sessions.append({"token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
-                         "account": account, "plan": oauth.get("subscriptionType")})
+                         "account": account, "plan": oauth.get("subscriptionType"),
+                         "refresh": oauth.get("refreshToken"), "store": store})
     return sessions
+
+
+# ---------------------------------------------------------------- renovación de sesiones
+#
+# Las cuentas vinculadas que no usas caducan (Claude a las ~8 h, Codex a los ~10 días) y dejarían
+# de actualizarse. ChosToken renueva SOLO las sesiones que ya han caducado (si la CLI las estuviera
+# usando, las habría renovado ella), con el mismo cliente público que usa cada CLI, y guarda el
+# resultado exactamente donde lo guarda la CLI (Llavero o archivo) sin tocar nada más. Antes de
+# pedir la renovación y antes de guardarla se vuelve a leer lo guardado: si la CLI ya la renovó,
+# se usa la suya. Los tokens nunca se imprimen ni se guardan en ningún otro sitio.
+
+CLAUDE_OAUTH = ("https://platform.claude.com/v1/oauth/token", "9d1c250a-e61b-44d9-88ed-5944d1962f5e")
+CODEX_OAUTH = ("https://auth.openai.com/oauth/token", "app_EMoamEEZ73f0CkXaXp7hrann")
+RENEW_RETRY_SECONDS = 600
+KEYCHAIN_LINE_LIMIT = 3800  # «security -i» no admite líneas mucho más largas
+_renew_lock = threading.Lock()
+_renewals: dict = {}  # almacén → (último intento, huella del refresh rechazado o None)
+
+
+def seconds_or(value, default: float) -> float:
+    """Duración que manda un servidor: si no es un número razonable, la predeterminada."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return number if math.isfinite(number) and 0 < number < 10 * 365 * 86400 else default
+
+
+def secret_mark(value) -> str:
+    """Huella para comparar un secreto sin guardarlo."""
+    return hashlib.sha256(str(value).encode()).hexdigest()[:16]
+
+
+def renew_allowed(store: str, refresh) -> bool:
+    last, rejected = _renewals.get(store, (None, None))
+    if not refresh or (rejected and rejected == secret_mark(refresh)):
+        return False  # ese refresh ya fue rechazado: hay que volver a iniciar sesión en la CLI
+    return last is None or time.monotonic() - last >= RENEW_RETRY_SECONDS
+
+
+def mark_renewal(store: str, rejected=None):
+    _renewals[store] = (time.monotonic(), rejected)
+
+
+def oauth_refresh(url: str, body: dict) -> tuple[int, dict]:
+    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            return response.status, data if isinstance(data, dict) else {}
+    except urllib.error.HTTPError as error:
+        error.close()
+        return error.code, {}
+    except (urllib.error.URLError, TimeoutError, ValueError):
+        return 0, {}
+
+
+def keychain_item(service: str) -> tuple[str | None, str | None]:
+    """Cuenta del ítem del Llavero y su contenido."""
+    try:
+        attributes = subprocess.run(["security", "find-generic-password", "-s", service],
+                                    capture_output=True, text=True, timeout=5).stdout
+        secret = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
+                                capture_output=True, text=True, timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    return keychain_account(attributes), (secret or None)
+
+
+def keychain_account(attributes: str) -> str | None:
+    """«"acct"<blob>="ana"», o en hexadecimal si lleva tildes: «"acct"<blob>=0x4A6F73C3A9  "Jos\\303\\251"»."""
+    match = re.search(r'"acct"<blob>=(?:0x([0-9A-Fa-f]+)|"([^"\n]*)")', attributes)
+    if not match:
+        return None
+    if match.group(1):
+        try:
+            return bytes.fromhex(match.group(1)).decode("utf-8")
+        except ValueError:
+            return None
+    return match.group(2)
+
+
+def keychain_writable(service: str, account: str | None, content_size: int) -> bool:
+    """Si se podría guardar la sesión renovada. Se comprueba ANTES de renovarla: una sesión renovada
+    que no se puede guardar deja a Claude Code con un refresh ya gastado, o sea, sin sesión."""
+    if not account or any(c in account + service for c in '"\\\r\n'):
+        return False
+    # El contenido renovado ocupa algo más (tokens nuevos) y va en hexadecimal: el doble.
+    return len(f'add-generic-password -U -a "{account}" -s "{service}" -X ""') + (content_size + 600) * 2 \
+        <= KEYCHAIN_LINE_LIMIT
+
+
+def keychain_save(service: str, account: str, content: str) -> bool:
+    """Igual que Claude Code: «security -i» por la entrada estándar, nunca en los argumentos."""
+    if not keychain_writable(service, account, 0):
+        return False
+    command = f'add-generic-password -U -a "{account}" -s "{service}" -X "{content.encode().hex()}"\n'
+    if len(command) > KEYCHAIN_LINE_LIMIT:
+        return False
+    try:
+        subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return keychain_item(service)[1] == content  # se relee: más fiable que el código de salida de «security -i»
+
+
+def write_secret_file(path: Path, content: str) -> bool:
+    try:
+        atomic_write(path, lambda f: f.write(content.encode()))
+    except OSError:
+        try:  # Windows no deja sustituir un archivo abierto: se reescribe en su sitio.
+            path.write_text(content, encoding="utf-8")
+        except OSError:
+            return False
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+    return True
+
+
+def read_claude_store(store) -> tuple[str | None, dict | None]:
+    kind, where = store
+    if kind == "keychain":
+        account, raw = keychain_item(where)
+    else:
+        try:
+            account, raw = None, Path(where).read_text(encoding="utf-8")
+        except OSError:
+            return None, None
+    try:
+        data = json.loads(raw or "")
+    except ValueError:
+        return account, None
+    return account, data if isinstance(data, dict) else None
+
+
+def claude_store_writable(store, account, data: dict) -> bool:
+    if store[0] == "keychain":
+        return keychain_writable(store[1], account, len(json.dumps(data, separators=(",", ":"))))
+    path = Path(store[1])
+    return os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)
+
+
+def write_claude_store(store, account, data: dict) -> bool:
+    content = json.dumps(data, separators=(",", ":"))
+    if store[0] == "keychain":
+        return keychain_save(store[1], account, content)
+    return write_secret_file(Path(store[1]), content)
+
+
+def renew_claude(session: dict) -> bool:
+    """Renueva una sesión caducada de Claude y la guarda donde la guarda Claude Code."""
+    store = session.get("store")
+    if not store:
+        return False
+    key = "claude:" + ":".join(store)
+    with _renew_lock:
+        account, data = read_claude_store(store)
+        oauth = (data or {}).get("claudeAiOauth")
+        if not isinstance(oauth, dict) or not oauth.get("accessToken"):
+            return False
+        if (oauth.get("expiresAt") or 0) / 1000 > time.time() + 60:
+            # Claude Code ya la renovó: se usa la suya.
+            session.update(token=oauth["accessToken"], expires=oauth["expiresAt"], refresh=oauth.get("refreshToken"))
+            return True
+        used = oauth.get("refreshToken")
+        if not renew_allowed(key, used):
+            return False
+        if not claude_store_writable(store, account, data):
+            return False  # mejor no renovarla que dejar a Claude Code con un refresh gastado y sin sesión
+        mark_renewal(key)
+        status, reply = oauth_refresh(CLAUDE_OAUTH[0], {"grant_type": "refresh_token", "refresh_token": used,
+                                                        "client_id": CLAUDE_OAUTH[1]})
+        if status in (400, 401, 403):
+            mark_renewal(key, secret_mark(used))
+            return False
+        access = reply.get("access_token")
+        if status != 200 or not isinstance(access, str) or not access:
+            return False
+        fresh = dict(oauth, accessToken=access, refreshToken=reply.get("refresh_token") or used,
+                     expiresAt=int((time.time() + seconds_or(reply.get("expires_in"), 3600)) * 1000))
+        if isinstance(reply.get("scope"), str) and reply["scope"].strip():
+            fresh["scopes"] = reply["scope"].split()
+        # Justo antes de guardar se relee: si Claude Code la cambió entretanto, manda la suya.
+        latest_account, latest = read_claude_store(store)
+        current = latest.get("claudeAiOauth") if isinstance(latest, dict) else None
+        if isinstance(current, dict) and current.get("refreshToken") not in (None, used):
+            if current.get("accessToken") and (current.get("expiresAt") or 0) / 1000 > time.time() + 60:
+                session.update(token=current["accessToken"], expires=current["expiresAt"],
+                               refresh=current["refreshToken"])
+            else:
+                session.update(token=access, expires=fresh["expiresAt"])
+            return True
+        # Si no se pudo releer, se guarda sobre lo leído al principio: perderla dejaría a Claude Code sin sesión.
+        target = dict(latest if isinstance(current, dict) else data, claudeAiOauth=fresh)
+        if not write_claude_store(store, latest_account or account, target):
+            print("[ChosToken] No se pudo guardar la sesión renovada de Claude: abre Claude Code con esa cuenta.",
+                  file=sys.stderr)
+        session.update(token=access, expires=fresh["expiresAt"], refresh=fresh["refreshToken"])
+        return True
+
+
+def renew_codex(path: Path) -> dict | None:
+    """Renueva una sesión caducada de Codex y la guarda en su auth.json, como hace Codex."""
+    key = "codex:" + str(path)
+    with _renew_lock:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        tokens = data.get("tokens") if isinstance(data, dict) else None
+        if not isinstance(tokens, dict) or not tokens.get("access_token"):
+            return None
+        if (jwt_claims(tokens["access_token"]).get("exp") or 0) > time.time() + 60:
+            return tokens  # Codex ya la renovó
+        used = tokens.get("refresh_token")
+        if not renew_allowed(key, used):
+            return None
+        if not (os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)):
+            return None  # sin poder guardarla, renovarla gastaría el refresh y dejaría a Codex sin sesión
+        mark_renewal(key)
+        status, reply = oauth_refresh(CODEX_OAUTH[0], {"client_id": CODEX_OAUTH[1], "grant_type": "refresh_token",
+                                                       "refresh_token": used, "scope": "openid profile email"})
+        if status in (400, 401, 403):
+            mark_renewal(key, secret_mark(used))
+            return None
+        access = reply.get("access_token")
+        if status != 200 or not isinstance(access, str) or not access:
+            return None
+        try:
+            latest = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            latest = None
+        current = latest.get("tokens") if isinstance(latest, dict) else None
+        if isinstance(current, dict) and current.get("refresh_token") not in (None, used):
+            # Codex la renovó entretanto: no se pisa y, si la suya está vigente, se usa la suya.
+            if current.get("access_token") and (jwt_claims(current["access_token"]).get("exp") or 0) > time.time() + 60:
+                return current
+            return dict(tokens, access_token=access)
+        if not isinstance(current, dict):
+            # No se pudo releer: se guarda sobre lo leído al principio. Perderla dejaría a Codex sin sesión.
+            latest, current = data, tokens
+        current = dict(current, access_token=access, id_token=reply.get("id_token") or current.get("id_token"),
+                       refresh_token=reply.get("refresh_token") or used)
+        latest = dict(latest, tokens=current, last_refresh=iso(dt.datetime.now(dt.timezone.utc)))
+        if not write_secret_file(path, json.dumps(latest, indent=2)):
+            print("[ChosToken] No se pudo guardar la sesión renovada de Codex: abre Codex con esa cuenta.",
+                  file=sys.stderr)
+        return current
 
 
 def claude_windows(body: dict) -> list:
@@ -782,7 +1260,12 @@ def claude_windows(body: dict) -> list:
     for key, label, seconds in (("five_hour", "5 hours", 18000), ("seven_day", "weekly", 604800)):
         part = body.get(key)
         if isinstance(part, dict) and part.get("utilization") is not None:
-            used = part.get("utilization_precise", part["utilization"])
+            # «utilization_precise» puede venir como null: entonces vale la normal.
+            used = part.get("utilization_precise")
+            if not isinstance(used, (int, float)) or isinstance(used, bool):
+                used = part["utilization"]
+            if not isinstance(used, (int, float)) or isinstance(used, bool):
+                continue
             windows.append(window(label, seconds, used, part.get("resets_at")))
     return windows
 
@@ -812,16 +1295,23 @@ def fetch_claude_usage(token: str) -> tuple[list | None, str | None]:
     request = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
-                 "User-Agent": "ChosToken/1.2", "Accept": "application/json"})
+                 "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            return claude_windows(json.loads(response.read().decode("utf-8"))), None
+            body = json.loads(response.read().decode("utf-8"))
+        if not isinstance(body, dict):
+            return None, "Respuesta inesperada"
+        return claude_windows(body), None
     except urllib.error.HTTPError as error:
+        # El cuerpo de un error puede no ser JSON o traer "error" como texto: nunca debe
+        # hacer desaparecer la tarjeta de la cuenta.
         try:
-            detail = json.loads(error.read().decode("utf-8")).get("error") or {}
+            detail = json.loads(error.read().decode("utf-8"))
         except (ValueError, OSError):
             detail = {}
-        code = (detail.get("details") or {}).get("error_code") or ""
+        detail = detail.get("error") if isinstance(detail, dict) else None
+        details = detail.get("details") if isinstance(detail, dict) else None
+        code = str((details.get("error_code") if isinstance(details, dict) else None) or "")
         if error.code == 401:
             return None, "Sesión caducada: abre Claude Code"
         if "oauth_not_allowed" in code:
@@ -842,13 +1332,17 @@ def claude_profile_info(token: str) -> dict:
     request = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/profile",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
-                 "User-Agent": "ChosToken/1.3", "Accept": "application/json"})
+                 "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError):
         return {}
+    if not isinstance(data, dict):
+        return {}
     account, org = data.get("account") or {}, data.get("organization") or {}
+    if not isinstance(account, dict) or not isinstance(org, dict):
+        return {}
     return {"uuid": account.get("uuid") or account.get("id"),
             "email": account.get("email") or account.get("email_address"),
             "orgType": org.get("organization_type"), "status": org.get("subscription_status")}
@@ -883,8 +1377,9 @@ def save_state(section, value):
     with _state_lock:
         try:
             state = read_state()
+            value = private_copy(value)  # se compara ya sin correos: si no, se reescribiría siempre
             if state.get(section) != value:
-                state[section] = private_copy(value)
+                state[section] = value
                 atomic_write(STATE_FILE, lambda f: f.write(json.dumps(state).encode()))
             return True
         except (OSError, ValueError):
@@ -903,7 +1398,9 @@ def claude_limits(profiles: list, force: bool) -> list[dict]:
             for p in profiles], account_aliases())
     if _claude_tiles["key"] != key:
         _services_cache["at"] = -1800
-    if not force and _claude_tiles["key"] == key and time.monotonic() - _claude_tiles["at"] < 180:
+    # Con alguna tarjeta en error se vuelve a mirar antes: la sesión puede renovarse en Claude Code.
+    ttl = 30 if any(t.get("status") == "error" for t in _claude_tiles["value"] or []) else 180
+    if not force and _claude_tiles["key"] == key and time.monotonic() - _claude_tiles["at"] < ttl:
         return _claude_tiles["value"]
     result = claude_limits_uncached(profiles, force)
     _claude_tiles.update(at=time.monotonic(), key=key, value=result)
@@ -921,10 +1418,17 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
     def query(session):
         key = session["account"]
         expired = isinstance(session["expires"], (int, float)) and session["expires"] / 1000 < time.time()
+        if expired and safe("renovar sesión de Claude", False, renew_claude, session):
+            expired = isinstance(session["expires"], (int, float)) and session["expires"] / 1000 < time.time()
         # Un mismo servicio del Llavero puede cambiar de cuenta sin cambiar de nombre.
         identity = (key, hashlib.sha256(str(session["token"]).encode()).digest())
         timestamp, info = _profile_info.get(identity, (0, {}))
-        if not expired and (not info or time.monotonic() - timestamp > 3600):
+        if not info:
+            # Con el token caducado no se puede preguntar quién es: se usa lo último que se supo
+            # de esa misma sesión, así la tarjeta conserva su nombre en vez de duplicarse.
+            info = next((value for previous, (_, value) in list(_profile_info.items())
+                         if previous[0] == key), {})
+        if not expired and (not timestamp or time.monotonic() - timestamp > 3600):
             fresh = claude_profile_info(session["token"])
             if fresh:
                 info = fresh
@@ -943,13 +1447,17 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
         name = "Claude · " + profile_name(profile, email, account)
         is_free = info["orgType"] == "claude_free" if info.get("orgType") else account in free
         if is_free:
-            return account, True, {"name": name, "status": "paused", "windows": [], "plan": "Free",
+            return account, True, {"name": name, "key": tile_key("claude", account), "status": "paused",
+                                   "windows": [], "plan": "Free",
                                    "error": "El plan gratuito no incluye cuotas de Claude Code."}
         hit = _claude_cache.get(account)
-        if not expired and hit and time.time() - hit[0] < (60 if force else 180):
+        # Solo se reutiliza una lectura buena y con el mismo token: un error («Sesión caducada», sin red)
+        # no debe seguir saliendo cuando la sesión ya se ha renovado.
+        if (not expired and hit and time.time() - hit[0] < (60 if force else 180)
+                and hit[1].get("status") == "ok" and hit[2] == secret_mark(session["token"])):
             return account, False, dict(hit[1], name=name)
         plan = session.get("plan") or ""
-        tile = {"name": name, "status": "ok", "windows": [],
+        tile = {"name": name, "key": tile_key("claude", account), "status": "ok", "windows": [],
                 "plan": PLAN_NAMES.get(plan.lower(), plan.title()) or None}
         if expired:
             windows, message = None, "Sesión caducada. Abre Claude Code con este perfil."
@@ -964,7 +1472,7 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
             else:
                 tile.update(status="error", error="Demasiadas consultas, reintento en breve"
                             if message == "429" else message)
-        _claude_cache[account] = (time.time(), tile)
+        _claude_cache[account] = (time.time(), tile, secret_mark(session["token"]))
         return account, False, tile
 
     tiles = {}
@@ -983,6 +1491,11 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
         save_state("freeAccounts", sorted(free))
     disambiguate(tiles)
     return list(tiles.values())
+
+
+def tile_key(service: str, identity) -> str:
+    """Identificador estable y anónimo de una tarjeta (nunca el id de la cuenta ni el correo)."""
+    return f"{service}:" + hashlib.sha256(str(identity).encode()).hexdigest()[:12]
 
 
 def disambiguate(tiles):
@@ -1009,50 +1522,56 @@ def parse_codex_file(path: str):
                 records = records.copy()
             for raw in handle:
                 if b'"turn_context"' in raw or b'"session_meta"' in raw:
-                    line = raw.decode("utf-8", "replace")
                     try:
-                        context = json.loads(line).get("payload", {})
-                        if '"turn_context"' in line:
+                        row = json.loads(raw.decode("utf-8", "replace"))
+                    except json.JSONDecodeError:
+                        row = None
+                    kind = row.get("type") if isinstance(row, dict) else None
+                    # Solo cuentan las filas de ese tipo: el texto puede aparecer en cualquier mensaje o código.
+                    if kind in ("turn_context", "session_meta"):
+                        context = row.get("payload") if isinstance(row.get("payload"), dict) else {}
+                        if kind == "turn_context":
                             model = private_text(context.get("model")) or model
                         else:
                             # Cada sesión guarda qué cuenta de ChatGPT la creó.
                             account = private_text(context.get("creator_account_id")) or account
                             session_id = private_text(context.get("id")) or session_id
                         cwd = private_text(context.get("cwd")) or cwd
-                    except (json.JSONDecodeError, AttributeError):
-                        pass
-                    continue
+                        continue
                 if b'"token_count"' not in raw:
                     continue
                 try:
                     row = json.loads(raw.decode("utf-8", "replace"))
                 except json.JSONDecodeError:
                     continue
-                payload = row.get("payload") or {}
-                if payload.get("type") != "token_count":
+                payload = row.get("payload") if isinstance(row, dict) else None
+                if not isinstance(payload, dict) or payload.get("type") != "token_count":
                     continue
-                moment = parse_time(row.get("timestamp"))
-                info = payload.get("info") or {}
-                usage_now = info.get("total_token_usage") or {}
-                total = usage_now.get("total_tokens") or 0
-                # El total es acumulado y a veces se repite: contamos solo lo nuevo.
-                if moment and total > previous_total:
-                    delta = {k: max(0, int(usage_now.get(k) or 0) - int(previous.get(k) or 0))
-                             for k in ("input_tokens", "cached_input_tokens", "output_tokens",
-                                       "cache_write_input_tokens")}
-                    breakdown = (max(0, delta["input_tokens"] - delta["cached_input_tokens"]),
-                                 delta["output_tokens"], delta["cached_input_tokens"],
-                                 delta["cache_write_input_tokens"])
-                    records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
-                                    total - previous_total, cwd, breakdown))
-                    previous_total, previous = total, usage_now
-                if payload.get("rate_limits") and moment:
-                    limits = payload["rate_limits"]
-                    if isinstance(limits, dict):
-                        last_limits = (moment.timestamp(), {
-                            slot: {k: private_text(part.get(k)) for k in ("window_minutes", "resets_at", "used_percent")}
-                            for slot in ("primary", "secondary")
-                            if isinstance((part := limits.get(slot)), dict)})
+                try:  # tipos inesperados en una fila: se salta esa fila, no la sesión entera
+                    moment = parse_time(row.get("timestamp"))
+                    info = payload.get("info") or {}
+                    usage_now = info.get("total_token_usage") or {}
+                    total = usage_now.get("total_tokens") or 0
+                    # El total es acumulado y a veces se repite: contamos solo lo nuevo.
+                    if moment and total > previous_total:
+                        delta = {k: max(0, int(usage_now.get(k) or 0) - int(previous.get(k) or 0))
+                                 for k in ("input_tokens", "cached_input_tokens", "output_tokens",
+                                           "cache_write_input_tokens")}
+                        breakdown = (max(0, delta["input_tokens"] - delta["cached_input_tokens"]),
+                                     delta["output_tokens"], delta["cached_input_tokens"],
+                                     delta["cache_write_input_tokens"])
+                        records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
+                                        total - previous_total, cwd, breakdown))
+                        previous_total, previous = total, usage_now
+                    if payload.get("rate_limits") and moment:
+                        limits = payload["rate_limits"]
+                        if isinstance(limits, dict):
+                            last_limits = (moment.timestamp(), {
+                                slot: {k: private_text(part.get(k)) for k in ("window_minutes", "resets_at", "used_percent")}
+                                for slot in ("primary", "secondary")
+                                if isinstance((part := limits.get(slot)), dict)})
+                except (TypeError, ValueError, AttributeError):
+                    continue
             mark_log(handle, path, (records, last_limits, account, session_id, model, cwd,
                                     previous_total, previous))
     except OSError:
@@ -1116,7 +1635,8 @@ _codex_live_cache: dict = {"at": 0.0, "value": {}}
 
 def codex_live_limits(force: bool) -> dict:
     """Límites de cada cuenta de ChatGPT consultados en vivo (como TokenTracker). Incluyen lo
-    que gastes en otros ordenadores. Solo lectura: el token de Codex no se renueva aquí."""
+    que gastes en otros ordenadores. Si una sesión ya caducó, renew_codex() la renueva y la
+    guarda en su auth.json, como haría Codex."""
     profiles = {p["account"]: p for p in codex_profiles() if p["account"]}
     signature = [(key, file_stamp(p["dir"] / "auth.json")) for key, p in profiles.items()]
     if _codex_live_cache.get("profiles") == signature and time.time() - _codex_live_cache["at"] < (30 if force else 120):
@@ -1130,10 +1650,14 @@ def codex_live_limits(force: bool) -> dict:
         if not token or not account:
             return None
         if (jwt_claims(token).get("exp") or 0) < time.time():
-            return None  # caducado: Codex lo renovará la próxima vez que lo uses
+            # Caducado: se renueva y se guarda como lo haría Codex, para que la cuenta siga al día.
+            renewed = safe("renovar sesión de Codex", None, renew_codex, profile["dir"] / "auth.json") or {}
+            token = renewed.get("access_token")
+            if not token or (jwt_claims(token).get("exp") or 0) < time.time():
+                return None
         request = urllib.request.Request("https://chatgpt.com/backend-api/wham/usage", headers={
             "Authorization": f"Bearer {token}", "ChatGPT-Account-Id": account,
-            "Accept": "application/json", "User-Agent": "ChosToken/1.5"})
+            "Accept": "application/json", "User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(request, timeout=5) as response:
                 body = json.loads(response.read().decode("utf-8"))
@@ -1152,6 +1676,8 @@ def codex_live_limits(force: bool) -> dict:
     with ThreadPoolExecutor(max_workers=6) as pool:
         live = dict(item for item in pool.map(lambda p: safe("cuenta de Codex", None, query, p),
                                             profiles.values()) if item)
+    # La firma se toma después: si se ha renovado algún auth.json, la siguiente lectura no repite la consulta.
+    signature = [(key, file_stamp(p["dir"] / "auth.json")) for key, p in profiles.items()]
     _codex_live_cache.update(at=time.time(), value=live, profiles=signature)
     return live
 
@@ -1189,7 +1715,10 @@ def codex_history(profiles, files, image_files):
                 continue
             records, limits, account, session_id = parsed
             account = account or default_account
-            sessions[session_id] = (records, account)  # la misma sesión en dos perfiles cuenta una vez
+            # La misma sesión en dos sitios (dos perfiles, o activa y archivada) cuenta una vez: la más completa.
+            known = sessions.get(session_id)
+            if not known or sum(r[4] for r in records) >= sum(r[4] for r in known[0]):
+                sessions[session_id] = (records, account)
             if limits and (account not in newest or limits[0] > newest[account][0]):
                 newest[account] = limits
     accounts = {a for _, a in sessions.values()} | set(names)
@@ -1218,7 +1747,8 @@ def codex_history(profiles, files, image_files):
         tool = f"Codex · {labels[account]}" if several else "Codex"
         for day, family, _, model, tokens, cwd, breakdown in records:
             cost = cost_of(model, breakdown)
-            out.append((day, family, tool, model, tokens, cwd, cost))
+            impact = impact_of(family, model, breakdown, tokens)
+            out.append((day, family, tool, model, tokens, cwd, cost, impact))
             entry = summary.setdefault(account, {"service": "Codex", "account": account, "name": labels[account],
                                                  "plan": (names.get(account) or {}).get("plan"),
                                                  "today": 0, "days30": 0, "total": 0,
@@ -1231,10 +1761,13 @@ def codex_history(profiles, files, image_files):
             entry["days30"] += tokens if day >= cutoff else 0
             entry["today"] += tokens if day == today else 0
     for account, days in images.items():
-        entry = summary.get(account)
-        if entry:
-            entry["images"] = {"total": len(days), "days30": sum(d >= cutoff for d in days),
-                               "today": sum(d == today for d in days)}
+        # Una cuenta que solo ha generado imágenes también aparece, aunque no tenga tokens.
+        entry = summary.get(account) or summary.setdefault(account, {
+            "service": "Codex", "account": account, "name": labels.get(account) or label(account),
+            "plan": (names.get(account) or {}).get("plan"), "today": 0, "days30": 0, "total": 0,
+            "cost": 0.0, "cost30": 0.0, "costToday": 0.0, "first": min(days), "last": max(days), "models": {}})
+        entry["images"] = {"total": len(days), "days30": sum(d >= cutoff for d in days),
+                           "today": sum(d == today for d in days)}
 
     accounts_out = []
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
@@ -1253,7 +1786,7 @@ def codex_tiles(profiles, labels, newest, live):
             continue
         name = f"Codex · {labels[account]}" if account else "Codex"
         meta = names.get(account) or {}
-        tile = {"name": name, "status": "ok", "windows": [],
+        tile = {"name": name, "key": tile_key("codex", account), "status": "ok", "windows": [],
                 "plan": (meta.get("plan") or "").title() or None}
         limits = newest.get(account)
         if account in live:
@@ -1339,6 +1872,30 @@ def parse_antigravity_db(path: str):
         return None
 
 
+def antigravity_workspace(meta: bytes) -> str:
+    """Carpeta de trabajo: la primera URI file:// de los metadatos.
+
+    Es un campo de texto protobuf, así que justo antes va su longitud (varint de 1 o 2 bytes): se lee
+    exacta, sin adivinar dónde acaba ni tragarse el campo siguiente. Si no cuadra, se usa el patrón."""
+    for match in re.finditer(rb"file://", meta):
+        start = match.start()
+        lengths = []
+        if start >= 1 and meta[start - 1] < 0x80:
+            lengths.append(meta[start - 1])
+        if start >= 2 and meta[start - 2] >= 0x80 and meta[start - 1] < 0x80:
+            lengths.append((meta[start - 2] & 0x7F) | (meta[start - 1] << 7))
+        for length in lengths:
+            text = meta[start:start + length]
+            if length > 8 and start + length <= len(meta) and min(text) >= 0x20:
+                try:
+                    uri = text.decode("utf-8")
+                except UnicodeDecodeError:
+                    continue
+                return normalize_project_path(urllib.parse.unquote(uri[len("file://"):]))
+    found = re.search(rb"file://(/[\x21-\x7e]+?)(?=[^\x21-\x7e]|$)", meta)
+    return normalize_project_path(urllib.parse.unquote(found.group(1).decode("ascii", "replace"))) if found else ""
+
+
 def read_antigravity_rows(connection, path):
     """Recorre una fila a la vez. Solo los metadatos de pasos requieren acceso por índice."""
     records, media = [], []
@@ -1347,9 +1904,33 @@ def read_antigravity_rows(connection, path):
     inode = os.stat(path).st_ino
     prior = _ag_steps.get(path)
     start = -1
-    if prior and prior[0] == inode and last is not None and prior[1] is not None and last > prior[1]:
+    if prior and inode and prior[0] == inode and last is not None and prior[1] is not None and last > prior[1]:
         start = prior[1] - 8
         media = [row for row in prior[2] if row[0] <= start]
+    info = os.stat(path)
+    # La fecha de creación no cambia al seguir la conversación otro día; la de modificación sí.
+    created = getattr(info, "st_birthtime", None) or info.st_mtime
+    fallback = dt.datetime.fromtimestamp(created, dt.timezone.utc)
+    fallback_day = local_day(fallback)
+    steps = {}
+
+    def step_moment(index):
+        """Hora guardada en los metadatos de un paso (steps.metadata → campo 1 = Timestamp)."""
+        if index is None:
+            return None
+        if index not in steps:
+            row = connection.execute("select metadata from steps where idx=?", (index,)).fetchone()
+            steps[index] = row[0] if row else None
+        if not steps[index]:
+            return None
+        try:
+            stamp = pb_first(pb_fields(pb_first(pb_fields(steps[index]), 1, b"")), 1)
+        except (ValueError, TypeError, IndexError):
+            return None
+        if not isinstance(stamp, int) or not 1_500_000_000 < stamp < 4_102_444_800:
+            return None  # 2017–2100: fuera de eso es un dato dañado (o en ms)
+        return dt.datetime.fromtimestamp(stamp, dt.timezone.utc)
+
     tool_steps = connection.execute(
         "select idx,step_payload from steps where idx>? and instr(step_payload, 'generate_')>0", (start,))
     for idx, payload in tool_steps:
@@ -1358,16 +1939,14 @@ def read_antigravity_rows(connection, path):
                                  ("video", b"generate_video", b"Generated video")):
             if call in payload and done in payload:
                 stamp = re.search(rb"Created At: (\d{4}-\d\d-\d\dT[\d:]+(?:[+-]\d\d:\d\d|Z)?)", payload)
-                moment = parse_time(stamp.group(1).decode()) if stamp else None
+                moment = (parse_time(stamp.group(1).decode()) if stamp else None) or step_moment(idx)
                 found = re.search(rb"(gemini-[\d.]+(?:-[a-z]+)*-(?:image|video)(?:-preview)?|veo-[\d.]+(?:-[a-z]+)*|imagen-[\d.]+(?:-[a-z]+)*)", payload)
-                media.append((idx, local_day(moment) if moment else None, kind,
+                # Sin «Created At» se usa la hora del paso y, si tampoco la hay, la creación del archivo.
+                media.append((idx, local_day(moment) if moment else fallback_day, kind,
                               found.group(1).decode() if found else ""))
-    fallback = dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc)
-    steps = {}
     meta = b"".join(row[0] or b"" for row in connection.execute("select data from trajectory_metadata_blob"))
     # Carpeta de trabajo de la conversación: el primer file:// que guarda Antigravity.
-    found = re.search(rb"file://(/[\x21-\x7e]+?)(?=[^\x21-\x7e]|$)", meta)
-    workspace = urllib.parse.unquote(found.group(1).decode("ascii", "replace")) if found else ""
+    workspace = antigravity_workspace(meta)
     for (data,) in connection.execute("select data from gen_metadata"):
         try:
             inner = pb_fields(pb_first(pb_fields(data), 1, b""))
@@ -1386,21 +1965,18 @@ def read_antigravity_rows(connection, path):
             for pair in inner.get(20, []):
                 kv = pb_fields(pair)
                 if pb_first(kv, 1) == b"last_step_index":
-                    text = (pb_first(kv, 2) or b"").decode("utf-8", "replace")
+                    text = pb_text(kv, 2)
                     step_index = int(text) if text.isdigit() else None
-            moment = fallback
-            if step_index is not None and step_index not in steps:
-                row = connection.execute("select metadata from steps where idx=?", (step_index,)).fetchone()
-                steps[step_index] = row[0] if row else None
-            if steps.get(step_index):
-                stamp = pb_first(pb_fields(pb_first(pb_fields(steps[step_index]), 1, b"")), 1)
-                if isinstance(stamp, int) and stamp > 1_500_000_000:
-                    moment = dt.datetime.fromtimestamp(stamp, dt.timezone.utc)
-            records.append((local_day(moment), family_of(model or display, "gemini"), model, display, tokens,
-                            private_text(workspace), breakdown))
+            # Sin hora propia se hereda la de la generación anterior (van en orden); se resuelve al final.
+            records.append([step_moment(step_index), family_of(model or display, "gemini"), model, display,
+                            tokens, private_text(workspace), breakdown])
         except (ValueError, TypeError, IndexError):
             continue
-    fallback_day = local_day(fallback)
+    known = next((r[0] for r in records if r[0]), None) or fallback
+    for record in records:
+        known = record[0] = record[0] or known
+        record[0] = local_day(record[0])
+    records = [tuple(r) for r in records]
     keep_recent(_ag_steps, path, (inode, last, media), 256)
     media = [(day or fallback_day, kind, model) for _, day, kind, model in media]
     return {"tokens": records, "media": media}
@@ -1457,12 +2033,23 @@ def pretty_model(model_id: str) -> str:
     return " ".join(w.upper() if w in ("gpt", "oss") else w.capitalize() for w in words if w) or "Antigravity"
 
 
+def google_model(model: str, display: str) -> bool:
+    """Solo cuenta lo que es seguro que es de Google. El id interno puede ser opaco
+    («MODEL_PLACEHOLDER_…»), así que se mira también el nombre visible, y ante la duda se descarta."""
+    for name in (model, display):
+        if family_of(name or "", "") in ("anthropic", "openai"):
+            return False
+    text = f"{model} {display}".lower()
+    return "gemini" in text or "gemma" in text
+
+
 def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     """Registros locales con el nombre original del modelo, y el resumen histórico."""
     # Nombre visible más habitual de cada id, para los registros que no lo traen.
     seen: dict[str, dict[str, int]] = {}
-    # Solo modelos de Google: Claude y GPT se cuentan en sus propias herramientas.
-    raw = [r for r in raw if r[1] == "gemini"]
+    # Decisión del proyecto: de Antigravity solo se cuentan los modelos de Google. Claude y GPT
+    # usados dentro de Antigravity se descartan a propósito (no aparecen en ningún otro sitio).
+    raw = [r for r in raw if google_model(r[2], r[3])]
     for _, _, model, display, tokens, _, _ in raw:
         if model and display:
             base = re.sub(r"\s*\(.*\)$", "", display)
@@ -1479,7 +2066,7 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         if not base:
             names = seen.get(model)
             base = max(names, key=names.get) if names else pretty_model(model)
-        group = {"anthropic": "Claude (Antigravity)", "openai": "GPT (Antigravity)"}.get(family, "Gemini (Antigravity)")
+        group = "Gemini (Antigravity)"
         entry = models.setdefault(base, {"name": base, "group": group, "family": family, "ids": set(),
                                          "efforts": {}, "today": 0, "days30": 0, "total": 0,
                                          "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
@@ -1498,7 +2085,9 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         first = min(first or day, day)
         if day >= cutoff:
             entry["days30"] += tokens
-        records.append((day, family, "Antigravity", base, tokens, workspace, cost))
+        records.append((day, family, "Antigravity", base, tokens, workspace, cost,
+                        # Con un id opaco («MODEL_PLACEHOLDER_…») el nombre visible dice si es Flash o Pro.
+                        impact_of(family, f"{model} {base}".strip(), breakdown, tokens)))
         if day == today:
             entry["today"] += tokens
     summary = {
@@ -1517,10 +2106,13 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
 def find_agy() -> str | None:
     if SYSTEM == "Windows":
         local = os.environ.get("LOCALAPPDATA") or str(HOME / "AppData" / "Local")
-        candidates = [os.path.join(local, "agy", "bin", "agy.exe")]
+        candidates = [
+            os.path.join(local, "agy", "bin", "agy.exe"),
+            shutil.which("agy.exe") or "",
+            shutil.which("agy") or "",
+        ]
     else:
-        candidates = [str(HOME / ".local" / "bin" / "agy")]
-    candidates.append(shutil.which("agy") or "")
+        candidates = [str(HOME / ".local" / "bin" / "agy"), shutil.which("agy") or ""]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
 
 
@@ -1544,12 +2136,11 @@ def antigravity_limits_uncached() -> list:
     if not any(d.exists() for d in ANTIGRAVITY_DIRS):
         return []
     binary = find_agy()
-    unavailable = [{"name": "Antigravity", "status": "error", "windows": [],
+    unavailable = [{"name": "Antigravity", "key": "antigravity", "status": "error", "windows": [],
                     "error": "Instala Antigravity CLI para ver límites"}]
     if not binary:
         return unavailable
-    options = dict(capture_output=True, text=True, cwd=str(HOME),
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    options = dict(capture_output=True, text=True, cwd=str(HOME), **hidden_subprocess_kwargs())
     try:
         # Las versiones antiguas no tienen "usage": lo comprobamos una vez por versión instalada.
         version = f"{binary}:{os.path.getmtime(binary)}"
@@ -1566,10 +2157,14 @@ def antigravity_limits_uncached() -> list:
             return unavailable
         run = subprocess.run([binary, "usage", "--json"], timeout=5, **options)
         report = json.loads(run.stdout)
+    except subprocess.TimeoutExpired:
+        # Un agy lento no es una sesión cerrada: no hay que pedir al usuario que vuelva a entrar.
+        unavailable[0]["error"] = "Antigravity CLI no responde. Reintento en breve"
+        return unavailable
     except (OSError, subprocess.SubprocessError, ValueError):
         unavailable[0]["error"] = "Inicia sesión en Antigravity CLI"
         return unavailable
-    if report.get("status") != "SUCCESS":
+    if not isinstance(report, dict) or report.get("status") != "SUCCESS":
         unavailable[0]["error"] = "Inicia sesión en Antigravity CLI"
         return unavailable
     tiles: dict[str, dict] = {}
@@ -1584,7 +2179,7 @@ def antigravity_limits_uncached() -> list:
             used = (1 - remaining) * 100
             if reset and reset.timestamp() <= now:
                 used, reset = 0.0, None
-            tile = tiles.setdefault(spec[0], {"name": spec[0], "status": "ok", "windows": []})
+            tile = tiles.setdefault(spec[0], {"name": spec[0], "key": "antigravity", "status": "ok", "windows": []})
             tile["windows"].append(window(spec[1], spec[2], used, iso(reset) if reset else None))
     return list(tiles.values()) or unavailable
 
@@ -1773,8 +2368,9 @@ def parse_gemini_file(path: str):
             continue
         model = private_text(message.get("model")) or "gemini"
         cached = int(tokens.get("cached") or 0)
-        breakdown = (max(0, int(tokens.get("input") or 0) - cached),
-                     sum(int(tokens.get(k) or 0) for k in ("output", "thoughts", "tool")), cached, 0)
+        # «tool» es toolUsePromptTokenCount: tokens de entrada, no de salida (se cobraban de 4 a 8 veces más).
+        breakdown = (max(0, int(tokens.get("input") or 0) - cached) + int(tokens.get("tool") or 0),
+                     sum(int(tokens.get(k) or 0) for k in ("output", "thoughts")), cached, 0)
         seen[private_text(message.get("id")) or f"{profile_key(path)}:{len(seen)}"] = (
             local_day(moment), family_of(model, "gemini"), "Gemini CLI", model, total, project,
             breakdown)
@@ -1813,20 +2409,30 @@ def gemini_cli_records(force=False) -> list:
             if stamp:
                 for key, record in (gemini_files.get(path, stamp) or {}).items():
                     merged[name, key] = record
-        return [(day, family, name, model, total, project, cost_of(model, breakdown))
+        return [(day, family, name, model, total, project, cost_of(model, breakdown),
+                 impact_of(family, model, breakdown, total))
                 for (name, _), (day, family, _, model, total, project, breakdown) in merged.items()]
     return _gemini_memo.get(files, build)
 
 
 def gemini_cli_installed() -> str | None:
     """Carpeta del paquete @google/gemini-cli instalado con npm, si lo hay."""
-    roots = [os.environ.get("APPDATA", "") and os.path.join(os.environ["APPDATA"], "npm", "node_modules"),
-             "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules",
-             *glob.glob(str(HOME / ".nvm" / "versions" / "node" / "*" / "lib" / "node_modules")),
-             *glob.glob(str(HOME / ".volta" / "tools" / "image" / "packages" / "@google" / "gemini-cli" / "lib" / "node_modules"))]
-    binary = shutil.which("gemini")
+    appdata = os.environ.get("APPDATA", "")
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    roots = [
+        appdata and os.path.join(appdata, "npm", "node_modules"),
+        os.environ.get("NVM_SYMLINK") and os.path.join(os.environ["NVM_SYMLINK"], "node_modules"),
+        os.environ.get("PNPM_HOME") and os.path.join(os.environ["PNPM_HOME"], "global", "5", "node_modules"),
+        localappdata and os.path.join(localappdata, "pnpm", "global", "5", "node_modules"),
+        "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules",
+        *glob.glob(str(HOME / ".nvm" / "versions" / "node" / "*" / "lib" / "node_modules")),
+        *glob.glob(str(HOME / ".volta" / "tools" / "image" / "packages" / "@google" / "gemini-cli" / "lib" / "node_modules")),
+        *glob.glob(str(HOME / "scoop" / "persist" / "nodejs*" / "bin" / "node_modules")),
+    ]
+    binary = (shutil.which("gemini.cmd") or shutil.which("gemini")) if SYSTEM == "Windows" else shutil.which("gemini")
     if binary:
         real = os.path.realpath(binary)
+        roots.insert(0, os.path.join(os.path.dirname(real), "node_modules"))
         roots.insert(0, os.path.join(os.path.dirname(os.path.dirname(real)), "lib", "node_modules"))
         roots.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(real))))
     for root in filter(None, roots):
@@ -1855,13 +2461,17 @@ def gemini_oauth_client(package: str) -> tuple[str, str] | None:
 
 def google_post(url: str, body: bytes, headers: dict) -> tuple[int, dict]:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    def as_dict(raw):
+        data = json.loads(raw.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            return response.status, json.loads(response.read().decode("utf-8"))
+            return response.status, as_dict(response.read())
     except urllib.error.HTTPError as error:
         try:
-            return error.code, json.loads(error.read().decode("utf-8"))
-        except ValueError:
+            return error.code, as_dict(error.read())
+        except (ValueError, OSError):
             return error.code, {}
     except (urllib.error.URLError, TimeoutError, ValueError):
         return 0, {}
@@ -1893,11 +2503,14 @@ def gemini_cli_limits(force: bool) -> list:
 def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
     if not package and not creds_file.exists():
         return []
-    tile = {"name": name, "status": "error", "windows": [], "layout": "models"}
+    tile = {"name": name, "key": tile_key("gemini-cli", creds_file.parent), "status": "error", "windows": [],
+            "layout": "models"}
     login_hint = "Abre «gemini» en la terminal e inicia sesión con Google"
     try:
         creds = json.loads(creds_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
+        return [dict(tile, error=login_hint)]
+    if not isinstance(creds, dict):
         return [dict(tile, error=login_hint)]
     token = creds.get("access_token")
     if not token or (creds.get("expiry_date") or 0) / 1000 < time.time() + 60:
@@ -1908,14 +2521,21 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             client = gemini_oauth_client(package) if package else None
             if not client or not creds.get("refresh_token"):
                 return [dict(tile, error="Instala o actualiza Gemini CLI e inicia sesión")]
+            renew_key = "gemini:" + str(creds_file)
+            if not renew_allowed(renew_key, creds["refresh_token"]):
+                return [dict(tile, error=login_hint)]
+            mark_renewal(renew_key)
             status, data = google_post("https://oauth2.googleapis.com/token", urllib.parse.urlencode({
                 "client_id": client[0], "client_secret": client[1],
                 "refresh_token": creds["refresh_token"], "grant_type": "refresh_token"}).encode(),
                 {"Content-Type": "application/x-www-form-urlencoded"})
+            if status in (400, 401) and str(data.get("error")) in ("invalid_grant", "unauthorized_client"):
+                mark_renewal(renew_key, secret_mark(creds["refresh_token"]))  # revocado: no se insiste
             if status != 200 or not data.get("access_token"):
                 return [dict(tile, error=login_hint if status else "Sin conexión")]
             token = data["access_token"]
-            cache.update(token=token, expires=time.time() + float(data.get("expires_in") or 3000))
+            _renewals.pop(renew_key, None)  # funcionó: la próxima vez puede renovar sin esperar
+            cache.update(token=token, expires=time.time() + seconds_or(data.get("expires_in"), 3000))
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     project, tier = cache.get("project"), cache.get("tier")
     if not project or time.monotonic() - cache["projectAt"] > 86400:
@@ -1930,9 +2550,12 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             cache.update(project=project, tier=tier, projectAt=time.monotonic())
     status, quota = google_post("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
                                 json.dumps({"project": project} if project else {}).encode(), headers)
-    if status in (401, 403) or (status == 200 and not quota.get("buckets")):
+    if status in (401, 403):
         cache.clear()
         return [dict(tile, error=login_hint)]
+    no_quota = dict(tile, status="paused", error="Esta cuenta no informa de cuotas de Gemini CLI")
+    if status == 200 and not quota.get("buckets"):
+        return [no_quota]  # la sesión es válida: no hay que pedir que vuelva a entrar
     if status != 200:
         return [dict(tile, error="Sin conexión" if not status else f"HTTP {status}")]
     lowest: dict[str, dict] = {}
@@ -1955,7 +2578,7 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             w["slotLabel"] = kind
             windows.append(w)
     plan = {"free-tier": "gratis", "standard-tier": "de pago", "legacy-tier": "legacy"}.get(tier, "")
-    return [dict(tile, status="ok", windows=windows, plan=plan)] if windows else [dict(tile, error=login_hint)]
+    return [dict(tile, status="ok", windows=windows, plan=plan)] if windows else [dict(no_quota, plan=plan)]
 
 
 # ---------------------------------------------------------------- agregado
@@ -1970,13 +2593,16 @@ def project_name(folder: str) -> str:
         return "Sin carpeta"
     if "scratch-workspaces" in folder:
         return "Chats sin carpeta (app de Claude)"
-    clean = folder.rstrip("/\\")
-    if not clean or clean == str(HOME):
+    clean = normalize_project_path(folder).rstrip("/\\")
+    home = normalize_project_path(str(HOME)).rstrip("/\\")
+    if not clean or (clean.lower() == home.lower() if SYSTEM == "Windows" else clean == home):
         return "Carpeta personal" if clean else "Raíz del disco"
-    name = os.path.basename(clean) or clean
+    path = ntpath if SYSTEM == "Windows" else os.path
+    name = path.basename(clean) or clean
     if name.lower() in {"src", "docs", "app", "lib", "web", "client", "server", "scripts", "tests", "test",
                         "frontend", "backend", "public", "assets", "packages"}:
-        return f"{os.path.basename(os.path.dirname(clean))}/{name}"
+        parent = path.basename(path.dirname(clean))
+        return f"{parent}/{name}" if parent else name
     return name
 _lock = threading.Lock()
 
@@ -1987,18 +2613,105 @@ KEEP_TILE_DAYS = 45
 _tile_buffer = None
 _tile_saved_at = 0.0
 _tile_dirty = False
+# El refresco y el borrado de perfiles (otro hilo del servidor) tocan la misma memoria de tarjetas.
+_tile_lock = threading.RLock()
+
+
+def hidden_tiles() -> set[str]:
+    items = load_state().get("hiddenTiles") or []
+    return {item for item in items if isinstance(item, str) and item.strip()}
+
+
+def migrate_hidden(providers: list) -> list[str]:
+    """Las versiones anteriores ocultaban por nombre visible: se pasa a la clave estable de la cuenta,
+    así una tarjeta oculta no reaparece si cambia de nombre (nombres.json o « · a1b2c»)."""
+    hidden = hidden_tiles()
+    keys = {p["name"]: p["key"] for p in providers if p.get("key")}
+    current = {keys.get(item, item) for item in hidden}
+    if current != hidden:
+        save_state("hiddenTiles", sorted(current))
+    return sorted(current)
+
+
+def tile_hidden(tile: dict, hidden) -> bool:
+    return (tile.get("key") or tile.get("name")) in hidden or tile.get("name") in hidden
+
+
+def update_hidden_tiles(action: str, name: str | None = None) -> list[str]:
+    """«name» es el identificador que envía el panel: la clave de la tarjeta (o su nombre si no tiene)."""
+    current = hidden_tiles()
+    if action == "show_all":
+        current.clear()
+    elif action == "hide" and isinstance(name, str) and 0 < len(name.strip()) <= 120:
+        current.add(name.strip())
+    elif action == "show" and isinstance(name, str) and name.strip():
+        current.discard(name.strip())
+    else:
+        raise ValueError
+    ordered = sorted(current)
+    if not save_state("hiddenTiles", ordered):
+        raise OSError("Sin acceso al estado")
+    return ordered
+
+
+def forget_profile_tiles(provider: str, alias: str):
+    """Elimina de la memoria local las tarjetas recordadas de un perfil secundario borrado."""
+    global _tile_buffer, _tile_dirty
+    service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}[provider]
+    pretty = alias[:1].upper() + alias[1:]
+    prefixes = (f"{service} · {pretty}", f"{service} · {alias.capitalize()}")
+    with _tile_lock:
+        if _tile_buffer is None:
+            _tile_buffer = load_state().get("lastTiles") or {}
+        removed = False
+        removed_keys = set()
+        for key, entry in list(_tile_buffer.items()):
+            name = (entry.get("tile") or {}).get("name") or key
+            if any(name == p or name.startswith(p + " · ") for p in prefixes):
+                del _tile_buffer[key]
+                removed_keys.add(key)
+                removed = True
+        if removed:
+            _tile_dirty = True
+            flush_tiles()
+    hidden = hidden_tiles()
+    cleaned_hidden = [h for h in hidden if h not in removed_keys
+                      and not any(h == p or h.startswith(p + " · ") for p in prefixes)]
+    if len(cleaned_hidden) != len(hidden):
+        save_state("hiddenTiles", sorted(cleaned_hidden))
+    if provider == "claude":
+        # Su historial de cuentas abiertas ya no sirve: el perfil se ha borrado (también si aún no se había cargado).
+        timeline = account_timeline([])
+        if timeline.pop(profile_key(HOME / (PROFILE_TYPES["claude"][1] + alias)), None) is not None:
+            save_state("claudeTimeline", timeline)
+    _claude_tiles.update(at=0.0, key=None, value=None)
+    _services_cache.update(at=0.0, names=[])
+    _claude_cache.clear()
+    _codex_live_cache.update(at=0.0, value={}, profiles=None)
+    _gemini_caches.clear()
+    _gemini_paths.clear()
+    _claude_memo.key = None
+    _codex_memo.key = None
+    _gemini_memo.key = None
+    _summary_memo.key = None
 
 
 def flush_tiles():
     global _tile_dirty, _tile_saved_at
-    if _tile_dirty and save_state("lastTiles", _tile_buffer):
-        _tile_dirty = False
-        _tile_saved_at = time.monotonic()
+    with _tile_lock:
+        if _tile_dirty and save_state("lastTiles", _tile_buffer):
+            _tile_dirty = False
+            _tile_saved_at = time.monotonic()
 
 
 def remember_tiles(tiles: list) -> list:
     """Cada cuenta sigue en el panel aunque hayas cambiado de sesión: si ahora no se pueden
     leer sus límites, se muestran los últimos conocidos (marcados como «sin conectar»)."""
+    with _tile_lock:
+        return _remember_tiles(tiles)
+
+
+def _remember_tiles(tiles: list) -> list:
     global _tile_buffer
     if _tile_buffer is None:
         _tile_buffer = load_state().get("lastTiles") or {}
@@ -2006,31 +2719,44 @@ def remember_tiles(tiles: list) -> list:
     important = False
     now = time.time()
     changed = False
-    out, present = [], set()
+    out, present, shown = [], set(), set()
     for tile in tiles:
-        present.add(tile["name"])
+        # Clave estable por cuenta: cambiar su nombre en nombres.json ya no deja una tarjeta fantasma.
+        key = tile.get("key") or tile["name"]
+        present.add(key)
+        shown.add(tile["name"])
+        legacy = saved.get(tile["name"]) if key != tile["name"] else None
+        if legacy and not (legacy.get("tile") or {}).get("key"):
+            # Las versiones anteriores guardaban cada tarjeta por su nombre visible: se migra.
+            del saved[tile["name"]]
+            saved.setdefault(key, legacy)
+            changed = True
         good = (tile.get("status") == "ok" and tile.get("windows")) or tile.get("status") == "paused"
         if good:
-            entry = {"tile": tile, "seenAt": now if not tile.get("cachedAt") else
+            entry = {"tile": without_forecast(tile), "seenAt": now if not tile.get("cachedAt") else
                      (parse_time(tile["cachedAt"]).timestamp() if parse_time(tile["cachedAt"]) else now)}
-            previous = saved.get(tile["name"], {})
+            previous = saved.get(key, {})
             old = previous.get("tile", {})
             important |= any(old.get(k) != tile.get(k) for k in ("name", "plan", "status"))
-            if old != tile or entry["seenAt"] - previous.get("seenAt", 0) >= 300:
-                saved[tile["name"]] = entry
+            if old != entry["tile"] or entry["seenAt"] - previous.get("seenAt", 0) >= 300:
+                saved[key] = entry
                 changed = True
             out.append(tile)
-        elif saved.get(tile["name"]):
-            out.append(stale_tile(saved[tile["name"]], note=tile.get("error")))
+        elif saved.get(key):
+            stale = stale_tile(saved[key], note=tile.get("error"))
+            stale["name"] = tile["name"]  # el nombre actual, aunque la copia sea de antes de renombrarla
+            out.append(stale)
         else:
             out.append(tile)
-    for name, entry in list(saved.items()):
-        if name in present:
+    for key, entry in list(saved.items()):
+        if key in present:
             continue
         if now - entry.get("seenAt", 0) > KEEP_TILE_DAYS * 86400:
-            del saved[name]
+            del saved[key]
             changed = True
             continue
+        if (entry.get("tile") or {}).get("name", key) in shown:
+            continue  # ya hay una tarjeta actual con ese nombre
         out.append(stale_tile(entry))
     global _tile_dirty
     _tile_dirty |= changed
@@ -2041,8 +2767,114 @@ def remember_tiles(tiles: list) -> list:
     return [t for t in out if not (t["name"] in services and t.get("status") == "error")]
 
 
+# ---------------------------------------------------------------- previsión de cuotas
+#
+# En cada lectura en vivo se guarda una muestra del % usado de cada ventana. Con las de la última
+# hora (más en ventanas largas) se calcula el ritmo y se avisa: «a este ritmo se agota en ~1 h 40 m»
+# o «llegarás al reinicio con ~30 % libre». Solo números y horas: nada de cuentas ni correos.
+
+QUOTA_SAMPLE_SECONDS = 60
+QUOTA_KEEP_SECONDS = 6 * 3600
+_quota_history: dict | None = None  # "clave|ventana" → {"resetsAt": iso, "samples": [[epoch, % usado], ...]}
+_quota_lock = threading.Lock()
+_quota_saved_at = 0.0
+
+
+def quota_lookback(window_seconds: float) -> float:
+    """Cuánto pasado mirar: 1 h en la ventana de 5 h, hasta 6 h en la semanal."""
+    return min(max(window_seconds / 5, 1800), QUOTA_KEEP_SECONDS)
+
+
+def same_reset(a, b) -> bool:
+    """El reinicio puede llegar con segundos de diferencia entre lecturas de la misma ventana."""
+    ta, tb = parse_time(a), parse_time(b)
+    if not ta or not tb:
+        return a == b
+    return abs(ta.timestamp() - tb.timestamp()) < 120
+
+
+def quota_forecast(samples: list, used: float, resets, now: float) -> dict | None:
+    if len(samples) < 2 or samples[-1][0] - samples[0][0] < 600 or used >= 100:
+        return None  # hacen falta al menos 10 minutos de datos
+    # Pendiente por mínimos cuadrados: un salto suelto pesa menos que con dos puntos.
+    count = len(samples)
+    mean_t = sum(t for t, _ in samples) / count
+    mean_u = sum(u for _, u in samples) / count
+    spread = sum((t - mean_t) ** 2 for t, _ in samples)
+    rate = max(0.0, sum((t - mean_t) * (u - mean_u) for t, u in samples) / spread) if spread else 0.0
+    reset = parse_time(resets).timestamp() if resets and parse_time(resets) else None
+    left = 100.0 - used
+    out = {"ratePerHour": round(rate * 3600, 2)}
+    if rate > 0:
+        seconds = left / rate
+        if reset is None or now + seconds < reset:
+            out["exhaustsAt"] = iso(dt.datetime.fromtimestamp(now + seconds, dt.timezone.utc))
+            return out
+    if reset and reset > now:
+        out["leftAtReset"] = round(max(0.0, left - rate * (reset - now)), 1)
+        return out
+    return None
+
+
+def forecast_windows(tiles: list, now: float | None = None) -> None:
+    """Añade «forecast» a cada ventana de las tarjetas leídas en vivo."""
+    global _quota_history
+    now = now or time.time()
+    with _quota_lock:
+        if _quota_history is None:
+            saved = load_state().get("quotaHistory")
+            _quota_history = saved if isinstance(saved, dict) else {}
+        for tile in tiles:
+            live = (tile.get("status") == "ok" and not tile.get("cachedAt")
+                    and not tile.get("stale") and not tile.get("offline"))
+            for w in tile.get("windows") or []:
+                w.pop("forecast", None)
+                used, seconds = w.get("usedPercent"), w.get("windowSeconds") or 0
+                if not live or not isinstance(used, (int, float)) or seconds <= 0:
+                    continue
+                key = f"{tile.get('key') or tile['name']}|{w.get('label')}"
+                entry = _quota_history.get(key)
+                if (not isinstance(entry, dict) or not same_reset(entry.get("resetsAt"), w.get("resetsAt"))
+                        or (entry.get("samples") and used < entry["samples"][-1][1] - 0.5)):
+                    # Ventana nueva (se reinició): el ritmo anterior ya no sirve.
+                    entry = _quota_history[key] = {"resetsAt": w.get("resetsAt"), "samples": []}
+                samples = entry["samples"]
+                if not samples or now - samples[-1][0] >= QUOTA_SAMPLE_SECONDS:
+                    samples.append([int(now), round(float(used), 2)])
+                horizon = now - quota_lookback(seconds)
+                forecast = quota_forecast([s for s in samples if s[0] >= horizon], float(used), w.get("resetsAt"), now)
+                if forecast:
+                    w["forecast"] = forecast
+        for key in list(_quota_history):
+            entry = _quota_history[key]
+            samples = [s for s in (entry.get("samples") or []) if isinstance(s, list) and s and s[0] >= now - QUOTA_KEEP_SECONDS]
+            if samples:
+                entry["samples"] = samples[-400:]
+            else:
+                del _quota_history[key]
+    flush_quota()
+
+
+def flush_quota(force: bool = False):
+    """Las muestras se guardan cada 5 minutos (y al salir) para seguir prediciendo tras reiniciar."""
+    global _quota_saved_at
+    if _quota_history is None or (not force and time.monotonic() - _quota_saved_at < 300):
+        return
+    with _quota_lock:
+        snapshot = json.loads(json.dumps(_quota_history))
+    if save_state("quotaHistory", snapshot):
+        _quota_saved_at = time.monotonic()
+
+
+def without_forecast(tile: dict) -> dict:
+    """Copia para guardar: una previsión antigua no debe reaparecer en una tarjeta sin conexión."""
+    if not any("forecast" in w for w in tile.get("windows") or []):
+        return tile
+    return dict(tile, windows=[{k: v for k, v in w.items() if k != "forecast"} for w in tile["windows"]])
+
+
 def stale_tile(entry: dict, note: str | None = None) -> dict:
-    tile = json.loads(json.dumps(entry["tile"]))
+    tile = json.loads(json.dumps(without_forecast(entry["tile"])))
     if tile.get("status") == "paused":
         return tile  # una cuenta en pausa no tiene límites que envejezcan
     # Sin «note», la cuenta ya no tiene sesión; con «note», sí la tiene pero falló la consulta.
@@ -2061,7 +2893,8 @@ def safe(label: str, default, function, *args):
 
 
 def collect(force: bool = False) -> dict:
-    if not PRICES["table"]:
+    # Una sola carga: sin tabla de precios no hay que releerla (ni invalidar cachés) en cada lectura.
+    if not PRICES.get("loaded"):
         load_prices()
     with _lock:
         check_zone()
@@ -2085,6 +2918,8 @@ def collect(force: bool = False) -> dict:
             agy_tiles, gemini_tiles = agy_job.result(), gemini_job.result()
         records, claude_accounts = safe("tokens de Claude", ([], []), claude_records, profiles)
         tiles = list(claude_tiles) + codex_tiles + agy_tiles + gemini_tiles
+        ready_profiles, waiting_profiles = safe("perfiles locales", ([], []), _scan_profiles)
+        safe("previsión de cuotas", None, forecast_windows, tiles)
         providers = safe("historial de cuotas", tiles, remember_tiles, tiles) + gemini_app_tiles
         sources = (records, codex_records, antigravity_records, gemini_records)
         # Los lectores entregan listas nuevas al cambiar. Nunca se modifican las listas reutilizadas.
@@ -2098,7 +2933,9 @@ def collect(force: bool = False) -> dict:
             "platform": SYSTEM,
             "claudeAccounts": [dict(a, service="Claude", account=bool(a["account"])) for a in claude_accounts],
             "codexAccounts": [dict(a, account=bool(a["account"])) for a in codex_accounts],
-            "profiles": safe("perfiles locales", [], configured_profiles),
+            "profiles": ready_profiles,
+            "pendingProfiles": waiting_profiles,
+            "hiddenTiles": safe("tarjetas ocultas", [], migrate_hidden, providers),
         }
         # También las rutas y los modelos locales pueden contener un correo.
         return private_copy(result) if "@" in str(result) else result
@@ -2117,44 +2954,114 @@ def usage_summary(sources):
     projects: dict[str, dict] = {}
     cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
     cost_by_day: dict[str, float] = {}
+    impact_total = {"wh30": 0.0, "whToday": 0.0, "waterDirectMl30": 0.0, "waterDirectMlToday": 0.0,
+                    "waterTotalMl30": 0.0, "waterTotalMlToday": 0.0}
+    impact_by_day: dict[str, dict[str, float]] = {}
+    impact_by_family: dict[str, dict] = {}
     unpriced_tokens = 0
     activity = set()
-    for day, family, tool, model, tokens, folder, cost in chain.from_iterable(sources):
+    # 1.º Agrupa las filas iguales (día, familia, herramienta, modelo, carpeta). Hay decenas de miles
+    # de registros, pero pocos grupos: el trabajo caro de abajo se hace una vez por grupo.
+    groups: dict[tuple, list] = {}
+    for row in chain.from_iterable(sources):
+        day = row[0]
         activity.add(day)
-        if not cutoff <= day <= today:
-            continue
+        if day > today:
+            continue  # el gráfico admite todo el historial; los totales siguen siendo de 30 días
+        family, model, tokens, cost = row[1], row[3], row[4], row[6]
+        impact = row[7] if len(row) > 7 and row[7] is not None else impact_of(family, model, None, tokens)
+        key = (day, family, row[2], model, row[5])
+        group = groups.get(key)
+        if group is None:
+            # tokens, coste con precio, ¿hay filas con precio?, tokens sin precio, ¿hay filas sin precio?, Wh, agua
+            group = groups[key] = [0, 0.0, False, 0, False, 0.0, 0.0, 0.0]
+        group[0] += tokens
         if cost is None:
-            unpriced_tokens += tokens
-        add_cost(cost_total, day, cutoff, today, cost)
-        cost_by_day[day] = cost_by_day.get(day, 0.0) + (cost or 0.0)
-        name = project_name(folder)
-        if folder not in projects:
-            projects[folder] = {"name": name, "path": folder, "tokens": 0, "today": 0,
+            group[3] += tokens
+            group[4] = True
+        else:
+            group[1] += cost
+            group[2] = True
+        group[5] += impact[0]
+        group[6] += impact[1]
+        group[7] += impact[2]
+
+    def add_group_cost(entry, day, priced, cost, unpriced):
+        if unpriced:
+            entry["unpriced"] = True
+        if priced:
+            add_cost(entry, day, cutoff, today, cost)
+
+    folders: dict[str, tuple] = {}
+    for (day, family, tool, model, folder), group in groups.items():
+        tokens, cost, priced, missing, unpriced, wh, water_direct, water_total = group
+        # Series por día: todo el historial (el panel elige 7, 30, 90 días o todo).
+        cost_by_day[day] = cost_by_day.get(day, 0.0) + cost
+        day_imp = impact_by_day.setdefault(day, {"wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0})
+        day_imp["wh"] += wh
+        day_imp["waterDirectMl"] += water_direct
+        day_imp["waterTotalMl"] += water_total
+        fam_imp = impact_by_family.setdefault(family, {
+            "family": family, "label": LABELS.get(family, family.title()),
+            "tokens": 0, "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0,
+            "byDay": {},
+        })
+        fam_day = fam_imp["byDay"].setdefault(day, [0, 0.0, 0.0, 0.0])
+        fam_day[0] += tokens
+        fam_day[1] += wh
+        fam_day[2] += water_direct
+        fam_day[3] += water_total
+        daily = by_day.setdefault(day, {})
+        daily[family] = daily.get(family, 0) + tokens
+        if day < cutoff:
+            continue
+        # A partir de aquí, solo los últimos 30 días: totales, tablas y proyectos.
+        unpriced_tokens += missing
+        add_group_cost(cost_total, day, priced, cost, unpriced)
+        impact_total["wh30"] += wh
+        impact_total["waterDirectMl30"] += water_direct
+        impact_total["waterTotalMl30"] += water_total
+        fam_imp["tokens"] += tokens
+        fam_imp["wh"] += wh
+        fam_imp["waterDirectMl"] += water_direct
+        fam_imp["waterTotalMl"] += water_total
+        if day == today:
+            impact_total["whToday"] += wh
+            impact_total["waterDirectMlToday"] += water_direct
+            impact_total["waterTotalMlToday"] += water_total
+        if folder not in folders:
+            clean_folder = normalize_project_path(folder)
+            folders[folder] = (clean_folder, project_key(clean_folder), project_name(clean_folder))
+        clean_folder, pkey, name = folders[folder]
+        if pkey not in projects:
+            projects[pkey] = {"name": name, "path": clean_folder, "tokens": 0, "today": 0,
                               "tools": {}, "models": {}, "last": day,
                               "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
-        project = projects[folder]
-        add_cost(project, day, cutoff, today, cost)
+        project = projects[pkey]
+        add_group_cost(project, day, priced, cost, unpriced)
         project["tokens"] += tokens
         project["tools"][tool] = project["tools"].get(tool, 0) + tokens
         project["models"][model] = project["models"].get(model, 0) + tokens
         project["last"] = max(project["last"], day)
         if day == today:
             project["today"] += tokens
-        daily = by_day.setdefault(day, {})
-        daily[family] = daily.get(family, 0) + tokens
         totals[family] = totals.get(family, 0) + tokens
         key = (model, tool)
         if key not in models:
             models[key] = {"model": model, "tool": tool, "family": family, "tokens": 0, "today": 0,
-                           "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
+                           "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
+                           "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0}
         entry = models[key]
-        add_cost(entry, day, cutoff, today, cost)
+        add_group_cost(entry, day, priced, cost, unpriced)
         entry["tokens"] += tokens
+        entry["wh"] += wh
+        entry["waterDirectMl"] += water_direct
+        entry["waterTotalMl"] += water_total
         if tool not in tools:
             tools[tool] = {"tool": tool, "tokens": 0, "today": 0, "days": set(),
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
         tool_entry = tools[tool]
-        add_cost(tool_entry, day, cutoff, today, cost)
+        add_group_cost(tool_entry, day, priced, cost, unpriced)
         tool_entry["tokens"] += tokens
         tool_entry["days"].add(day)
         if day == today:
@@ -2187,6 +3094,22 @@ def usage_summary(sources):
         "cost": {"cost30": cost_total["cost30"], "today": cost_total["costToday"],
                  "byDay": cost_by_day, "unpricedTokens": unpriced_tokens,
                  "usdEur": PRICES["usd_eur"], "pricesDate": PRICES["date"], "fxDate": PRICES["fx_date"]},
+        "impact": {
+            **{k: round(v, 3) for k, v in impact_total.items()},
+            "byDay": {d: {k: round(v, 3) for k, v in vals.items()} for d, vals in sorted(impact_by_day.items())},
+            "byFamily": [
+                {
+                    "family": item["family"], "label": item["label"], "tokens": item["tokens"],
+                    "wh": round(item["wh"], 3),
+                    "waterDirectMl": round(item["waterDirectMl"], 3),
+                    "waterTotalMl": round(item["waterTotalMl"], 3),
+                    "byDay": {d: [vals[0], round(vals[1], 3), round(vals[2], 3), round(vals[3], 3)]
+                              for d, vals in sorted(item["byDay"].items())},
+                }
+                for item in sorted(impact_by_family.values(), key=lambda x: -x["wh"]) if item["byDay"]
+            ],
+            "reference": IMPACT_REFERENCE,
+        },
         "streak": streak,
         "projects": [dict(p, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
                                           key=lambda x: -x["tokens"]),
@@ -2208,9 +3131,10 @@ _stopping = threading.Event()
 def refresh(force: bool = False):
     """Publica ambas vistas de la misma lectura. La barra solo necesita el límite más bajo."""
     data = collect(force=force)
+    hidden = set(data.get("hiddenTiles") or [])
     bar = []
     for provider in data["providers"]:
-        if provider.get("status") != "ok":
+        if provider.get("status") != "ok" or tile_hidden(provider, hidden):
             continue
         used = [w["usedPercent"] for w in provider.get("windows", [])
                 if isinstance(w.get("usedPercent"), (int, float))]
@@ -2271,26 +3195,71 @@ PROFILE_TYPES = {
     "gemini": ("GEMINI_CLI_HOME", ".chostoken-", "gemini", ".gemini/oauth_creds.json"),
 }
 
+PROFILE_INSTALL_HINTS = {
+    "claude": "No se encontró Claude Code en este equipo. Instálalo primero y vuelve a intentarlo.",
+    "codex": "No se encontró Codex en este equipo. Instálalo primero y vuelve a intentarlo.",
+    "gemini": "No se encontró Gemini CLI en este equipo. Instálalo con «npm install -g @google/gemini-cli» y vuelve a intentarlo.",
+}
 
-def configured_profiles():
-    profiles = []
-    for provider, (_, prefix, _, config) in PROFILE_TYPES.items():
+
+def find_profile_cli(provider: str) -> str | None:
+    """Localiza el ejecutable oficial de una herramienta antes de crear carpetas en Windows."""
+    cmd = PROFILE_TYPES[provider][2].split()[0]
+    found = shutil.which(cmd)
+    if found:
+        return found
+    if SYSTEM != "Windows":
+        return None
+    appdata = os.environ.get("APPDATA", "")
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        shutil.which(cmd + ".exe") or "",
+        shutil.which(cmd + ".cmd") or "",
+        str(HOME / ".local" / "bin" / f"{cmd}.exe"),
+        appdata and os.path.join(appdata, "npm", f"{cmd}.cmd"),
+        os.environ.get("PNPM_HOME") and os.path.join(os.environ["PNPM_HOME"], f"{cmd}.cmd"),
+        local and os.path.join(local, "pnpm", f"{cmd}.cmd"),
+    ]
+    if provider == "codex" and local:
+        candidates.append(os.path.join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe"))
+    return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
+def _profile_ready(provider: str, folder: Path) -> bool:
+    _, _, _, config = PROFILE_TYPES[provider]
+    try:
+        content = json.loads((folder / config).read_text(encoding="utf-8"))
+        key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
+        if bool(content.get(key)):
+            return True
+    except (OSError, ValueError, AttributeError):
+        pass
+    if provider == "claude" and (folder / ".credentials.json").exists():
+        return True
+    return False
+
+
+def _scan_profiles():
+    ready_list, pending_list = [], []
+    for provider, (_, prefix, _, _) in PROFILE_TYPES.items():
         for folder in sorted(HOME.glob(prefix + "*")):
             alias = folder.name[len(prefix):]
-            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir():
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink():
                 continue
-            ready = False
-            try:
-                content = json.loads((folder / config).read_text(encoding="utf-8"))
-                key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
-                ready = bool(content.get(key))
-            except (OSError, ValueError, AttributeError):
-                pass
-            if provider == "claude" and (folder / ".credentials.json").exists():
-                ready = True
-            if ready:
-                profiles.append({"provider": provider, "alias": alias})
-    return profiles
+            item = {"provider": provider, "alias": alias}
+            if _profile_ready(provider, folder):
+                ready_list.append(item)
+            else:
+                pending_list.append(item)
+    return ready_list, pending_list
+
+
+def configured_profiles():
+    return _scan_profiles()[0]
+
+
+def pending_profiles():
+    return _scan_profiles()[1]
 
 
 def start_profile(provider, alias, mode="login"):
@@ -2300,34 +3269,84 @@ def start_profile(provider, alias, mode="login"):
         raise ValueError
     variable, prefix, command, _ = PROFILE_TYPES[provider]
     folder = HOME / (prefix + alias)
-    if mode not in ("login", "use") or folder.is_symlink():
+    if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
         raise ValueError
+    if mode == "delete":
+        if not folder.exists():
+            return "No había ningún perfil pendiente con ese nombre."
+        if _profile_ready(provider, folder):
+            return "Solo se pueden descartar perfiles sin sesión iniciada."
+        shutil.rmtree(folder)
+        return "Perfil pendiente descartado. Ya puedes volver a intentarlo."
+    if mode == "remove":
+        if folder.exists():
+            shutil.rmtree(folder)
+        (DATA / f"conectar-{provider}-{alias}.command").unlink(missing_ok=True)
+        if provider == "claude" and SYSTEM == "Darwin":
+            # En Mac la sesión de ese perfil vive en el Llavero, no en su carpeta: si se queda, la cuenta
+            # borrada seguiría leyéndose (y renovándose). Se borra solo la entrada de esa carpeta.
+            service = "Claude Code-credentials-" + hashlib.sha256(str(folder).encode()).hexdigest()[:8]
+            try:
+                subprocess.run(["security", "delete-generic-password", "-s", service],
+                               capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        # Con el bloqueo de collect(): una lectura en curso no debe resucitar la tarjeta recién borrada.
+        with _lock:
+            forget_profile_tiles(provider, alias)
+        return "Perfil secundario eliminado. Ya no aparecerá en Resumen."
     if SYSTEM not in ("Windows", "Darwin"):
         return "Copia el comando y ejecútalo en tu terminal."
+    created = False
+    retrying = False
+    cli = find_profile_cli(provider) if SYSTEM == "Windows" else None
     if mode == "use":
         if {"alias": alias, "provider": provider} not in configured_profiles():
             raise ValueError
+        if SYSTEM == "Windows" and not cli:
+            return PROFILE_INSTALL_HINTS[provider]
         command = command.split()[0]
     else:
-        try:
+        if folder.exists():
+            if _profile_ready(provider, folder):
+                return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
+            retrying = True
+        if SYSTEM == "Windows" and not cli:
+            return PROFILE_INSTALL_HINTS[provider]
+        if not folder.exists():
             folder.mkdir(mode=0o700)
-        except FileExistsError:
-            return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
-    if SYSTEM == "Darwin":
-        launcher = DATA / f"conectar-{provider}-{alias}.command"
-        script = (f'#!/bin/zsh -il\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
-                  'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
-                  f'{command}\n')
-        atomic_write(launcher, lambda f: f.write(script.encode()))
-        launcher.chmod(0o700)
-        subprocess.run(["/usr/bin/open", "-a", "Terminal", str(launcher)], check=True, timeout=5)
-    else:
-        env = dict(os.environ, **{variable: str(folder)})
-        subprocess.Popen([os.environ["COMSPEC"], "/d", "/k", *command.split()], env=env, cwd=HOME,
-                         creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+            created = True
+    try:
+        if SYSTEM == "Darwin":
+            launcher = DATA / f"conectar-{provider}-{alias}.command"
+            script = (f'#!/bin/zsh -il\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
+                      'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+                      f'{command}\n')
+            atomic_write(launcher, lambda f: f.write(script.encode()))
+            launcher.chmod(0o700)
+            subprocess.run(["/usr/bin/open", "-a", "Terminal", str(launcher)], check=True, timeout=5)
+        else:
+            env = dict(os.environ, **{variable: str(folder)})
+            if cli:
+                cli_dir = os.path.dirname(cli)
+                env["PATH"] = cli_dir + os.pathsep + env.get("PATH", "")
+            comspec = os.environ.get("COMSPEC") or "cmd.exe"
+            subprocess.Popen([comspec, "/d", "/k", *command.split()], env=env, cwd=HOME,
+                             creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+    except (OSError, subprocess.SubprocessError):
+        if created:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
     if mode == "use":
         return "Perfil abierto en la terminal."
+    if retrying:
+        return "Reintentando el inicio de sesión en este perfil. Termínalo en la herramienta y pulsa Comprobar."
     return "Termina el inicio de sesión en la herramienta y pulsa Comprobar."
+
+
+# Preferencias del panel que se guardan en el motor: las apps de Mac y Windows abren el panel en un
+# puerto nuevo en cada arranque y el navegador interno trata cada puerto como otra web (pierde localStorage).
+PREFS = {"currency": ("EUR", "USD"), "waterScope": ("total", "direct"), "period": ("7", "30", "90", "all")}
 
 
 LAST_SEEN = [time.monotonic()]  # monotónico: el tiempo con el Mac dormido no cuenta
@@ -2342,7 +3361,20 @@ def exit_when_idle(server):
             return
 
 
+class LocalServer(ThreadingHTTPServer):
+    """En Windows, SO_REUSEADDR deja que otro programa se enganche al mismo puerto: se usa uso exclusivo."""
+    daemon_threads = True
+    allow_reuse_address = SYSTEM != "Windows"
+
+    def server_bind(self):
+        if SYSTEM == "Windows" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 10  # una conexión que no envía nada no retiene un hilo para siempre
+
     def log_message(self, *args):
         pass
 
@@ -2356,8 +3388,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         if _inflight is not None:
             self.send_header("X-ChosToken-Updating", "1")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass  # la ventana se cerró o la barra agotó su espera: no es un error del motor
 
     def allowed(self, action=False):
         host = self.headers.get("Host")
@@ -2368,25 +3403,43 @@ class Handler(BaseHTTPRequestHandler):
                 and (not action or self.headers.get("X-ChosToken") == "1"))
 
     def do_POST(self):
-        if self.path not in ("/api/profiles", "/api/currency") or not self.allowed(True):
+        if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/tiles") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
+        payload = None
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 256:
+            if not 0 < size <= 512:
                 raise ValueError
-            profile = json.loads(self.rfile.read(size))
-            if self.path == "/api/currency":
-                currency = profile["currency"]
-                if currency not in ("EUR", "USD"):
+            try:
+                body = self.rfile.read(size)
+            except OSError:  # el cliente no envió el cuerpo anunciado (tiempo límite del Handler)
+                return self.send(408, b"Tiempo de espera agotado", "text/plain")
+            payload = json.loads(body)
+            if not isinstance(payload, dict):
+                raise ValueError
+            if self.path in ("/api/currency", "/api/prefs"):
+                # /api/currency se mantiene por compatibilidad con paneles ya abiertos.
+                name, value = (("currency", payload["currency"]) if self.path == "/api/currency"
+                               else (payload["name"], payload["value"]))
+                if value not in PREFS.get(name, ()):
                     raise ValueError
-                if not save_state("currency", currency):
+                if not save_state(name, value):
                     return self.send(503, b"Sin acceso al estado", "text/plain")
                 return self.send(200, b"{}", "application/json")
-            message = start_profile(profile["provider"], profile["alias"], profile.get("mode", "login"))
+            if self.path == "/api/tiles":
+                hidden = update_hidden_tiles(payload.get("action", ""), payload.get("name"))
+                refresh_in_background()
+                return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
+            message = start_profile(payload["provider"], payload["alias"], payload.get("mode", "login"))
         except (ValueError, KeyError, TypeError):
-            return self.send(400, b"Perfil no permitido", "text/plain")
+            return self.send(400, b"Solicitud no permitida", "text/plain")
         except (OSError, subprocess.SubprocessError):
-            message = "No se pudo abrir la terminal. Copia el comando y ejecútalo manualmente."
+            if self.path == "/api/tiles":
+                return self.send(503, b"Sin acceso al estado", "text/plain")
+            if isinstance(payload, dict) and payload.get("mode") in ("delete", "remove"):
+                message = "No se pudo borrar la carpeta del perfil. Ciérralo en la herramienta y vuelve a intentarlo."
+            else:
+                message = "No se pudo abrir la terminal. Copia el comando y ejecútalo manualmente."
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
     def do_GET(self):
@@ -2397,8 +3450,15 @@ class Handler(BaseHTTPRequestHandler):
             currency = load_state().get("currency")
             return self.send(200, json.dumps(currency if currency in ("EUR", "USD") else None).encode(),
                              "application/json")
+        if route == "/api/prefs":
+            state = load_state()
+            return self.send(200, json.dumps({name: state.get(name) for name, allowed in PREFS.items()
+                                              if state.get(name) in allowed}).encode(), "application/json")
         if route == "/logo.png":
-            return self.send(200, (HERE / "assets/logo.png").read_bytes(), "image/png")
+            try:
+                return self.send(200, (HERE / "assets/logo.png").read_bytes(), "image/png")
+            except OSError:
+                return self.send(404, b"No encontrado", "text/plain")
         if route == "/api/ping":
             if self.path == "/api/ping?keep=1":
                 LAST_SEEN[0] = time.monotonic()
@@ -2455,7 +3515,8 @@ def open_window(url: str):
             subprocess.Popen(browser + [f"--app={url}", "--window-size=1400,820",
                                         f"--user-data-dir={DATA / '.window-profile'}", "--no-first-run",
                                         "--no-default-browser-check", "--disable-component-update", "--disable-background-networking"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if SYSTEM == "Windows" else 0)
             return
         except OSError:
             pass
@@ -2500,7 +3561,7 @@ def main():
     for port in range(args.port, args.port + 10):
         url = f"http://127.0.0.1:{port}/"
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            server = LocalServer(("127.0.0.1", port), Handler)
             url = f"http://127.0.0.1:{server.server_port}/"
             break
         except OSError:
@@ -2547,6 +3608,7 @@ def main():
         if pending:
             pending.wait()
         flush_tiles()
+        flush_quota(force=True)
         save_disk_cache()
 
 
