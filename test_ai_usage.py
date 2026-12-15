@@ -277,6 +277,126 @@ class Rendimiento(unittest.TestCase):
                 self.assertEqual(res.read(), b"[]")
             refresh.assert_called_with(True)
 
+    def test_perfiles_pendientes_y_windows(self):
+        with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
+                patch.object(app.subprocess, "Popen") as popen:
+            msg = app.start_profile("gemini", "trabajo")
+            self.assertIn("No se encontró Gemini CLI", msg)
+            self.assertFalse((self.root / ".chostoken-trabajo").exists())
+            popen.assert_not_called()
+
+        # Carpeta creada a medias (sin oauth_creds.json): permite reintentar y descartar.
+        incomplete = self.root / ".chostoken-trabajo"
+        incomplete.mkdir()
+        self.assertEqual(app.configured_profiles(), [])
+        self.assertEqual(app.pending_profiles(), [{"provider": "gemini", "alias": "trabajo"}])
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.object(app, "find_profile_cli", return_value=r"C:\npm\gemini.cmd"), \
+                patch.object(app.subprocess, "Popen") as popen:
+            msg = app.start_profile("gemini", "trabajo")
+            self.assertIn("Reintentando", msg)
+            self.assertEqual(popen.call_count, 1)
+
+        msg = app.start_profile("gemini", "trabajo", mode="delete")
+        self.assertIn("descartado", msg)
+        self.assertFalse(incomplete.exists())
+
+        # Un perfil ya autenticado nunca se borra con mode="delete".
+        ready = self.root / ".chostoken-bueno" / ".gemini" / "oauth_creds.json"
+        ready.parent.mkdir(parents=True)
+        ready.write_text(json.dumps({"access_token": "tok"}), encoding="utf-8")
+        msg = app.start_profile("gemini", "bueno", mode="delete")
+        self.assertIn("sin sesión", msg)
+        self.assertTrue(ready.exists())
+
+        # Si falla al abrir la terminal en un perfil recién creado, no deja carpeta vacía.
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.object(app, "find_profile_cli", return_value=r"C:\npm\gemini.cmd"), \
+                patch.object(app.subprocess, "Popen", side_effect=OSError("fallo")):
+            with self.assertRaises(OSError):
+                app.start_profile("gemini", "limpio")
+            self.assertFalse((self.root / ".chostoken-limpio").exists())
+
+    def test_rutas_proyecto_y_subprocesos_windows(self):
+        today = dt.date.today().isoformat()
+        registros = [
+            (today, "gemini", "Antigravity", "gemini-pro", 100, "/c:/workspace/MiApp", 0.0),
+            (today, "anthropic", "Claude Code", "claude-sonnet", 200, r"C:\workspace\MiApp\\", 0.0),
+            (today, "openai", "Codex", "gpt-5", 300, r"c:/workspace/miapp", 0.0),
+        ]
+        with patch.object(app, "SYSTEM", "Windows"):
+            app.project_name.cache_clear()
+            summary = app.usage_summary([registros])
+            self.assertEqual(len(summary["projects"]), 1)
+            self.assertEqual(summary["projects"][0]["tokens"], 600)
+            self.assertEqual(summary["projects"][0]["name"].lower(), "miapp")
+            kwargs = app.hidden_subprocess_kwargs()
+            self.assertEqual(kwargs["stdin"], app.subprocess.DEVNULL)
+            if hasattr(app.subprocess, "CREATE_NO_WINDOW"):
+                self.assertEqual(kwargs["creationflags"], app.subprocess.CREATE_NO_WINDOW)
+            if hasattr(app.subprocess, "STARTUPINFO"):
+                self.assertEqual(kwargs["startupinfo"].wShowWindow, 0)
+
+    def test_huella_ambiental_electricidad_y_agua(self):
+        wh_in, wd_in, wt_in = app.impact_of("anthropic", "claude-sonnet-4", (1_000_000, 0, 0, 0), 1_000_000)
+        wh_out, _, _ = app.impact_of("anthropic", "claude-sonnet-4", (0, 1_000_000, 0, 0), 1_000_000)
+        wh_cache, _, _ = app.impact_of("anthropic", "claude-sonnet-4", (0, 0, 1_000_000, 0), 1_000_000)
+        self.assertAlmostEqual(wh_out / wh_in, 5.0, places=5)
+        self.assertAlmostEqual(wh_cache / wh_in, 0.1, places=5)
+        self.assertGreater(wt_in, wd_in)
+        self.assertGreater(wd_in, 0)
+
+        wh_lite = app.impact_of("gemini", "gemini-2.5-flash-lite", (1_000_000, 0, 0, 0), 1_000_000)[0]
+        wh_pro = app.impact_of("gemini", "gemini-2.5-pro", (1_000_000, 0, 0, 0), 1_000_000)[0]
+        self.assertLess(wh_lite, wh_pro)
+
+        today = dt.date.today().isoformat()
+        imp = app.impact_of("openai", "gpt-5", (500_000, 500_000, 0, 0), 1_000_000)
+        summary = app.usage_summary([[(today, "openai", "Codex", "gpt-5", 1_000_000, "/tmp/demo", 1.0, imp)]])
+        self.assertAlmostEqual(summary["impact"]["wh30"], imp[0], places=2)
+        self.assertAlmostEqual(summary["impact"]["whToday"], imp[0], places=2)
+        self.assertAlmostEqual(summary["impact"]["waterTotalMl30"], imp[2], places=2)
+        self.assertEqual(summary["impact"]["byFamily"][0]["family"], "openai")
+        self.assertTrue(summary["impact"]["reference"])
+        self.assertNotIn("@", json.dumps(summary["impact"]))
+
+    def test_ocultar_tarjetas_y_eliminar_perfil_secundario(self):
+        # Perfil secundario configurado + tarjeta recordada en lastTiles.
+        main_codex = self.root / ".codex" / "auth.json"
+        main_codex.parent.mkdir(parents=True)
+        main_codex.write_text(json.dumps({"tokens": {"account_id": "principal"}}), encoding="utf-8")
+        sec = self.root / ".codex-extra" / "auth.json"
+        sec.parent.mkdir(parents=True)
+        sec.write_text(json.dumps({"tokens": {"account_id": "secundaria"}}), encoding="utf-8")
+        app.remember_tiles([
+            {"name": "Codex · Principal", "status": "ok", "windows": [{"usedPercent": 20}]},
+            {"name": "Codex · Extra", "status": "ok", "windows": [{"usedPercent": 80}]},
+        ])
+        app.flush_tiles()
+
+        # Ocultar tarjeta en Inicio la excluye también de la barra.
+        self.assertEqual(app.update_hidden_tiles("hide", "Codex · Extra"), ["Codex · Extra"])
+        with patch.object(app, "collect", return_value={
+            "providers": [
+                {"name": "Codex · Principal", "status": "ok", "windows": [{"usedPercent": 20}]},
+                {"name": "Codex · Extra", "status": "ok", "windows": [{"usedPercent": 80}]},
+            ],
+            "hiddenTiles": ["Codex · Extra"],
+        }):
+            app.refresh()
+            bar = json.loads(app.SNAPSHOT["bar"])
+            self.assertEqual([b["name"] for b in bar], ["Codex · Principal"])
+
+        # Restaurar todas deja hiddenTiles vacío.
+        self.assertEqual(app.update_hidden_tiles("show_all"), [])
+
+        # Eliminar el perfil secundario borra su carpeta y su tarjeta recordada, sin tocar el principal.
+        msg = app.start_profile("codex", "extra", mode="remove")
+        self.assertIn("eliminado", msg)
+        self.assertFalse(sec.parent.exists())
+        self.assertTrue(main_codex.exists())
+        self.assertNotIn("Codex · Extra", app.load_state().get("lastTiles") or {})
+
 
 if __name__ == "__main__":
     unittest.main()

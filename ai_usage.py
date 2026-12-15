@@ -59,6 +59,41 @@ SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
 
 # ---------------------------------------------------------------- utilidades
 
+def hidden_subprocess_kwargs() -> dict:
+    """Evita ventanas de consola CMD al ejecutar subprocesos auxiliares en Windows."""
+    kwargs: dict = {"stdin": subprocess.DEVNULL}
+    if SYSTEM != "Windows":
+        return kwargs
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    if flags:
+        kwargs["creationflags"] = flags
+    startup_cls = getattr(subprocess, "STARTUPINFO", None)
+    if startup_cls is not None:
+        info = startup_cls()
+        info.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
+        info.wShowWindow = 0  # SW_HIDE
+        kwargs["startupinfo"] = info
+    return kwargs
+
+
+def normalize_project_path(folder: str) -> str:
+    """Unifica separadores y unidad en Windows (incl. file:///c:/... de Antigravity)."""
+    if not folder:
+        return ""
+    text = str(folder).strip()
+    if SYSTEM == "Windows":
+        if re.match(r"^/[a-zA-Z]:/", text):
+            text = text[1:]
+        if re.match(r"^[a-zA-Z]:[\\/]", text):
+            text = text[0].upper() + text[1:].replace("/", "\\")
+    return text.rstrip("/\\") or text
+
+
+def project_key(folder: str) -> str:
+    norm = normalize_project_path(folder)
+    return norm.lower() if SYSTEM == "Windows" else norm
+
+
 def period_start() -> str:
     """Primer día incluido en el gráfico y los totales (hoy cuenta como un día)."""
     return (dt.date.today() - dt.timedelta(days=DAYS - 1)).isoformat()
@@ -115,7 +150,7 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 7  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 8  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 CACHES: dict[str, "FileCache"] = {}
 
@@ -176,7 +211,9 @@ def zone_key():
     # En macOS y Linux la zona del sistema se puede cambiar sin reiniciar la app.
     if hasattr(time, "tzset"):
         time.tzset()
-    return (time.tzname, time.timezone, time.altzone, os.environ.get("TZ"), file_stamp("/etc/localtime"))
+    offset = dt.datetime.now().astimezone().utcoffset()
+    return (time.tzname, time.timezone, time.altzone, int(offset.total_seconds()) if offset else 0,
+            os.environ.get("TZ"), file_stamp("/etc/localtime"))
 
 
 _zone = zone_key()
@@ -377,9 +414,10 @@ def refresh_prices_if_old():
                                   entry.get("cache_creation_input_token_cost"),
                                   entry.get("cache_creation_input_token_cost_above_1hr")]
             if len(table) > 100:
-                (cache / "prices.json").write_text(json.dumps(
+                payload = json.dumps(
                     {"_fuente": "LiteLLM", "_fecha": today, "_usd_eur": PRICES["usd_eur"], "precios": table},
-                    separators=(",", ":")), encoding="utf-8")
+                    separators=(",", ":")).encode("utf-8")
+                atomic_write(cache / "prices.json", lambda f: f.write(payload))
                 changed = True
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
         pass
@@ -389,7 +427,8 @@ def refresh_prices_if_old():
                     FX_URL, headers={"User-Agent": "ChosToken/1.4"}), timeout=5) as response:
                 rate = (json.loads(response.read().decode("utf-8")).get("rates") or {}).get("EUR")
             if isinstance(rate, (int, float)) and rate > 0:
-                (cache / "fx.json").write_text(json.dumps({"usd_eur": rate, "date": today}), encoding="utf-8")
+                payload = json.dumps({"usd_eur": rate, "date": today}).encode("utf-8")
+                atomic_write(cache / "fx.json", lambda f: f.write(payload))
                 changed = True
     except (OSError, ValueError, urllib.error.URLError, TimeoutError):
         pass
@@ -433,6 +472,109 @@ def cost_of(model: str, breakdown) -> float | None:
         long_rate = i * 2 if "claude" in model.lower() else (cache_write or i)
     return (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
             + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+
+
+# ---------------------------------------------------------------- huella ambiental (Wh y mL)
+#
+# Estimación operativa por millón de tokens combinando telemetría de proveedores y literatura
+# 2025–2026: Google Cloud (Elsworth et al., arXiv:2508.15734), OpenAI (Chun et al., dic. 2026),
+# Jegham et al. («How Hungry is AI?», arXiv:2505.09598), Epoch AI (2025), Microsoft FY25 y AWS 2026.
+# Relación física de inferencia: entrada sin caché 1x, lectura de caché KV 0,1x, escritura 1,25x,
+# salida/razonamiento 5x. El agua separa refrigeración directa in situ de la huella total con red.
+
+IMPACT_CLOUD = {
+    "gemini": {"pue": 1.09, "wue_direct": 1.15, "wue_indirect": 1.96},      # Google Cloud (L/kWh)
+    "openai": {"pue": 1.12, "wue_direct": 0.27, "wue_indirect": 2.50},      # OpenAI / Azure (L/kWh)
+    "anthropic": {"pue": 1.12, "wue_direct": 0.12, "wue_indirect": 2.50},   # Anthropic / AWS (L/kWh)
+    "other": {"pue": 1.12, "wue_direct": 0.30, "wue_indirect": 2.50},
+}
+
+# Energía base IT en Wh por 1 millón de tokens de entrada sin caché (antes de aplicar PUE).
+IMPACT_TIERS = {
+    "gemini": (
+        ("flash-lite", "Gemini Flash Lite", 60.0),
+        ("flash", "Gemini Flash", 120.0),
+        ("hydrogen", "Gemini Flash / Hydrogen", 120.0),
+        ("gemma", "Gemma / ligero", 60.0),
+        ("default", "Gemini Pro / Frontier", 260.0),
+    ),
+    "openai": (
+        ("nano", "GPT Nano / Mini", 100.0),
+        ("mini", "GPT Nano / Mini", 100.0),
+        ("spark", "GPT Nano / Mini", 100.0),
+        ("o3", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("o4", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("o1", "OpenAI Razonamiento (o3/o4)", 420.0),
+        ("pro", "OpenAI Razonamiento / Pro", 420.0),
+        ("default", "GPT / Codex estándar", 280.0),
+    ),
+    "anthropic": (
+        ("haiku", "Claude Haiku", 100.0),
+        ("opus", "Claude Opus", 480.0),
+        ("default", "Claude Sonnet", 300.0),
+    ),
+}
+
+IMPACT_REFERENCE = [
+    {"family": "gemini", "tier": "Gemini Flash Lite", "inWhPerM": round(60.0 * 1.09, 1),
+     "outWhPerM": round(60.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(60.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "gemini", "tier": "Gemini Flash", "inWhPerM": round(120.0 * 1.09, 1),
+     "outWhPerM": round(120.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(120.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "gemini", "tier": "Gemini Pro / Frontier", "inWhPerM": round(260.0 * 1.09, 1),
+     "outWhPerM": round(260.0 * 5.0 * 1.09, 1), "cacheWhPerM": round(260.0 * 0.1 * 1.09, 1),
+     "waterDirectMlPerKwh": 1150, "waterTotalMlPerKwh": 3110},
+    {"family": "openai", "tier": "GPT Mini / Nano", "inWhPerM": round(100.0 * 1.12, 1),
+     "outWhPerM": round(100.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(100.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "openai", "tier": "GPT / Codex estándar", "inWhPerM": round(280.0 * 1.12, 1),
+     "outWhPerM": round(280.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(280.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "openai", "tier": "OpenAI Razonamiento (o3/o4)", "inWhPerM": round(420.0 * 1.12, 1),
+     "outWhPerM": round(420.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(420.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 270, "waterTotalMlPerKwh": 2770},
+    {"family": "anthropic", "tier": "Claude Haiku", "inWhPerM": round(100.0 * 1.12, 1),
+     "outWhPerM": round(100.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(100.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+    {"family": "anthropic", "tier": "Claude Sonnet", "inWhPerM": round(300.0 * 1.12, 1),
+     "outWhPerM": round(300.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(300.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+    {"family": "anthropic", "tier": "Claude Opus", "inWhPerM": round(480.0 * 1.12, 1),
+     "outWhPerM": round(480.0 * 5.0 * 1.12, 1), "cacheWhPerM": round(480.0 * 0.1 * 1.12, 1),
+     "waterDirectMlPerKwh": 120, "waterTotalMlPerKwh": 2620},
+]
+
+
+@lru_cache(maxsize=256)
+def impact_profile(family: str, model: str) -> tuple[float, float, float, float]:
+    """Devuelve (wh_entrada_por_M_con_PUE, wue_directo_ml_por_Wh, wue_total_ml_por_Wh, pue)."""
+    fam = family if family in IMPACT_CLOUD else family_of(model, "other")
+    cloud = IMPACT_CLOUD.get(fam, IMPACT_CLOUD["other"])
+    m = (model or "").lower()
+    base_in = 250.0
+    for token, _, wh in IMPACT_TIERS.get(fam, ()):
+        if token == "default" or token in m:
+            base_in = wh
+            break
+    # L/kWh equivale numéricamente a mL/Wh.
+    direct_ml_per_wh = cloud["wue_direct"]
+    total_ml_per_wh = cloud["wue_direct"] + cloud["wue_indirect"]
+    return base_in * cloud["pue"], direct_ml_per_wh, total_ml_per_wh, cloud["pue"]
+
+
+def impact_of(family: str, model: str, breakdown, total_tokens: int = 0) -> tuple[float, float, float]:
+    """Devuelve (electricidad_Wh, agua_directa_mL, agua_total_mL) de un registro."""
+    wh_in_m, direct_ml_wh, total_ml_wh, _ = impact_profile(family, model)
+    if breakdown:
+        inp, out, cr, cw = breakdown[:4]
+        long_cw = breakdown[4] if len(breakdown) > 4 else 0
+        equiv_in = inp + 5.0 * out + 0.1 * cr + 1.25 * (cw + long_cw)
+    else:
+        # Si llega un registro sin desglose (ej. pruebas sintéticas): mezcla conservadora 70% entrada / 30% salida.
+        equiv_in = total_tokens * (0.7 + 0.3 * 5.0)
+    wh = (equiv_in / 1_000_000.0) * wh_in_m
+    return wh, wh * direct_ml_wh, wh * total_ml_wh
 
 
 # Cada registro de uso: (día, familia, herramienta, modelo, tokens, proyecto, coste USD o None)
@@ -515,7 +657,7 @@ def resume_log(handle, path):
     stat = os.fstat(handle.fileno())
     if old:
         inode, end, digest, state = old
-        if stat.st_ino == inode and stat.st_size > end and digest and boundary(handle, end) == digest:
+        if inode and stat.st_ino == inode and stat.st_size > end and digest and boundary(handle, end) == digest:
             return state
     handle.seek(0)
     return None
@@ -698,7 +840,8 @@ def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
         name = labels[owner]
         tool = f"Claude · {name}" if several or not owner else "Claude Code"
         cost = cost_of(model, breakdown)
-        records.append((day, family, tool, model, tokens, cwd, cost))
+        impact = impact_of(family, model, breakdown, tokens)
+        records.append((day, family, tool, model, tokens, cwd, cost, impact))
         entry = accounts.setdefault(owner or "", {"account": owner, "name": name,
                                                   "today": 0, "days30": 0, "total": 0,
                                                   "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
@@ -1218,7 +1361,8 @@ def codex_history(profiles, files, image_files):
         tool = f"Codex · {labels[account]}" if several else "Codex"
         for day, family, _, model, tokens, cwd, breakdown in records:
             cost = cost_of(model, breakdown)
-            out.append((day, family, tool, model, tokens, cwd, cost))
+            impact = impact_of(family, model, breakdown, tokens)
+            out.append((day, family, tool, model, tokens, cwd, cost, impact))
             entry = summary.setdefault(account, {"service": "Codex", "account": account, "name": labels[account],
                                                  "plan": (names.get(account) or {}).get("plan"),
                                                  "today": 0, "days30": 0, "total": 0,
@@ -1347,7 +1491,7 @@ def read_antigravity_rows(connection, path):
     inode = os.stat(path).st_ino
     prior = _ag_steps.get(path)
     start = -1
-    if prior and prior[0] == inode and last is not None and prior[1] is not None and last > prior[1]:
+    if prior and inode and prior[0] == inode and last is not None and prior[1] is not None and last > prior[1]:
         start = prior[1] - 8
         media = [row for row in prior[2] if row[0] <= start]
     tool_steps = connection.execute(
@@ -1367,7 +1511,7 @@ def read_antigravity_rows(connection, path):
     meta = b"".join(row[0] or b"" for row in connection.execute("select data from trajectory_metadata_blob"))
     # Carpeta de trabajo de la conversación: el primer file:// que guarda Antigravity.
     found = re.search(rb"file://(/[\x21-\x7e]+?)(?=[^\x21-\x7e]|$)", meta)
-    workspace = urllib.parse.unquote(found.group(1).decode("ascii", "replace")) if found else ""
+    workspace = normalize_project_path(urllib.parse.unquote(found.group(1).decode("ascii", "replace"))) if found else ""
     for (data,) in connection.execute("select data from gen_metadata"):
         try:
             inner = pb_fields(pb_first(pb_fields(data), 1, b""))
@@ -1498,7 +1642,8 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         first = min(first or day, day)
         if day >= cutoff:
             entry["days30"] += tokens
-        records.append((day, family, "Antigravity", base, tokens, workspace, cost))
+        records.append((day, family, "Antigravity", base, tokens, workspace, cost,
+                        impact_of(family, model or base, breakdown, tokens)))
         if day == today:
             entry["today"] += tokens
     summary = {
@@ -1517,10 +1662,13 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
 def find_agy() -> str | None:
     if SYSTEM == "Windows":
         local = os.environ.get("LOCALAPPDATA") or str(HOME / "AppData" / "Local")
-        candidates = [os.path.join(local, "agy", "bin", "agy.exe")]
+        candidates = [
+            os.path.join(local, "agy", "bin", "agy.exe"),
+            shutil.which("agy.exe") or "",
+            shutil.which("agy") or "",
+        ]
     else:
-        candidates = [str(HOME / ".local" / "bin" / "agy")]
-    candidates.append(shutil.which("agy") or "")
+        candidates = [str(HOME / ".local" / "bin" / "agy"), shutil.which("agy") or ""]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
 
 
@@ -1548,8 +1696,7 @@ def antigravity_limits_uncached() -> list:
                     "error": "Instala Antigravity CLI para ver límites"}]
     if not binary:
         return unavailable
-    options = dict(capture_output=True, text=True, cwd=str(HOME),
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    options = dict(capture_output=True, text=True, cwd=str(HOME), **hidden_subprocess_kwargs())
     try:
         # Las versiones antiguas no tienen "usage": lo comprobamos una vez por versión instalada.
         version = f"{binary}:{os.path.getmtime(binary)}"
@@ -1813,20 +1960,30 @@ def gemini_cli_records(force=False) -> list:
             if stamp:
                 for key, record in (gemini_files.get(path, stamp) or {}).items():
                     merged[name, key] = record
-        return [(day, family, name, model, total, project, cost_of(model, breakdown))
+        return [(day, family, name, model, total, project, cost_of(model, breakdown),
+                 impact_of(family, model, breakdown, total))
                 for (name, _), (day, family, _, model, total, project, breakdown) in merged.items()]
     return _gemini_memo.get(files, build)
 
 
 def gemini_cli_installed() -> str | None:
     """Carpeta del paquete @google/gemini-cli instalado con npm, si lo hay."""
-    roots = [os.environ.get("APPDATA", "") and os.path.join(os.environ["APPDATA"], "npm", "node_modules"),
-             "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules",
-             *glob.glob(str(HOME / ".nvm" / "versions" / "node" / "*" / "lib" / "node_modules")),
-             *glob.glob(str(HOME / ".volta" / "tools" / "image" / "packages" / "@google" / "gemini-cli" / "lib" / "node_modules"))]
-    binary = shutil.which("gemini")
+    appdata = os.environ.get("APPDATA", "")
+    localappdata = os.environ.get("LOCALAPPDATA", "")
+    roots = [
+        appdata and os.path.join(appdata, "npm", "node_modules"),
+        os.environ.get("NVM_SYMLINK") and os.path.join(os.environ["NVM_SYMLINK"], "node_modules"),
+        os.environ.get("PNPM_HOME") and os.path.join(os.environ["PNPM_HOME"], "global", "5", "node_modules"),
+        localappdata and os.path.join(localappdata, "pnpm", "global", "5", "node_modules"),
+        "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules",
+        *glob.glob(str(HOME / ".nvm" / "versions" / "node" / "*" / "lib" / "node_modules")),
+        *glob.glob(str(HOME / ".volta" / "tools" / "image" / "packages" / "@google" / "gemini-cli" / "lib" / "node_modules")),
+        *glob.glob(str(HOME / "scoop" / "persist" / "nodejs*" / "bin" / "node_modules")),
+    ]
+    binary = (shutil.which("gemini.cmd") or shutil.which("gemini")) if SYSTEM == "Windows" else shutil.which("gemini")
     if binary:
         real = os.path.realpath(binary)
+        roots.insert(0, os.path.join(os.path.dirname(real), "node_modules"))
         roots.insert(0, os.path.join(os.path.dirname(os.path.dirname(real)), "lib", "node_modules"))
         roots.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(real))))
     for root in filter(None, roots):
@@ -1970,13 +2127,15 @@ def project_name(folder: str) -> str:
         return "Sin carpeta"
     if "scratch-workspaces" in folder:
         return "Chats sin carpeta (app de Claude)"
-    clean = folder.rstrip("/\\")
-    if not clean or clean == str(HOME):
+    clean = normalize_project_path(folder).rstrip("/\\")
+    home = normalize_project_path(str(HOME)).rstrip("/\\")
+    if not clean or (clean.lower() == home.lower() if SYSTEM == "Windows" else clean == home):
         return "Carpeta personal" if clean else "Raíz del disco"
     name = os.path.basename(clean) or clean
     if name.lower() in {"src", "docs", "app", "lib", "web", "client", "server", "scripts", "tests", "test",
                         "frontend", "backend", "public", "assets", "packages"}:
-        return f"{os.path.basename(os.path.dirname(clean))}/{name}"
+        parent = os.path.basename(os.path.dirname(clean))
+        return f"{parent}/{name}" if parent else name
     return name
 _lock = threading.Lock()
 
@@ -1987,6 +2146,57 @@ KEEP_TILE_DAYS = 45
 _tile_buffer = None
 _tile_saved_at = 0.0
 _tile_dirty = False
+
+
+def hidden_tiles() -> set[str]:
+    items = load_state().get("hiddenTiles") or []
+    return {item for item in items if isinstance(item, str) and item.strip()}
+
+
+def update_hidden_tiles(action: str, name: str | None = None) -> list[str]:
+    current = hidden_tiles()
+    if action == "show_all":
+        current.clear()
+    elif action == "hide" and isinstance(name, str) and 0 < len(name.strip()) <= 120:
+        current.add(name.strip())
+    elif action == "show" and isinstance(name, str) and name.strip():
+        current.discard(name.strip())
+    else:
+        raise ValueError
+    ordered = sorted(current)
+    if not save_state("hiddenTiles", ordered):
+        raise OSError("Sin acceso al estado")
+    return ordered
+
+
+def forget_profile_tiles(provider: str, alias: str):
+    """Elimina de la memoria local las tarjetas recordadas de un perfil secundario borrado."""
+    global _tile_buffer, _tile_dirty
+    service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}[provider]
+    pretty = alias[:1].upper() + alias[1:]
+    prefixes = (f"{service} · {pretty}", f"{service} · {alias.capitalize()}")
+    if _tile_buffer is None:
+        _tile_buffer = load_state().get("lastTiles") or {}
+    removed = False
+    for key in list(_tile_buffer):
+        if any(key == p or key.startswith(p + " · ") for p in prefixes):
+            del _tile_buffer[key]
+            removed = True
+    if removed:
+        _tile_dirty = True
+        flush_tiles()
+    hidden = hidden_tiles()
+    cleaned_hidden = [h for h in hidden if not any(h == p or h.startswith(p + " · ") for p in prefixes)]
+    if len(cleaned_hidden) != len(hidden):
+        save_state("hiddenTiles", sorted(cleaned_hidden))
+    _claude_tiles.update(at=0.0, key=None, value=None)
+    _codex_live_cache.update(at=0.0, value={}, profiles=None)
+    _gemini_caches.clear()
+    _gemini_paths.clear()
+    _claude_memo.key = None
+    _codex_memo.key = None
+    _gemini_memo.key = None
+    _summary_memo.key = None
 
 
 def flush_tiles():
@@ -2099,6 +2309,8 @@ def collect(force: bool = False) -> dict:
             "claudeAccounts": [dict(a, service="Claude", account=bool(a["account"])) for a in claude_accounts],
             "codexAccounts": [dict(a, account=bool(a["account"])) for a in codex_accounts],
             "profiles": safe("perfiles locales", [], configured_profiles),
+            "pendingProfiles": safe("perfiles pendientes", [], pending_profiles),
+            "hiddenTiles": safe("tarjetas ocultas", [], lambda: sorted(hidden_tiles())),
         }
         # También las rutas y los modelos locales pueden contener un correo.
         return private_copy(result) if "@" in str(result) else result
@@ -2117,9 +2329,16 @@ def usage_summary(sources):
     projects: dict[str, dict] = {}
     cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
     cost_by_day: dict[str, float] = {}
+    impact_total = {"wh30": 0.0, "whToday": 0.0, "waterDirectMl30": 0.0, "waterDirectMlToday": 0.0,
+                    "waterTotalMl30": 0.0, "waterTotalMlToday": 0.0}
+    impact_by_day: dict[str, dict[str, float]] = {}
+    impact_by_family: dict[str, dict] = {}
     unpriced_tokens = 0
     activity = set()
-    for day, family, tool, model, tokens, folder, cost in chain.from_iterable(sources):
+    for row in chain.from_iterable(sources):
+        day, family, tool, model, tokens, folder, cost = row[:7]
+        impact = row[7] if len(row) > 7 and row[7] is not None else impact_of(family, model, None, tokens)
+        wh, water_direct, water_total = impact
         activity.add(day)
         if not cutoff <= day <= today:
             continue
@@ -2127,12 +2346,39 @@ def usage_summary(sources):
             unpriced_tokens += tokens
         add_cost(cost_total, day, cutoff, today, cost)
         cost_by_day[day] = cost_by_day.get(day, 0.0) + (cost or 0.0)
-        name = project_name(folder)
-        if folder not in projects:
-            projects[folder] = {"name": name, "path": folder, "tokens": 0, "today": 0,
+        impact_total["wh30"] += wh
+        impact_total["waterDirectMl30"] += water_direct
+        impact_total["waterTotalMl30"] += water_total
+        day_imp = impact_by_day.setdefault(day, {"wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0})
+        day_imp["wh"] += wh
+        day_imp["waterDirectMl"] += water_direct
+        day_imp["waterTotalMl"] += water_total
+        fam_imp = impact_by_family.setdefault(family, {
+            "family": family, "label": LABELS.get(family, family.title()),
+            "tokens": 0, "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0,
+            "byDay": {},
+        })
+        fam_imp["tokens"] += tokens
+        fam_imp["wh"] += wh
+        fam_imp["waterDirectMl"] += water_direct
+        fam_imp["waterTotalMl"] += water_total
+        fam_day = fam_imp["byDay"].setdefault(day, [0, 0.0, 0.0, 0.0])
+        fam_day[0] += tokens
+        fam_day[1] += wh
+        fam_day[2] += water_direct
+        fam_day[3] += water_total
+        if day == today:
+            impact_total["whToday"] += wh
+            impact_total["waterDirectMlToday"] += water_direct
+            impact_total["waterTotalMlToday"] += water_total
+        clean_folder = normalize_project_path(folder)
+        pkey = project_key(clean_folder)
+        name = project_name(clean_folder)
+        if pkey not in projects:
+            projects[pkey] = {"name": name, "path": clean_folder, "tokens": 0, "today": 0,
                               "tools": {}, "models": {}, "last": day,
                               "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
-        project = projects[folder]
+        project = projects[pkey]
         add_cost(project, day, cutoff, today, cost)
         project["tokens"] += tokens
         project["tools"][tool] = project["tools"].get(tool, 0) + tokens
@@ -2146,10 +2392,14 @@ def usage_summary(sources):
         key = (model, tool)
         if key not in models:
             models[key] = {"model": model, "tool": tool, "family": family, "tokens": 0, "today": 0,
-                           "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
+                           "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
+                           "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0}
         entry = models[key]
         add_cost(entry, day, cutoff, today, cost)
         entry["tokens"] += tokens
+        entry["wh"] += wh
+        entry["waterDirectMl"] += water_direct
+        entry["waterTotalMl"] += water_total
         if tool not in tools:
             tools[tool] = {"tool": tool, "tokens": 0, "today": 0, "days": set(),
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
@@ -2187,6 +2437,22 @@ def usage_summary(sources):
         "cost": {"cost30": cost_total["cost30"], "today": cost_total["costToday"],
                  "byDay": cost_by_day, "unpricedTokens": unpriced_tokens,
                  "usdEur": PRICES["usd_eur"], "pricesDate": PRICES["date"], "fxDate": PRICES["fx_date"]},
+        "impact": {
+            **{k: round(v, 3) for k, v in impact_total.items()},
+            "byDay": {d: {k: round(v, 3) for k, v in vals.items()} for d, vals in sorted(impact_by_day.items())},
+            "byFamily": [
+                {
+                    "family": item["family"], "label": item["label"], "tokens": item["tokens"],
+                    "wh": round(item["wh"], 3),
+                    "waterDirectMl": round(item["waterDirectMl"], 3),
+                    "waterTotalMl": round(item["waterTotalMl"], 3),
+                    "byDay": {d: [vals[0], round(vals[1], 3), round(vals[2], 3), round(vals[3], 3)]
+                              for d, vals in sorted(item["byDay"].items())},
+                }
+                for item in sorted(impact_by_family.values(), key=lambda x: -x["wh"]) if item["tokens"] > 0
+            ],
+            "reference": IMPACT_REFERENCE,
+        },
         "streak": streak,
         "projects": [dict(p, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
                                           key=lambda x: -x["tokens"]),
@@ -2208,9 +2474,10 @@ _stopping = threading.Event()
 def refresh(force: bool = False):
     """Publica ambas vistas de la misma lectura. La barra solo necesita el límite más bajo."""
     data = collect(force=force)
+    hidden = set(data.get("hiddenTiles") or [])
     bar = []
     for provider in data["providers"]:
-        if provider.get("status") != "ok":
+        if provider.get("status") != "ok" or provider.get("name") in hidden:
             continue
         used = [w["usedPercent"] for w in provider.get("windows", [])
                 if isinstance(w.get("usedPercent"), (int, float))]
@@ -2271,26 +2538,71 @@ PROFILE_TYPES = {
     "gemini": ("GEMINI_CLI_HOME", ".chostoken-", "gemini", ".gemini/oauth_creds.json"),
 }
 
+PROFILE_INSTALL_HINTS = {
+    "claude": "No se encontró Claude Code en este equipo. Instálalo primero y vuelve a intentarlo.",
+    "codex": "No se encontró Codex en este equipo. Instálalo primero y vuelve a intentarlo.",
+    "gemini": "No se encontró Gemini CLI en este equipo. Instálalo con «npm install -g @google/gemini-cli» y vuelve a intentarlo.",
+}
 
-def configured_profiles():
-    profiles = []
-    for provider, (_, prefix, _, config) in PROFILE_TYPES.items():
+
+def find_profile_cli(provider: str) -> str | None:
+    """Localiza el ejecutable oficial de una herramienta antes de crear carpetas en Windows."""
+    cmd = PROFILE_TYPES[provider][2].split()[0]
+    found = shutil.which(cmd)
+    if found:
+        return found
+    if SYSTEM != "Windows":
+        return None
+    appdata = os.environ.get("APPDATA", "")
+    local = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        shutil.which(cmd + ".exe") or "",
+        shutil.which(cmd + ".cmd") or "",
+        str(HOME / ".local" / "bin" / f"{cmd}.exe"),
+        appdata and os.path.join(appdata, "npm", f"{cmd}.cmd"),
+        os.environ.get("PNPM_HOME") and os.path.join(os.environ["PNPM_HOME"], f"{cmd}.cmd"),
+        local and os.path.join(local, "pnpm", f"{cmd}.cmd"),
+    ]
+    if provider == "codex" and local:
+        candidates.append(os.path.join(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe"))
+    return next((c for c in candidates if c and os.path.isfile(c)), None)
+
+
+def _profile_ready(provider: str, folder: Path) -> bool:
+    _, _, _, config = PROFILE_TYPES[provider]
+    try:
+        content = json.loads((folder / config).read_text(encoding="utf-8"))
+        key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
+        if bool(content.get(key)):
+            return True
+    except (OSError, ValueError, AttributeError):
+        pass
+    if provider == "claude" and (folder / ".credentials.json").exists():
+        return True
+    return False
+
+
+def _scan_profiles():
+    ready_list, pending_list = [], []
+    for provider, (_, prefix, _, _) in PROFILE_TYPES.items():
         for folder in sorted(HOME.glob(prefix + "*")):
             alias = folder.name[len(prefix):]
-            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir():
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink():
                 continue
-            ready = False
-            try:
-                content = json.loads((folder / config).read_text(encoding="utf-8"))
-                key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
-                ready = bool(content.get(key))
-            except (OSError, ValueError, AttributeError):
-                pass
-            if provider == "claude" and (folder / ".credentials.json").exists():
-                ready = True
-            if ready:
-                profiles.append({"provider": provider, "alias": alias})
-    return profiles
+            item = {"provider": provider, "alias": alias}
+            if _profile_ready(provider, folder):
+                ready_list.append(item)
+            else:
+                pending_list.append(item)
+    return ready_list, pending_list
+
+
+def configured_profiles():
+    return _scan_profiles()[0]
+
+
+def pending_profiles():
+    return _scan_profiles()[1]
 
 
 def start_profile(provider, alias, mode="login"):
@@ -2300,33 +2612,67 @@ def start_profile(provider, alias, mode="login"):
         raise ValueError
     variable, prefix, command, _ = PROFILE_TYPES[provider]
     folder = HOME / (prefix + alias)
-    if mode not in ("login", "use") or folder.is_symlink():
+    if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
         raise ValueError
+    if mode == "delete":
+        if not folder.exists():
+            return "No había ningún perfil pendiente con ese nombre."
+        if _profile_ready(provider, folder):
+            return "Solo se pueden descartar perfiles sin sesión iniciada."
+        shutil.rmtree(folder)
+        return "Perfil pendiente descartado. Ya puedes volver a intentarlo."
+    if mode == "remove":
+        if folder.exists():
+            shutil.rmtree(folder)
+        (DATA / f"conectar-{provider}-{alias}.command").unlink(missing_ok=True)
+        forget_profile_tiles(provider, alias)
+        return "Perfil secundario eliminado. Ya no aparecerá en Inicio."
     if SYSTEM not in ("Windows", "Darwin"):
         return "Copia el comando y ejecútalo en tu terminal."
+    created = False
+    retrying = False
+    cli = find_profile_cli(provider) if SYSTEM == "Windows" else None
     if mode == "use":
         if {"alias": alias, "provider": provider} not in configured_profiles():
             raise ValueError
+        if SYSTEM == "Windows" and not cli:
+            return PROFILE_INSTALL_HINTS[provider]
         command = command.split()[0]
     else:
-        try:
+        if folder.exists():
+            if _profile_ready(provider, folder):
+                return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
+            retrying = True
+        if SYSTEM == "Windows" and not cli:
+            return PROFILE_INSTALL_HINTS[provider]
+        if not folder.exists():
             folder.mkdir(mode=0o700)
-        except FileExistsError:
-            return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
-    if SYSTEM == "Darwin":
-        launcher = DATA / f"conectar-{provider}-{alias}.command"
-        script = (f'#!/bin/zsh -il\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
-                  'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
-                  f'{command}\n')
-        atomic_write(launcher, lambda f: f.write(script.encode()))
-        launcher.chmod(0o700)
-        subprocess.run(["/usr/bin/open", "-a", "Terminal", str(launcher)], check=True, timeout=5)
-    else:
-        env = dict(os.environ, **{variable: str(folder)})
-        subprocess.Popen([os.environ["COMSPEC"], "/d", "/k", *command.split()], env=env, cwd=HOME,
-                         creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+            created = True
+    try:
+        if SYSTEM == "Darwin":
+            launcher = DATA / f"conectar-{provider}-{alias}.command"
+            script = (f'#!/bin/zsh -il\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
+                      'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
+                      f'{command}\n')
+            atomic_write(launcher, lambda f: f.write(script.encode()))
+            launcher.chmod(0o700)
+            subprocess.run(["/usr/bin/open", "-a", "Terminal", str(launcher)], check=True, timeout=5)
+        else:
+            env = dict(os.environ, **{variable: str(folder)})
+            if cli:
+                cli_dir = os.path.dirname(cli)
+                env["PATH"] = cli_dir + os.pathsep + env.get("PATH", "")
+            comspec = os.environ.get("COMSPEC") or "cmd.exe"
+            subprocess.Popen([comspec, "/d", "/k", *command.split()], env=env, cwd=HOME,
+                             creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+    except (OSError, subprocess.SubprocessError):
+        if created:
+            shutil.rmtree(folder, ignore_errors=True)
+        raise
     if mode == "use":
         return "Perfil abierto en la terminal."
+    if retrying:
+        return "Reintentando el inicio de sesión en este perfil. Termínalo en la herramienta y pulsa Comprobar."
     return "Termina el inicio de sesión en la herramienta y pulsa Comprobar."
 
 
@@ -2368,24 +2714,32 @@ class Handler(BaseHTTPRequestHandler):
                 and (not action or self.headers.get("X-ChosToken") == "1"))
 
     def do_POST(self):
-        if self.path not in ("/api/profiles", "/api/currency") or not self.allowed(True):
+        if self.path not in ("/api/profiles", "/api/currency", "/api/tiles") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 256:
+            if not 0 < size <= 512:
                 raise ValueError
-            profile = json.loads(self.rfile.read(size))
+            payload = json.loads(self.rfile.read(size))
+            if not isinstance(payload, dict):
+                raise ValueError
             if self.path == "/api/currency":
-                currency = profile["currency"]
+                currency = payload["currency"]
                 if currency not in ("EUR", "USD"):
                     raise ValueError
                 if not save_state("currency", currency):
                     return self.send(503, b"Sin acceso al estado", "text/plain")
                 return self.send(200, b"{}", "application/json")
-            message = start_profile(profile["provider"], profile["alias"], profile.get("mode", "login"))
+            if self.path == "/api/tiles":
+                hidden = update_hidden_tiles(payload.get("action", ""), payload.get("name"))
+                refresh_in_background()
+                return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
+            message = start_profile(payload["provider"], payload["alias"], payload.get("mode", "login"))
         except (ValueError, KeyError, TypeError):
-            return self.send(400, b"Perfil no permitido", "text/plain")
+            return self.send(400, b"Solicitud no permitida", "text/plain")
         except (OSError, subprocess.SubprocessError):
+            if self.path == "/api/tiles":
+                return self.send(503, b"Sin acceso al estado", "text/plain")
             message = "No se pudo abrir la terminal. Copia el comando y ejecútalo manualmente."
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
@@ -2455,7 +2809,8 @@ def open_window(url: str):
             subprocess.Popen(browser + [f"--app={url}", "--window-size=1400,820",
                                         f"--user-data-dir={DATA / '.window-profile'}", "--no-first-run",
                                         "--no-default-browser-check", "--disable-component-update", "--disable-background-networking"],
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if SYSTEM == "Windows" else 0)
             return
         except OSError:
             pass
