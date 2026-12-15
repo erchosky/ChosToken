@@ -1,13 +1,15 @@
-"""Compila en macOS los paquetes portátiles de ChosToken. Sin paquetes de pip."""
+"""Compila en macOS o Windows los paquetes portátiles de ChosToken. Sin paquetes de pip."""
 import argparse
 import hashlib
 import os
 from pathlib import Path
+import platform
 import plistlib
 import shutil
 import struct
 import subprocess
 import tempfile
+import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
@@ -42,7 +44,12 @@ def unpack(name, work):
     url, digest = SDK[name]
     file = work / name
     if not file.exists():
-        run("curl", "-fLsS", "--retry", "2", url, "-o", file)
+        if shutil.which("curl"):
+            run("curl", "-fLsS", "--retry", "2", url, "-o", file)
+        else:
+            req = urllib.request.Request(url, headers={"User-Agent": "ChosToken-Builder/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as response:
+                file.write_bytes(response.read())
     if hashlib.sha256(file.read_bytes()).hexdigest() != digest:
         raise ValueError(f"No se pudo verificar {name}")
     dest = work / file.stem
@@ -130,6 +137,46 @@ def mac(work, out):
     run("codesign", "--verify", "--deep", "--strict", app)
 
 
+def resize_png(src: Path, dest: Path, size: int):
+    if platform.system() == "Darwin":
+        run("sips", "-Z", str(size), str(src), "--out", str(dest), stdout=subprocess.DEVNULL)
+        return
+    if platform.system() == "Windows":
+        ps = (
+            "Add-Type -AssemblyName System.Drawing;"
+            "$size=[int]$env:CHOS_SIZE;"
+            "$img=[System.Drawing.Image]::FromFile($env:CHOS_SRC);"
+            "$bmp=New-Object System.Drawing.Bitmap($size,$size);"
+            "$g=[System.Drawing.Graphics]::FromImage($bmp);"
+            "$g.InterpolationMode=[System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic;"
+            "$g.DrawImage($img,0,0,$size,$size);"
+            "$bmp.Save($env:CHOS_DEST,[System.Drawing.Imaging.ImageFormat]::Png);"
+            "$g.Dispose();$bmp.Dispose();$img.Dispose()"
+        )
+        env = dict(os.environ, CHOS_SRC=str(src), CHOS_DEST=str(dest), CHOS_SIZE=str(size))
+        run("powershell", "-NoProfile", "-Command", ps, env=env)
+        return
+    raise RuntimeError("Se necesita macOS (sips) o Windows (PowerShell System.Drawing) para generar app.ico")
+
+
+def windows_compiler():
+    if shutil.which("dotnet"):
+        try:
+            lines = [line.strip() for line in subprocess.check_output(["dotnet", "--list-sdks"], text=True).splitlines() if line.strip()]
+            if lines:
+                version = lines[-1]
+                compiler = Path(version.split("[")[1].rstrip("]")) / version.split()[0] / "Roslyn/bincore/csc.dll"
+                if compiler.exists():
+                    return ["dotnet", str(compiler)], True
+        except (OSError, subprocess.SubprocessError, IndexError):
+            pass
+    if platform.system() == "Windows":
+        framework_csc = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+        if framework_csc.exists():
+            return [str(framework_csc)], False
+    raise RuntimeError("No se encontró el compilador de C# (.NET SDK o .NET Framework 4.8 csc.exe).")
+
+
 def windows(work, out):
     out.mkdir(parents=True, exist_ok=True)
     net = unpack("net.zip", work) / "build/.NETFramework/v4.8"
@@ -150,24 +197,26 @@ def windows(work, out):
     data = b""
     for size in sizes:
         png = work / f"{size}.png"
-        run("sips", "-Z", str(size), "assets/icon.png", "--out", png, stdout=subprocess.DEVNULL)
+        resize_png(ROOT / "assets/icon.png", png, size)
         image = png.read_bytes()
         header += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(image),
                               6 + 16 * len(sizes) + len(data))
         data += image
     (work / "app.ico").write_bytes(header + data)
-    version = subprocess.check_output(["dotnet", "--list-sdks"], text=True).splitlines()[-1]
-    compiler = Path(version.split("[")[1].rstrip("]")) / version.split()[0] / "Roslyn/bincore/csc.dll"
-    run("dotnet", compiler, "-nologo", "-noconfig", "-nostdlib", "-target:winexe", "-platform:x64",
-        "-optimize+", "-deterministic", "-win32icon:" + str(work / "app.ico"),
-        "-win32manifest:windows/app.manifest", "-out:" + str(out / "ChosToken.exe"),
-        *["-r:" + str(path) for path in refs], "windows/ChosToken.cs")
+    cmd, deterministic = windows_compiler()
+    flags = ["-nologo", "-noconfig", "-nostdlib", "-target:winexe", "-platform:x64", "-optimize+"]
+    if deterministic:
+        flags.append("-deterministic")
+    run(*cmd, *flags, "-win32icon:" + str(work / "app.ico"),
+        "-win32manifest:" + str(ROOT / "windows" / "app.manifest"), "-out:" + str(out / "ChosToken.exe"),
+        *["-r:" + str(path) for path in refs], str(ROOT / "windows" / "ChosToken.cs"))
 
 
 def project(out):
     launchers = [f"{name}.{ext}" for name in ("Abrir ChosToken", "Conectar otra cuenta de Claude",
-                                              "Conectar otra cuenta de Codex") for ext in ("bat", "command")]
-    copy_files(out, PANEL + launchers + [".gitignore", "CLAUDE.md", "assets/icon.png", "assets/original.png", "LEEME.md", "AGENTS.md", "AUDITORIA.md",
+                                              "Conectar otra cuenta de Codex", "Conectar otra cuenta de Gemini")
+                 for ext in ("bat", "command")]
+    copy_files(out, PANEL + launchers + [".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png", "LEEME.md", "AGENTS.md", "AUDITORIA.md",
                              "macos/AIUsageBar.swift", "macos/AppIcon.swift", "crear-app-mac.sh", "distribuir.py",
                              "windows/ChosToken.cs", "windows/app.manifest", "test_ai_usage.py"])
     (out / "nombres.json").write_text("{}\n", encoding="utf-8")
