@@ -21,25 +21,29 @@ from __future__ import annotations
 import argparse
 import bisect
 import collections
+from contextlib import contextmanager
 import hashlib
 import signal
 import socket
-import math
 import base64
 import datetime as dt
 import glob
+import io
 from functools import lru_cache
 from itertools import chain
 import json
+import math
 import mmap
 import ntpath
 import os
 import pickle
 import platform
 import re
+import secrets
 import shutil
 import sys
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -54,7 +58,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CHOSTOKEN_DATA") or HERE)
-DATA.mkdir(parents=True, exist_ok=True)
 HOME = Path.home()
 CODEX_DIR = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
 GEMINI_DIR = HOME / ".gemini"
@@ -147,6 +150,39 @@ def private_copy(value):
     return private_text(value)
 
 
+def json_object(raw) -> dict | None:
+    """Ignora filas que no sean objetos JSON, sin invalidar las demás."""
+    try:
+        value = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def token_values(usage: dict, keys) -> dict | None:
+    """Los contadores ausentes son cero; un valor presente inválido invalida la fila."""
+    counts = {}
+    for key in keys:
+        value = usage.get(key)
+        if value is None:
+            value = 0
+        if isinstance(value, str) and len(value) <= 18 and re.fullmatch(r"[0-9]+", value):
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        counts[key] = value
+    return counts
+
+
+def safe_label(value):
+    return private_text(value) if isinstance(value, str) else None
+
+
+def stable_event_id(value):
+    """Normaliza ID de texto y enteros, nunca booleanos ni contenedores."""
+    return str(value) if type(value) is int else safe_label(value)
+
+
 def family_of(model: str, fallback: str) -> str:
     """Empresa que hay detrás de un modelo: así se agrupa el gráfico."""
     m = (model or "").lower()
@@ -159,8 +195,9 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 13  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 14  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
+MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
 
 
@@ -178,14 +215,44 @@ def file_stamp(path):
     return key
 
 
-def tree_files(root: Path, endings=(".jsonl",)):
-    """Una pasada por directorio. Evita seguir enlaces circulares y abrir carpetas ocultas."""
-    files = []
+def is_reference(info):
+    """Los puntos de reanálisis de Windows incluyen las uniones de directorios."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
-    def visit(folder, links, depth=0):
-        # Tope de profundidad: una unión NTFS circular (que no cuenta como enlace) no puede colgar la lectura.
-        if depth > 16:
-            return
+
+def local_source(path, *, root=None):
+    """Rechaza enlaces y puntos de reanálisis dentro de la raíz de una fuente."""
+    path = Path(os.path.abspath(path))
+    root = Path(os.path.abspath(root)) if root is not None else path
+    if not path.is_relative_to(root):
+        return False
+    home = Path(os.path.abspath(HOME))
+    anchor = home if root.is_relative_to(home) else root
+    current = anchor
+    try:
+        # HOME y raíces de entorno explícitas pueden tener ancestros gestionados por el SO.
+        info = current.lstat()
+        if is_reference(info):
+            return False
+        for part in path.relative_to(anchor).parts:
+            current /= part
+            info = current.lstat()
+            if is_reference(info):
+                return False
+        return stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
+    except OSError:
+        return False
+
+
+def tree_files(root: Path, endings=(".jsonl",)):
+    """Una pasada por directorio, sin atravesar enlaces ni carpetas ocultas."""
+    files = []
+    if not local_source(root):
+        return files
+    pending = [(str(root), 0)]
+    while pending:
+        folder, depth = pending.pop()
         children = []
         try:
             with os.scandir(folder) as entries:
@@ -193,30 +260,33 @@ def tree_files(root: Path, endings=(".jsonl",)):
                     if entry.name.startswith("."):
                         continue
                     try:
-                        if entry.is_dir():
-                            if entry.is_symlink():
-                                target = os.path.realpath(entry.path)
-                                if target not in links:
-                                    children.append((entry.path, links | {target}))
-                            else:
-                                children.append((entry.path, links))
-                        elif entry.name.lower().endswith(endings) and entry.is_file():
-                            stat = entry.stat()
-                            files.append((entry.path, (stat.st_mtime, stat.st_size)))
+                        info = entry.stat(follow_symlinks=False)
+                        if is_reference(info):
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            if depth < 16:
+                                children.append((entry.path, depth + 1))
+                        elif stat.S_ISREG(info.st_mode) and entry.name.lower().endswith(endings):
+                            files.append((entry.path, (info.st_mtime, info.st_size)))
                     except OSError:
                         continue
         except OSError:
-            return
-        for child, seen in children:
-            visit(child, seen, depth + 1)
-
-    visit(str(root), {os.path.realpath(root)})
+            continue
+        pending.extend(reversed(children))
     return files
 
 
 def inventory(pattern: Path):
     """Conserva el orden de lectura, incluyendo altas y bajas entre consultas."""
-    return tuple((path, file_stamp(path)) for path in glob.iglob(str(pattern), recursive=True))
+    return tuple((path, file_stamp(path)) for path in glob.iglob(str(pattern))
+                 if local_source(path, root=pattern.parent))
+
+
+def safe_sqlite_source(path, *, root=None):
+    if not local_source(path, root=root):
+        return False
+    files = (Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    return all(not os.path.lexists(file) or local_source(file, root=root) for file in files)
 
 
 def zone_key():
@@ -265,6 +335,7 @@ class FileCache:
         self.parser = parser
         self.entries: dict[str, tuple[tuple, object]] = {}
         self.lock = threading.Lock()
+        self.failures: set[str] = set()
         self.dirty = False
         CACHES[parser.__name__] = self
 
@@ -274,16 +345,27 @@ class FileCache:
             return None
         with self.lock:
             hit = self.entries.get(path)
-            if hit and hit[0] == key:
+            if hit and hit[0] == key and path not in self.failures:
                 return hit[1]
-        result = self.parser(path)
-        if result is None:
-            # Una base bloqueada no equivale a una conversación sin actividad.
-            return None
+        try:
+            result = self.parser(path)
+        except (OSError, ValueError, TypeError, UnicodeError):
+            result = None
         with self.lock:
+            if result is None:
+                # Conserva el valor conocido sin dar por leída esta versión.
+                self.failures.add(path)
+                return hit[1] if hit else None
+            self.failures.discard(path)
             self.entries[path] = (key, result)
             self.dirty = True
         return result
+
+    def has_failures(self, paths=None):
+        with self.lock:
+            if paths is not None:
+                self.failures.intersection_update(paths)
+            return bool(self.failures)
 
 
 class CacheReader(pickle.Unpickler):
@@ -292,18 +374,46 @@ class CacheReader(pickle.Unpickler):
         raise pickle.UnpicklingError("Tipo de dato inesperado en la caché")
 
 
+def source_stamp(stamp):
+    return (isinstance(stamp, tuple) and len(stamp) in (2, 4)
+            and all(type(part) is int or (type(part) is float and math.isfinite(part)) for part in stamp))
+
+
+def cache_entry_valid(path, entry, detached):
+    if not (isinstance(path, str) and 0 < len(path) <= 32768 and "@" not in path
+            and not unlinked_cache_path(path, detached)
+            and isinstance(entry, tuple) and len(entry) == 2):
+        return False
+    stamp = entry[0]
+    # Gemini añade a la firma de la sesión la del archivo .project_root, que puede faltar.
+    return (source_stamp(stamp) or isinstance(stamp, tuple) and len(stamp) == 2
+            and source_stamp(stamp[0]) and (stamp[1] is None or source_stamp(stamp[1])))
+
+
 def load_disk_cache():
-    """Arranque rápido: recupera lo ya leído en la última sesión."""
+    """Una caché alterada, excesiva o antigua se ignora y se vuelve a leer la fuente."""
+    if not local_source(CACHE_FILE, root=DATA):
+        return
     try:
         with open(CACHE_FILE, "rb") as handle:
-            saved = CacheReader(handle).load()
-    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
+            if os.fstat(handle.fileno()).st_size > MAX_PARSED_CACHE:
+                return
+            raw = handle.read(MAX_PARSED_CACHE + 1)
+        if len(raw) > MAX_PARSED_CACHE:
+            return
+        saved = CacheReader(io.BytesIO(raw)).load()
+    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError, RecursionError, OverflowError):
         return
     if not isinstance(saved, dict) or saved.get("version") != CACHE_VERSION or saved.get("zone") != _zone:
         return
-    for name, entries in (saved.get("caches") or {}).items():
-        if name in CACHES and isinstance(entries, dict):
-            CACHES[name].entries.update(entries)
+    caches = saved.get("caches")
+    if not isinstance(caches, dict):
+        return
+    detached = unlinked_profiles()
+    for name, entries in caches.items():
+        if isinstance(name, str) and name in CACHES and isinstance(entries, dict):
+            CACHES[name].entries.update({path: entry for path, entry in entries.items()
+                                         if cache_entry_valid(path, entry, detached)})
 
 
 def atomic_write(path, write):
@@ -328,12 +438,14 @@ def save_disk_cache(*, defer=False):
     if not any(cache.dirty for cache in CACHES.values()):
         return
     payload = {"version": CACHE_VERSION, "zone": _zone, "caches": {}}
+    detached = unlinked_profiles()
     for name, cache in CACHES.items():
         with cache.lock:
             for path in list(cache.entries):
-                if not os.path.exists(path):
+                if unlinked_cache_path(path, detached) or not os.path.exists(path):
                     del cache.entries[path]
-            payload["caches"][name] = {k: v for k, v in cache.entries.items() if "@" not in str(k)}
+            payload["caches"][name] = {k: v for k, v in cache.entries.items()
+                                       if cache_entry_valid(k, v, detached)}
             cache.dirty = False
     try:
         CACHE_FILE.parent.mkdir(exist_ok=True)
@@ -344,16 +456,36 @@ def save_disk_cache(*, defer=False):
             cache.dirty = True
 
 
-def add_cost(entry: dict, day: str, cutoff: str, today: str, cost):
-    """Suma un coste (USD) a total, 30 días y hoy; cuenta lo que no tiene precio."""
-    if cost is None:
-        entry["unpriced"] = True
-        return
-    entry["cost"] += cost
-    if day >= cutoff:
-        entry["cost30"] += cost
-    if day == today:
-        entry["costToday"] += cost
+COST_PERIODS = ("", "30", "Today")
+
+
+def add_cost(entry: dict, day: str, cutoff: str, today: str, cost, tokens: int = 0):
+    """Acumula el valor conocido y su cobertura, sin confundir cero con desconocido."""
+    known = cost is not None
+    if not known:
+        entry["unpriced"] = True  # compatibilidad con instantáneas y consumidores previos
+    coverage = "pricedTokens" if known else "unpricedTokens"
+    for suffix, included in zip(COST_PERIODS, (True, day >= cutoff, day == today)):
+        amount = "cost" + suffix
+        if not included or amount not in entry:
+            continue
+        key = coverage + suffix
+        entry[key] = entry.get(key, 0) + tokens
+        if known:
+            entry[amount] += cost
+
+
+def finalize_cost(entry: dict) -> dict:
+    """Prepara una fila para JSON; un subtotal conocido sigue siendo numérico."""
+    for suffix in COST_PERIODS:
+        amount = "cost" + suffix
+        if amount not in entry:
+            continue
+        priced = entry.setdefault("pricedTokens" + suffix, 0)
+        unpriced = entry.setdefault("unpricedTokens" + suffix, 0)
+        if unpriced and not priced:
+            entry[amount] = None
+    return entry
 
 
 def window(label: str, seconds: int, used: float, resets) -> dict:
@@ -377,8 +509,43 @@ FX_URL = "https://open.er-api.com/v6/latest/USD"
 PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_date": None, "loaded": False}
 _price_lock = threading.Lock()
 _rate_memo: dict = {}
-PRICE_PREFIXES = ("anthropic/", "openai/", "gemini/", "vertex_ai/", "azure_ai/", "azure/", "bedrock/",
-                  "perplexity/google/", "openrouter/anthropic/", "openrouter/openai/", "openrouter/google/")
+PRICE_PROVIDER_PREFIX = {"anthropic": "anthropic/", "openai": "openai/", "gemini": "gemini/"}
+
+
+def valid_rate(value) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def validated_rates(row) -> tuple | None:
+    if not isinstance(row, (list, tuple)) or len(row) != 5:
+        return None
+    if not all(valid_rate(v) for v in row[:2]):
+        return None
+    if not all(v is None or valid_rate(v) for v in row[2:]):
+        return None
+    return tuple(row)
+
+
+def validated_price_table(rows) -> dict:
+    if not isinstance(rows, dict):
+        return {}
+    return {key: rates for key, row in rows.items()
+            if isinstance(key, str) and key
+            and (rates := validated_rates(row)) is not None}
+
+
+def valid_price_date(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return dt.date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
 
 
 def load_prices():
@@ -389,25 +556,27 @@ def load_prices():
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if (isinstance(data, dict) and isinstance(data.get("precios"), dict)
-                and any(isinstance(r, list) and len(r) >= 5 for r in data["precios"].values())
-                and (best is None or (data.get("_fecha") or "") > (best.get("_fecha") or ""))):
-            best = data
+        if not isinstance(data, dict):
+            continue
+        table = validated_price_table(data.get("precios"))
+        date = valid_price_date(data.get("_fecha"))
+        if table and (best is None or (date or "") > (best["date"] or "")):
+            best = {"table": table, "date": date, "fx": data.get("_usd_eur")}
     fx = None
     try:
         fx = json.loads((DATA / ".cache" / "fx.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         pass
     with _price_lock:
-        before = (len(PRICES["table"]), PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"])
+        before = (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"])
         if best:
-            PRICES.update(table=best["precios"], date=best.get("_fecha"),
-                          usd_eur=float(best.get("_usd_eur") or PRICES["usd_eur"]))
-        if isinstance(fx, dict) and isinstance(fx.get("usd_eur"), (int, float)) and fx["usd_eur"] > 0:
-            PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=fx.get("date"))
+            PRICES.update(table=best["table"], date=best["date"])
+            if valid_rate(best["fx"]) and best["fx"] > 0:
+                PRICES["usd_eur"] = float(best["fx"])
+        if isinstance(fx, dict) and valid_rate(fx.get("usd_eur")) and fx["usd_eur"] > 0:
+            PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=valid_price_date(fx.get("date")))
         PRICES["loaded"] = True
-        # Solo cambia la versión (y se recalculan los agregados) si cambió algo de verdad.
-        if before != (len(PRICES["table"]), PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"]):
+        if before != (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"]):
             PRICES["version"] += 1
             _rate_memo.clear()
 
@@ -424,14 +593,16 @@ def refresh_prices_if_old():
                     LITELLM_URL, headers={"User-Agent": USER_AGENT}), timeout=5) as response:
                 raw = json.loads(response.read().decode("utf-8"))
             table = {}
-            for key, entry in raw.items():
+            for key, entry in (raw.items() if isinstance(raw, dict) else ()):
                 if not isinstance(entry, dict) or entry.get("mode") not in (None, "chat", "completion", "responses"):
                     continue
-                i, o = entry.get("input_cost_per_token"), entry.get("output_cost_per_token")
-                if isinstance(i, (int, float)) and isinstance(o, (int, float)):
-                    table[key] = [i, o, entry.get("cache_read_input_token_cost"),
-                                  entry.get("cache_creation_input_token_cost"),
-                                  entry.get("cache_creation_input_token_cost_above_1hr")]
+                rates = validated_rates([entry.get("input_cost_per_token"),
+                                         entry.get("output_cost_per_token"),
+                                         entry.get("cache_read_input_token_cost"),
+                                         entry.get("cache_creation_input_token_cost"),
+                                         entry.get("cache_creation_input_token_cost_above_1hr")])
+                if isinstance(key, str) and key and rates is not None:
+                    table[key] = rates
             if len(table) > 100:
                 payload = json.dumps(
                     {"_fuente": "LiteLLM", "_fecha": today, "_usd_eur": PRICES["usd_eur"], "precios": table},
@@ -444,8 +615,10 @@ def refresh_prices_if_old():
         if PRICES.get("fx_date") != today:
             with urllib.request.urlopen(urllib.request.Request(
                     FX_URL, headers={"User-Agent": USER_AGENT}), timeout=5) as response:
-                rate = (json.loads(response.read().decode("utf-8")).get("rates") or {}).get("EUR")
-            if isinstance(rate, (int, float)) and rate > 0:
+                payload = json.loads(response.read().decode("utf-8"))
+            rates = payload.get("rates") if isinstance(payload, dict) else None
+            rate = rates.get("EUR") if isinstance(rates, dict) else None
+            if valid_rate(rate) and rate > 0:
                 payload = json.dumps({"usd_eur": rate, "date": today}).encode("utf-8")
                 atomic_write(cache / "fx.json", lambda f: f.write(payload))
                 changed = True
@@ -466,14 +639,21 @@ def rates_for(model: str):
     table = PRICES["table"]
     slug = re.sub(r"[^a-z0-9.]+", "-", key).strip("-")  # "Gemini 4 Neon" → "gemini-4-neon"
     found = None
-    for name in dict.fromkeys((key, slug)):
-        candidates = [name] + [prefix + name for prefix in PRICE_PREFIXES]
-        candidates += [name + "-preview"] + [prefix + name + "-preview" for prefix in PRICE_PREFIXES]
-        found = next((table[c] for c in candidates if c in table), None)
-        if not found:
-            found = next((v for k, v in table.items() if k.endswith("/" + name)), None)
-        if found:
+    names = tuple(name for name in dict.fromkeys((key, slug)) if name)
+    for name in names:
+        generic = validated_rates(table.get(name))
+        prefix = PRICE_PROVIDER_PREFIX.get(family_of(name, ""))
+        official = validated_rates(table.get(prefix + name)) if prefix else None
+        found = generic if generic is not None else official
+        if found is not None:
             break
+    if found is None:
+        # Dos revendedores no tienen por qué cobrar lo mismo por el mismo nombre.
+        suffixes = tuple("/" + name for name in names)
+        alternatives = {rates for k, row in table.items() if k.endswith(suffixes)
+                        and (rates := validated_rates(row)) is not None}
+        if len(alternatives) == 1:
+            found = alternatives.pop()
     _rate_memo[key] = found
     return found
 
@@ -488,9 +668,14 @@ def cost_of(model: str, breakdown) -> float | None:
     long_write = breakdown[4] if len(breakdown) > 4 else 0
     long_rate = rates[4] if len(rates) > 4 else None
     if long_rate is None:
-        long_rate = i * 2 if "claude" in model.lower() else (cache_write or i)
-    return (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
-            + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+        long_rate = (i * 2 if "claude" in model.lower()
+                     else cache_write if cache_write is not None else i)
+    try:
+        subtotal = (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
+                    + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+    except OverflowError:
+        return None
+    return subtotal if valid_rate(subtotal) else None
 
 
 # ---------------------------------------------------------------- huella ambiental (Wh y mL)
@@ -631,13 +816,18 @@ def claude_profiles() -> list[dict]:
     extra = [Path(p) for p in glob.glob(str(HOME / ".claude[-_.]*")) if os.path.isdir(p)]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         extra.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
+    detached = unlinked_profiles()
     for folder in extra:
+        if not local_source(folder) or not profile_linked("claude", folder, detached):
+            continue
         if folder.resolve() != (HOME / ".claude").resolve() and any((folder / f).exists() for f in (".claude.json", ".credentials.json", "projects")):
             if all(p["dir"].resolve() != folder.resolve() for p in profiles):
                 profiles.append({"dir": folder, "config": folder / ".claude.json"})
     for profile in profiles:
         try:
-            config = json.loads(profile["config"].read_text(encoding="utf-8"))
+            file = profile["config"]
+            root = file.parent
+            config = json.loads(file.read_text(encoding="utf-8")) if local_source(file, root=root) else {}
         except (OSError, ValueError):
             config = {}
         account = config.get("oauthAccount") or {}
@@ -688,46 +878,50 @@ def mark_log(handle, path, state):
 
 
 def parse_claude_file(path: str):
+    malformed = False
     try:
         with open(path, "rb") as handle:
             seen = (resume_log(handle, path) or {}).copy()
             for raw in handle:
                 if b'"usage"' not in raw:
                     continue
-                try:
-                    row = json.loads(raw.decode("utf-8", "replace"))
-                except json.JSONDecodeError:
+                row = json_object(raw)
+                if row is None:
+                    malformed = True
                     continue
-                if not isinstance(row, dict):
+                message = row.get("message")
+                usage = message.get("usage") if isinstance(message, dict) else None
+                if not isinstance(usage, dict):
                     continue
-                try:  # una línea con tipos inesperados se salta, no tumba el historial entero
-                    message = row.get("message") or {}
-                    usage = message.get("usage") if isinstance(message, dict) else None
-                    if not isinstance(usage, dict):
-                        continue
-                    moment = parse_time(row.get("timestamp"))
-                    if not moment:
-                        continue
-                    tokens = sum(int(usage.get(k) or 0) for k in (
-                        "input_tokens", "output_tokens",
-                        "cache_creation_input_tokens", "cache_read_input_tokens"))
-                    model = private_text(message.get("model")) or "claude"
-                    if model == "<synthetic>" or tokens <= 0:
-                        continue
-                    key = (private_text(message.get("id") or row.get("uuid")), private_text(row.get("requestId")))
-                    # La misma respuesta se guarda varias veces mientras se transmite:
-                    # nos quedamos con la última (la más completa).
-                    written = int(usage.get("cache_creation_input_tokens") or 0)
-                    cache = usage.get("cache_creation") or {}
-                    hour = max(0, min(written, int(cache.get("ephemeral_1h_input_tokens") or 0)))
-                    breakdown = (int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
-                                 int(usage.get("cache_read_input_tokens") or 0),
-                                 written - hour, hour)
-                    seen[key] = (local_day(moment), family_of(model, "anthropic"), model, tokens,
-                                 private_text(row.get("sessionId")) or "", private_text(row.get("cwd")) or "", breakdown,
-                                 int(moment.timestamp()))
-                except (TypeError, ValueError, AttributeError):
+                moment = parse_time(row.get("timestamp"))
+                parts = token_values(usage, ("input_tokens", "output_tokens",
+                                             "cache_creation_input_tokens", "cache_read_input_tokens"))
+                if not moment or parts is None:
+                    malformed = True
                     continue
+                tokens = sum(parts.values())
+                model = safe_label(message.get("model")) or "claude"
+                if model == "<synthetic>" or tokens <= 0:
+                    continue
+                message_id = stable_event_id(message.get("id")) or stable_event_id(row.get("uuid"))
+                request_id = stable_event_id(row.get("requestId"))
+                if not message_id and not request_id:
+                    message_id = f"{profile_key(path)}:{len(seen)}"
+                key = (message_id, request_id)
+                # Descarta copias parciales si ya se vio una más completa.
+                if key in seen and seen[key][3] > tokens:
+                    continue
+                written = parts["cache_creation_input_tokens"]
+                cache = usage.get("cache_creation")
+                cache_parts = token_values(cache, ("ephemeral_1h_input_tokens",)) if isinstance(cache, dict) else None
+                hour = min(written, cache_parts["ephemeral_1h_input_tokens"]) if cache_parts else 0
+                breakdown = (parts["input_tokens"], parts["output_tokens"], parts["cache_read_input_tokens"],
+                             written - hour, hour)
+                seen[key] = (local_day(moment), family_of(model, "anthropic"), model, tokens,
+                             safe_label(row.get("sessionId")) or "", safe_label(row.get("cwd")) or "", breakdown,
+                             int(moment.timestamp()))
+            if malformed and not seen:
+                return None
             mark_log(handle, path, seen)
     except OSError:
         return None
@@ -749,20 +943,23 @@ def desktop_sessions() -> dict[str, str]:
     else:
         base = HOME / ".config" / "Claude"
     owners = {}
-    for path in glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json")):
+    paths = [path for path in glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json"))
+             if local_source(path, root=base)]
+    for path in paths:
         account = Path(path).parent.parent.name
         for session in desktop_files.get(path) or ():
             owners[session] = account
+    desktop_files.has_failures(paths)
     return owners
 
 
-def parse_desktop_session(path: str) -> tuple:
+def parse_desktop_session(path: str) -> tuple | None:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json_object(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ()
-    if not isinstance(data, dict):
-        return ()
+        return None
+    if data is None:
+        return None
     return tuple(private_text(data[k]) for k in ("cliSessionId", "lastAssistantCliSessionId") if isinstance(data.get(k), str))
 
 
@@ -794,37 +991,30 @@ _known_lock = threading.Lock()
 
 
 def short_name(email: str | None, account: str | None) -> str:
-    """Nombre corto de una cuenta. Se recuerda (sin el correo) para cuando su sesión ya no esté."""
+    """Usa nombres elegidos o una referencia corta, nunca un fragmento automático del correo."""
     if email:
-        name = next((alias for fragment, alias in account_aliases().items() if fragment in email.lower()),
-                    None) or re.split(r"[.+@]", email)[0] or "cuenta"
-        if account:
-            remember_name(account, name)
-        return name
+        alias = next((name for fragment, name in account_aliases().items() if fragment in email.lower()), None)
+        if alias:
+            if account:
+                remember_name(account, alias)
+            return alias
     if account:
-        # nombres.json también admite el principio del id de la cuenta ("12345678": "Trabajo").
+        # nombres.json también admite el principio del ID de la cuenta.
         alias = next((v for k, v in account_aliases().items() if len(k) >= 6 and account.lower().startswith(k)), None)
         if alias:
             return alias
         with _known_lock:
-            if not _known_names:
-                _known_names.update(load_state().get("knownAccounts") or {})
             known = _known_names.get(account)
         if known:
             return known
-    if account and account.startswith("local-"):
-        return "cuenta " + account[-6:]
-    return f"cuenta {account[:8]}" if account else "sin identificar"
+        return "cuenta " + profile_key(account)[-8:]
+    return "sin identificar"
 
 
 def remember_name(account: str, name: str):
+    # La asociación entre una cuenta y su alias solo vive en esta ejecución.
     with _known_lock:
-        if not _known_names:
-            _known_names.update(load_state().get("knownAccounts") or {})
-        if _known_names.get(account) == name:
-            return
         _known_names[account] = name
-        save_state("knownAccounts", dict(_known_names))
 
 
 _claude_memo = LastResult()
@@ -877,7 +1067,10 @@ def claude_records(profiles: list) -> tuple[list, list]:
     timeline = account_timeline(profiles)
     key = ([(p["account"], p["label"], paths) for p, paths in files],
            owners, ACCOUNT_NAMES.copy(), account_aliases(), json.dumps(timeline, sort_keys=True))
-    return _claude_memo.get(key, lambda: claude_records_uncached(files, owners, timeline))
+    result = _claude_memo.get(key, lambda: claude_records_uncached(files, owners, timeline))
+    if claude_files.has_failures(path for _, paths in files for path, _ in paths):
+        _claude_memo.key = None
+    return result
 
 
 def claude_records_uncached(files: list, owners: dict, timeline: dict | None = None) -> tuple[list, list]:
@@ -893,6 +1086,9 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
                 day, family, model, tokens, session, cwd, breakdown = row[:7]
                 owner = (owners.get(session) or path_owner
                          or (timeline_owner(entries, row[7]) if entries and len(row) > 7 else None) or default_owner)
+                previous = merged.get(key)
+                if previous and (previous[3], previous[4] is not None) > (tokens, owner is not None):
+                    continue
                 merged[key] = (day, family, model, tokens, owner, cwd, breakdown)
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
@@ -912,7 +1108,7 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
                                                   "today": 0, "days30": 0, "total": 0,
                                                   "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                                   "first": day, "last": day, "models": {}})
-        add_cost(entry, day, cutoff, today, cost)
+        add_cost(entry, day, cutoff, today, cost, tokens)
         entry["total"] += tokens
         entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
         entry["models"][model] = entry["models"].get(model, 0) + tokens
@@ -923,7 +1119,7 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
     summary = []
     for entry in sorted(accounts.values(), key=lambda e: (e["account"] is None, -e["total"])):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
-        summary.append(dict(entry, models=[{"model": m, "tokens": t} for m, t in top]))
+        summary.append(dict(finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return records, summary
 
 
@@ -970,7 +1166,11 @@ def claude_credentials(profiles: list) -> list[dict]:
     Solo se leen aquí. Si una ya caducó, renew_claude() la renueva y la guarda en el mismo sitio."""
     raws = []
     if SYSTEM == "Darwin":
-        for service in keychain_services():
+        detached = any(key.startswith("claude/") for key in unlinked_profiles())
+        # Un servicio secundario no identifica de forma fiable la carpeta que lo creó.
+        services = [service for service in keychain_services()
+                    if not detached or service == "Claude Code-credentials" or keychain_profile(service, profiles)]
+        for service in services:
             try:
                 raw = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
                                      capture_output=True, text=True, timeout=5).stdout.strip()
@@ -982,7 +1182,7 @@ def claude_credentials(profiles: list) -> list[dict]:
                 raws.append((raw, service, owner, ("keychain", service)))
     for profile in profiles:
         file = profile["dir"] / ".credentials.json"
-        if file.exists():
+        if local_source(file, root=profile["dir"]):
             try:
                 raws.append((file.read_text(encoding="utf-8", errors="replace"), str(file), profile["account"],
                              ("file", str(file))))
@@ -1050,9 +1250,8 @@ def oauth_refresh(url: str, body: dict) -> tuple[int, dict]:
     request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
         "Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=8) as response:
-            data = json.loads(response.read().decode("utf-8"))
-            return response.status, data if isinstance(data, dict) else {}
+        with open_provider_request(request, timeout=8) as response:
+            return response.status, json_object(response.read()) or {}
     except urllib.error.HTTPError as error:
         error.close()
         return error.code, {}
@@ -1291,15 +1490,40 @@ def claude_cached_copy(profile: dict | None) -> dict | None:
     return {"windows": windows, "cachedAt": iso(parse_time(fetched))}
 
 
+class NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    """Una redirección no puede reenviar credenciales a otro servidor."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_PROVIDER_HTTP = urllib.request.build_opener(NoProviderRedirect())
+_PROVIDER_ENDPOINTS = frozenset({
+    CLAUDE_OAUTH[0], CODEX_OAUTH[0],
+    "https://api.anthropic.com/api/oauth/profile",
+    "https://api.anthropic.com/api/oauth/usage",
+    "https://chatgpt.com/backend-api/wham/usage",
+    "https://oauth2.googleapis.com/token",
+    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+})
+
+
+def open_provider_request(request, timeout=5):
+    if request.full_url not in _PROVIDER_ENDPOINTS:
+        raise ValueError("Destino de cuota no permitido")
+    return _PROVIDER_HTTP.open(request, timeout=timeout)
+
+
 def fetch_claude_usage(token: str) -> tuple[list | None, str | None]:
     request = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
-            body = json.loads(response.read().decode("utf-8"))
-        if not isinstance(body, dict):
+        with open_provider_request(request) as response:
+            body = json_object(response.read())
+        if body is None:
             return None, "Respuesta inesperada"
         return claude_windows(body), None
     except urllib.error.HTTPError as error:
@@ -1330,11 +1554,12 @@ _profile_info: dict = {}
 def claude_profile_info(token: str) -> dict:
     """Email y tipo de plan de una sesión (solo lectura)."""
     request = urllib.request.Request(
-        "https://api.anthropic.com/api/oauth/profile",
+        CLAUDE_OAUTH[0], CODEX_OAUTH[0],
+    "https://api.anthropic.com/api/oauth/profile",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_provider_request(request) as response:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError):
         return {}
@@ -1370,21 +1595,53 @@ def load_state():
 
 
 _state_lock = threading.Lock()
+_state_read_only = False
 
 
-def save_state(section, value):
-    """Las fuentes en paralelo actualizan su sección sin sobrescribir las demás."""
+@contextmanager
+def state_file_lock():
+    """El archivo centinela no se reemplaza: cada proceso bloquea el mismo inode."""
+    lock_path = STATE_FILE.with_suffix(".lock")
+    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600), "r+b") as handle:
+        fd = handle.fileno()
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def update_state(section, transform):
+    """Lee, modifica y guarda una sección con exclusión de hilos y procesos."""
+    if _state_read_only:
+        return True
     with _state_lock:
         try:
-            state = read_state()
-            value = private_copy(value)  # se compara ya sin correos: si no, se reescribiría siempre
-            if state.get(section) != value:
-                state[section] = value
-                atomic_write(STATE_FILE, lambda f: f.write(json.dumps(state).encode()))
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with state_file_lock():
+                state = read_state()
+                value = private_copy(transform(state.get(section)))
+                if state.get(section) != value:
+                    state[section] = value
+                    atomic_write(STATE_FILE, lambda f: f.write(json.dumps(state).encode()))
             return True
         except (OSError, ValueError):
             print("[ChosToken] No se pudo guardar el estado. Se conserva el original.", file=sys.stderr)
             return False
+
+
+def save_state(section, value):
+    return update_state(section, lambda _: value)
 
 
 _claude_tiles = {"at": 0.0, "key": None, "value": None}
@@ -1407,13 +1664,19 @@ def claude_limits(profiles: list, force: bool) -> list[dict]:
     return result
 
 
+def claude_account_reference(account):
+    if re.fullmatch(r"h1:[0-9a-f]{64}", account):
+        return account
+    return "h1:" + hashlib.sha256(account.encode()).hexdigest()
+
+
 def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
     state = load_state()
     sessions = claude_credentials(profiles)
     if not sessions:
         return [{"name": "Claude", "status": "error", "windows": [], "error": "Inicia sesión en Claude Code"}]
-    free = set(state.get("freeAccounts") or []) - {None}
-    previous_free = free.copy()
+    saved_free = {key for key in state.get("freeAccounts") or [] if isinstance(key, str)}
+    free = {claude_account_reference(key) for key in saved_free}
 
     def query(session):
         key = session["account"]
@@ -1445,7 +1708,7 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
         if email:
             ACCOUNT_NAMES[account] = email
         name = "Claude · " + profile_name(profile, email, account)
-        is_free = info["orgType"] == "claude_free" if info.get("orgType") else account in free
+        is_free = info["orgType"] == "claude_free" if info.get("orgType") else claude_account_reference(account) in free
         if is_free:
             return account, True, {"name": name, "key": tile_key("claude", account), "status": "paused",
                                    "windows": [], "plan": "Free",
@@ -1482,12 +1745,12 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
                 continue
             account, is_free, tile = result
             if is_free:
-                free.add(account)
+                free.add(claude_account_reference(account))
             else:
-                free.discard(account)
+                free.discard(claude_account_reference(account))
             if account not in tiles or tile["status"] == "ok":
                 tiles[account] = tile
-    if previous_free != free:
+    if saved_free != free:
         save_state("freeAccounts", sorted(free))
     disambiguate(tiles)
     return list(tiles.values())
@@ -1514,6 +1777,8 @@ def parse_codex_file(path: str):
     previous_total = 0
     previous = {}
     model, cwd, account, session_id = "gpt", "", None, private_text(Path(path).stem)
+    malformed = False
+    keys = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
     try:
         with open(path, "rb") as handle:
             prior = resume_log(handle, path)
@@ -1521,57 +1786,58 @@ def parse_codex_file(path: str):
                 records, last_limits, account, session_id, model, cwd, previous_total, previous = prior
                 records = records.copy()
             for raw in handle:
-                if b'"turn_context"' in raw or b'"session_meta"' in raw:
-                    try:
-                        row = json.loads(raw.decode("utf-8", "replace"))
-                    except json.JSONDecodeError:
-                        row = None
-                    kind = row.get("type") if isinstance(row, dict) else None
-                    # Solo cuentan las filas de ese tipo: el texto puede aparecer en cualquier mensaje o código.
-                    if kind in ("turn_context", "session_meta"):
-                        context = row.get("payload") if isinstance(row.get("payload"), dict) else {}
-                        if kind == "turn_context":
-                            model = private_text(context.get("model")) or model
-                        else:
-                            # Cada sesión guarda qué cuenta de ChatGPT la creó.
-                            account = private_text(context.get("creator_account_id")) or account
-                            session_id = private_text(context.get("id")) or session_id
-                        cwd = private_text(context.get("cwd")) or cwd
-                        continue
-                if b'"token_count"' not in raw:
+                if not any(marker in raw for marker in (b'"turn_context"', b'"session_meta"', b'"token_count"')):
                     continue
-                try:
-                    row = json.loads(raw.decode("utf-8", "replace"))
-                except json.JSONDecodeError:
+                row = json_object(raw)
+                if row is None:
+                    malformed = True
                     continue
-                payload = row.get("payload") if isinstance(row, dict) else None
-                if not isinstance(payload, dict) or payload.get("type") != "token_count":
+                payload = row.get("payload")
+                if not isinstance(payload, dict):
+                    malformed = True
                     continue
-                try:  # tipos inesperados en una fila: se salta esa fila, no la sesión entera
-                    moment = parse_time(row.get("timestamp"))
-                    info = payload.get("info") or {}
-                    usage_now = info.get("total_token_usage") or {}
-                    total = usage_now.get("total_tokens") or 0
-                    # El total es acumulado y a veces se repite: contamos solo lo nuevo.
-                    if moment and total > previous_total:
-                        delta = {k: max(0, int(usage_now.get(k) or 0) - int(previous.get(k) or 0))
-                                 for k in ("input_tokens", "cached_input_tokens", "output_tokens",
-                                           "cache_write_input_tokens")}
-                        breakdown = (max(0, delta["input_tokens"] - delta["cached_input_tokens"]),
-                                     delta["output_tokens"], delta["cached_input_tokens"],
-                                     delta["cache_write_input_tokens"])
+                shape = row.get("type")
+                if shape in ("turn_context", "session_meta"):
+                    if shape == "turn_context":
+                        model = safe_label(payload.get("model")) or model
+                    else:
+                        account = safe_label(payload.get("creator_account_id")) or account
+                        session_id = safe_label(payload.get("id")) or session_id
+                    cwd = safe_label(payload.get("cwd")) or cwd
+                    continue
+                if payload.get("type") != "token_count":
+                    continue
+                moment = parse_time(row.get("timestamp"))
+                info = payload.get("info")
+                usage = info.get("total_token_usage") if isinstance(info, dict) else None
+                if isinstance(usage, dict):
+                    counts = token_values(usage, (*keys, "total_tokens"))
+                    if counts is None:
+                        malformed = True
+                    elif moment and counts["total_tokens"] > previous_total:
+                        total = counts["total_tokens"] - previous_total
+                        delta = {key: counts[key] - previous.get(key, 0) for key in keys}
+                        breakdown = None
+                        if (all(delta[key] >= 0 for key in keys)
+                                and delta["cached_input_tokens"] <= delta["input_tokens"]
+                                and delta["input_tokens"] + delta["output_tokens"] == total):
+                            breakdown = (delta["input_tokens"] - delta["cached_input_tokens"],
+                                         delta["output_tokens"], delta["cached_input_tokens"],
+                                         delta["cache_write_input_tokens"])
                         records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
-                                        total - previous_total, cwd, breakdown))
-                        previous_total, previous = total, usage_now
-                    if payload.get("rate_limits") and moment:
-                        limits = payload["rate_limits"]
-                        if isinstance(limits, dict):
-                            last_limits = (moment.timestamp(), {
-                                slot: {k: private_text(part.get(k)) for k in ("window_minutes", "resets_at", "used_percent")}
-                                for slot in ("primary", "secondary")
-                                if isinstance((part := limits.get(slot)), dict)})
-                except (TypeError, ValueError, AttributeError):
-                    continue
+                                        total, cwd, breakdown))
+                        previous_total, previous = counts["total_tokens"], counts
+                limits = payload.get("rate_limits")
+                if isinstance(limits, dict) and moment:
+                    windows = {
+                        slot: {key: private_text(part.get(key)) for key in ("window_minutes", "resets_at", "used_percent")}
+                        for slot in ("primary", "secondary")
+                        if isinstance((part := limits.get(slot)), dict)
+                    }
+                    if windows and (last_limits is None or moment.timestamp() >= last_limits[0]):
+                        last_limits = (moment.timestamp(), windows)
+            if malformed and not records and not last_limits:
+                return None
             mark_log(handle, path, (records, last_limits, account, session_id, model, cwd,
                                     previous_total, previous))
     except OSError:
@@ -1594,7 +1860,10 @@ def codex_profiles() -> list[dict]:
     """Perfiles de Codex: ~/.codex y ~/.codex-<nombre> (CODEX_HOME), uno por cuenta."""
     folders = [CODEX_DIR, HOME / ".codex"] + [Path(p) for p in sorted(glob.glob(str(HOME / ".codex[-_.]*"))) if os.path.isdir(p)]
     profiles, seen = [], set()
+    detached = unlinked_profiles()
     for folder in folders:
+        if not local_source(folder) or not profile_linked("codex", folder, detached):
+            continue
         if folder.resolve() in seen or not folder.exists():
             continue
         seen.add(folder.resolve())
@@ -1603,7 +1872,9 @@ def codex_profiles() -> list[dict]:
         info = {"dir": folder, "account": None, "email": None, "plan": None,
                 "label": profile_label(folder, "codex")}
         try:
-            tokens = json.loads((folder / "auth.json").read_text(encoding="utf-8")).get("tokens") or {}
+            file = folder / "auth.json"
+            tokens = (json.loads(file.read_text(encoding="utf-8")).get("tokens") or {}
+                      if local_source(file, root=folder) else {})
             claims = jwt_claims(tokens.get("id_token") or "")
             auth = claims.get("https://api.openai.com/auth") or {}
             info.update(account=tokens.get("account_id") or auth.get("chatgpt_account_id"),
@@ -1643,7 +1914,10 @@ def codex_live_limits(force: bool) -> dict:
         return _codex_live_cache["value"]
     def query(profile):
         try:
-            tokens = json.loads((profile["dir"] / "auth.json").read_text(encoding="utf-8")).get("tokens") or {}
+            file = profile["dir"] / "auth.json"
+            if not local_source(file, root=profile["dir"]):
+                return None
+            tokens = json.loads(file.read_text(encoding="utf-8")).get("tokens") or {}
         except (OSError, ValueError):
             return None
         token, account = tokens.get("access_token"), tokens.get("account_id") or profile["account"]
@@ -1659,7 +1933,7 @@ def codex_live_limits(force: bool) -> dict:
             "Authorization": f"Bearer {token}", "ChatGPT-Account-Id": account,
             "Accept": "application/json", "User-Agent": USER_AGENT})
         try:
-            with urllib.request.urlopen(request, timeout=5) as response:
+            with open_provider_request(request) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ValueError):
             return None
@@ -1701,25 +1975,35 @@ def codex_data(live=None):
     key = (profiles, sessions, images, account_aliases())
     records, accounts, labels, newest = _codex_memo.get(
         key, lambda: codex_history(profiles, sessions, images))
+    if codex_files.has_failures(path for _, paths in sessions for path, _ in paths):
+        _codex_memo.key = None
     tiles = codex_tiles(profiles, labels, newest, live.result() if hasattr(live, "result") else live)
     return records, tiles, accounts
 
 
 def codex_history(profiles, files, image_files):
     names = {p["account"]: p for p in profiles if p["account"]}
-    sessions, newest = {}, {}
+    sessions, newest, copies = {}, {}, {}
     for default_account, paths in files:
         for path, stamp in paths:
             parsed = codex_files.get(path, stamp)
             if not parsed:
                 continue
             records, limits, account, session_id = parsed
-            account = account or default_account
-            # La misma sesión en dos sitios (dos perfiles, o activa y archivada) cuenta una vez: la más completa.
-            known = sessions.get(session_id)
-            if not known or sum(r[4] for r in records) >= sum(r[4] for r in known[0]):
-                sessions[session_id] = (records, account)
-            if limits and (account not in newest or limits[0] > newest[account][0]):
+            # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
+            score = (sum(row[4] for row in records), sum(row[6] is not None for row in records),
+                     len(records), account is not None, stamp[0] if stamp else 0, str(path))
+            copies.setdefault(session_id, []).append((score, records, limits, account, default_account))
+
+    for session_id, variants in copies.items():
+        _, records, _, _, _ = max(variants, key=lambda variant: variant[0])
+        owners = {v[3] for v in variants if v[3]} or {v[4] for v in variants if v[4]}
+        # Si las copias discrepan en su propietario no atribuimos sus tokens a otro perfil.
+        account = next(iter(owners)) if len(owners) == 1 else None
+        sessions[session_id] = (records, account)
+        for _, _, limits, explicit, default in variants:
+            if limits and (explicit or default) == account and (
+                    account not in newest or limits[0] > newest[account][0]):
                 newest[account] = limits
     accounts = {a for _, a in sessions.values()} | set(names)
     several = len([a for a in accounts if a]) > 1
@@ -1754,7 +2038,7 @@ def codex_history(profiles, files, image_files):
                                                  "today": 0, "days30": 0, "total": 0,
                                                  "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                                  "first": day, "last": day, "models": {}})
-            add_cost(entry, day, cutoff, today, cost)
+            add_cost(entry, day, cutoff, today, cost, tokens)
             entry["total"] += tokens
             entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
             entry["models"][model] = entry["models"].get(model, 0) + tokens
@@ -1772,7 +2056,7 @@ def codex_history(profiles, files, image_files):
     accounts_out = []
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
-        accounts_out.append(dict(entry, models=[{"model": m, "tokens": t} for m, t in top]))
+        accounts_out.append(dict(finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return out, accounts_out, labels, newest
 
 
@@ -1966,7 +2250,7 @@ def read_antigravity_rows(connection, path):
                 kv = pb_fields(pair)
                 if pb_first(kv, 1) == b"last_step_index":
                     text = pb_text(kv, 2)
-                    step_index = int(text) if text.isdigit() else None
+                    step_index = int(text) if text.isascii() and text.isdigit() and len(text) <= 12 else None
             # Sin hora propia se hereda la de la generación anterior (van en orden); se resuelve al final.
             records.append([step_moment(step_index), family_of(model or display, "gemini"), model, display,
                             tokens, private_text(workspace), breakdown])
@@ -1978,7 +2262,7 @@ def read_antigravity_rows(connection, path):
         record[0] = local_day(record[0])
     records = [tuple(r) for r in records]
     keep_recent(_ag_steps, path, (inode, last, media), 256)
-    media = [(day or fallback_day, kind, model) for _, day, kind, model in media]
+    media = [(day, kind, model) for _, day, kind, model in media]
     return {"tokens": records, "media": media}
 
 
@@ -1989,9 +2273,10 @@ _antigravity_memo = LastResult()
 
 
 def antigravity_data():
-    files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db"))
+    files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db")
+                  if safe_sqlite_source(item[0], root=base))
     result = _antigravity_memo.get(files, lambda: antigravity_summary(*antigravity_raw(files)))
-    if any(antigravity_files.entries.get(path, (None,))[0] != stamp for path, stamp in files):
+    if antigravity_files.has_failures(path for path, _ in files):
         _antigravity_memo.key = None  # reintentar las bases bloqueadas en la siguiente lectura
     return result
 
@@ -2015,13 +2300,16 @@ def media_summary(media: list) -> dict:
     for kind in ("image", "video"):
         items = [m for m in media if m[1] == kind]
         models, months = {}, {}
+        days = [day for day, _, _ in items if day]
         for day, _, model in items:
             name = pretty_model(model) if model else "Modelo sin nombre"
             models[name] = models.get(name, 0) + 1
-            months[day[:7]] = months.get(day[:7], 0) + 1
-        out[kind] = {"total": len(items), "today": sum(1 for m in items if m[0] == today),
-                     "days30": sum(1 for m in items if m[0] >= cutoff),
-                     "last": max((m[0] for m in items), default=None),
+            if day:
+                months[day[:7]] = months.get(day[:7], 0) + 1
+        out[kind] = {"total": len(items), "today": sum(day == today for day in days),
+                     "days30": sum(cutoff <= day <= today for day in days),
+                     "unknownDate": len(items) - len(days),
+                     "last": max(days, default=None),
                      "models": sorted(({"name": k, "count": v} for k, v in models.items()), key=lambda x: -x["count"]),
                      "months": months}
     return out
@@ -2049,7 +2337,14 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     seen: dict[str, dict[str, int]] = {}
     # Decisión del proyecto: de Antigravity solo se cuentan los modelos de Google. Claude y GPT
     # usados dentro de Antigravity se descartan a propósito (no aparecen en ningún otro sitio).
-    raw = [r for r in raw if google_model(r[2], r[3])]
+    excluded = collections.Counter()
+    confirmed = []
+    for row in raw:
+        if google_model(row[2], row[3]):
+            confirmed.append(row)
+        elif row[1] in ("anthropic", "openai"):
+            excluded[row[1]] += row[4]
+    raw = confirmed
     for _, _, model, display, tokens, _, _ in raw:
         if model and display:
             base = re.sub(r"\s*\(.*\)$", "", display)
@@ -2058,6 +2353,7 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
     records, models, months = [], {}, {}
+    cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
     first = None
     for day, family, model, display, tokens, workspace, breakdown in raw:
         match = re.match(r"^(.*?)\s*\((.*)\)$", display)
@@ -2072,18 +2368,23 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
                                          "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                          "first": day, "last": day})
         cost = cost_of(base, breakdown) if rates_for(base) else cost_of(model, breakdown)
-        add_cost(entry, day, cutoff, today, cost)
+        add_cost(entry, day or "", cutoff, today, cost, tokens)
+        add_cost(cost_total, day or "", cutoff, today, cost, tokens)
         entry["ids"].add(model or "?")
         if effort:
             entry["efforts"][effort] = entry["efforts"].get(effort, 0) + tokens
         entry["total"] += tokens
-        entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
+        if not day:
+            entry["unknownDateTokens"] = entry.get("unknownDateTokens", 0) + tokens
+            continue
+        entry["first"] = min(entry["first"] or day, day)
+        entry["last"] = max(entry["last"] or day, day)
         month = months.setdefault(day[:7], {"month": day[:7], "total": 0, "cost": 0.0, "groups": {}})
         month["total"] += tokens
-        month["cost"] += cost or 0.0
+        add_cost(month, day, cutoff, today, cost, tokens)
         month["groups"][group] = month["groups"].get(group, 0) + tokens
         first = min(first or day, day)
-        if day >= cutoff:
+        if cutoff <= day <= today:
             entry["days30"] += tokens
         records.append((day, family, "Antigravity", base, tokens, workspace, cost,
                         # Con un id opaco («MODEL_PLACEHOLDER_…») el nombre visible dice si es Flash o Pro.
@@ -2093,11 +2394,14 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     summary = {
         "since": first,
         "total": sum(m["total"] for m in models.values()),
-        "cost": sum(m["cost"] for m in models.values()),
-        "models": [dict(m, ids=sorted(m["ids"]),
-                        efforts=[e for e, _ in sorted(m["efforts"].items(), key=lambda kv: -kv[1])])
-                   for m in sorted(models.values(), key=lambda m: -m["total"])],
-        "months": [months[k] for k in sorted(months)],
+        "unknownDateTokens": sum(m.get("unknownDateTokens", 0) for m in models.values()),
+        "excludedOtherFamilies": dict(excluded),
+        **finalize_cost(cost_total),
+        "models": [finalize_cost(dict(
+            m, ids=sorted(m["ids"]),
+            efforts=[e for e, _ in sorted(m["efforts"].items(), key=lambda kv: -kv[1])],
+        )) for m in sorted(models.values(), key=lambda m: -m["total"])],
+        "months": [finalize_cost(months[k]) for k in sorted(months)],
         "media": media_summary(media),
     }
     return records, summary
@@ -2205,7 +2509,7 @@ def log_time(line: str) -> str | None:
     return f"{line[0:4]}-{line[4:6]}-{line[6:8]}T{line[9:11]}:{line[11:13]}:{line[13:15]}"
 
 
-def parse_gemini_app_log(path: str) -> dict:
+def parse_gemini_app_log(path: str) -> dict | None:
     events: dict = {"video": [], "music": [], "quota": []}
     pending_quota = None
     try:
@@ -2233,7 +2537,7 @@ def parse_gemini_app_log(path: str) -> dict:
                     elif line.rstrip().endswith("CheckModeFeatureQuota:"):
                         pending_quota = {"when": when, "text": ""}
     except OSError:
-        pass
+        return None
     return events
 
 
@@ -2244,7 +2548,7 @@ def gemini_app_images() -> dict[str, str]:
     """Imágenes generadas que la app ha descargado: id → día (de su caché de red)."""
     found: dict[str, str] = {}
     database = GEMINI_APP_CACHE / "Cache.db"
-    if not database.exists():
+    if not safe_sqlite_source(database, root=GEMINI_APP_CACHE):
         return found
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     try:
@@ -2263,18 +2567,40 @@ def gemini_app_images() -> dict[str, str]:
 _gemini_images = LastResult()
 
 
+def gemini_image_reference(image_id):
+    """Deduplica sin almacenar el identificador original de una imagen."""
+    if re.fullmatch(r"h1:[0-9a-f]{64}", image_id):
+        return image_id
+    return "h1:" + hashlib.sha256(image_id.encode()).hexdigest()
+
+
+def gemini_image_history(values):
+    """Migra claves antiguas sin volver a contar el mismo registro."""
+    result = {}
+    if isinstance(values, dict):
+        for image_id, day in values.items():
+            if isinstance(image_id, str) and isinstance(day, str):
+                key = gemini_image_reference(image_id)
+                result[key] = min(result.get(key, day), day)
+    return result
+
+
 def gemini_app_data() -> tuple[list, dict | None]:
     """Tarjeta y resumen de la app de Gemini: imágenes, vídeos, música y límites."""
     if SYSTEM != "Darwin" or not GEMINI_APP_CACHE.exists():
         return [], None
-    state = load_state()
-    memory = state.setdefault("geminiApp", {})
-    for kind in ("image", "video", "music"):
-        memory.setdefault(kind, {})
-    changed = False
+    previous = load_state().get("geminiApp")
+    previous = previous if isinstance(previous, dict) else {}
+    memory = {kind: dict(previous[kind]) if isinstance(previous.get(kind), dict) else {}
+              for kind in ("image", "video", "music")}
+    image_keys = gemini_image_history(memory["image"])
+    changed = image_keys != memory["image"]
+    memory["image"] = image_keys
     quota = []
     counts = collections.Counter()
-    for path in sorted(glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))):
+    paths = sorted(path for path in glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))
+                   if local_source(path, root=GEMINI_APP_CACHE))
+    for path in paths:
         events = gemini_app_logs.get(path) or {}
         for kind in ("video", "music"):
             for when in events.get(kind, []):
@@ -2285,14 +2611,28 @@ def gemini_app_data() -> tuple[list, dict | None]:
                     memory[kind][key] = when[:10]
                     changed = True
         quota += events.get("quota", [])
+    gemini_app_logs.has_failures(paths)
     stamp = file_stamp(GEMINI_APP_CACHE / "Cache.db")
     images = safe("imágenes de la app de Gemini", {}, _gemini_images.get, stamp, gemini_app_images)
     for image_id, day in images.items():
-        if image_id not in memory["image"]:
-            memory["image"][image_id] = day
+        key = gemini_image_reference(image_id)
+        if key not in memory["image"]:
+            memory["image"][key] = day
             changed = True
     if changed:
-        save_state("geminiApp", memory)
+        def merge_history(previous):
+            previous = previous if isinstance(previous, dict) else {}
+            merged = {}
+            for kind, events in memory.items():
+                current = previous.get(kind)
+                current = current if isinstance(current, dict) else {}
+                if kind == "image":
+                    merged[kind] = gemini_image_history({**current, **events})
+                else:
+                    merged[kind] = {**current, **events}
+            return merged
+        if update_state("geminiApp", merge_history) and not _state_read_only:
+            memory = load_state().get("geminiApp") or memory
 
     today = dt.date.today().isoformat()
     cutoff = period_start()
@@ -2319,62 +2659,74 @@ def gemini_app_data() -> tuple[list, dict | None]:
 # Gemini trae "tokens" y "model". Cuota: la misma consulta que usa TokenTracker
 # (loadCodeAssist + retrieveUserQuota) con la sesión de ~/.gemini/oauth_creds.json.
 
-def gemini_messages(path: str) -> list:
-    """Mensajes de una sesión de Gemini CLI, en formato .json o .jsonl."""
+def gemini_messages(path: str) -> list | None:
+    """Mensajes de una sesión; None indica que conviene volver a leer."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
-    if path.endswith(".json"):
-        try:
-            return (json.loads(text) or {}).get("messages") or []
-        except (ValueError, AttributeError):
-            return []
+        return None
+    if str(path).lower().endswith(".json"):
+        row = json_object(text)
+        messages = row.get("messages") if row is not None else None
+        return messages if isinstance(messages, list) else None
     messages = []
+    malformed = False
     for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
+        if not line.strip():
             continue
-        if not isinstance(row, dict):
+        row = json_object(line)
+        if row is None:
+            malformed = True
             continue
-        if isinstance((row.get("$set") or {}).get("messages"), list):
-            messages += row["$set"]["messages"]
+        patch = row.get("$set")
+        if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
+            messages += patch["messages"]
         elif row.get("type") and row.get("id"):
             messages.append(row)
-    return messages
+    return None if malformed and not messages else messages
 
 
 def gemini_project(path: str) -> str:
     """~/.gemini/tmp/<proyecto>/.project_root guarda la carpeta real del proyecto."""
     root = Path(path).parent.parent
     try:
-        return (root / ".project_root").read_text(encoding="utf-8").strip() or root.name
+        file = root / ".project_root"
+        safe = local_source(file, root=root)
+        return (file.read_text(encoding="utf-8").strip() or root.name) if safe else root.name
     except OSError:
         return root.name
 
 
 def parse_gemini_file(path: str):
+    messages = gemini_messages(path)
+    if messages is None:
+        return None
     seen = {}
-    project = private_text(gemini_project(path))
-    for message in gemini_messages(path):
+    malformed = False
+    project = safe_label(gemini_project(path))
+    for message in messages:
         if not isinstance(message, dict) or not isinstance(message.get("tokens"), dict):
             continue
-        tokens = message["tokens"]
-        parts = sum(int(tokens.get(k) or 0) for k in ("input", "output", "thoughts", "tool"))
-        total = max(int(tokens.get("total") or 0), parts)
+        counts = token_values(message["tokens"], ("input", "output", "thoughts", "tool", "total", "cached"))
         moment = parse_time(message.get("timestamp"))
-        if total <= 0 or not moment:
+        if counts is None or not moment:
+            malformed = True
             continue
-        model = private_text(message.get("model")) or "gemini"
-        cached = int(tokens.get("cached") or 0)
-        # «tool» es toolUsePromptTokenCount: tokens de entrada, no de salida (se cobraban de 4 a 8 veces más).
-        breakdown = (max(0, int(tokens.get("input") or 0) - cached) + int(tokens.get("tool") or 0),
-                     sum(int(tokens.get(k) or 0) for k in ("output", "thoughts")), cached, 0)
-        seen[private_text(message.get("id")) or f"{profile_key(path)}:{len(seen)}"] = (
-            local_day(moment), family_of(model, "gemini"), "Gemini CLI", model, total, project,
-            breakdown)
-    return seen
+        output = counts["output"] + counts["thoughts"]
+        # toolUsePromptTokenCount corresponde a la entrada.
+        input_tokens = counts["input"] + counts["tool"]
+        total = max(counts["total"], input_tokens + output)
+        if total <= 0:
+            continue
+        model = safe_label(message.get("model")) or "gemini"
+        breakdown = None
+        if total == input_tokens + output and counts["cached"] <= counts["input"]:
+            breakdown = (input_tokens - counts["cached"], output, counts["cached"], 0)
+        identifier = stable_event_id(message.get("id")) or f"{profile_key(path)}:{len(seen)}"
+        if identifier not in seen or seen[identifier][4] <= total:
+            seen[identifier] = (local_day(moment), family_of(model, "gemini"), "Gemini CLI", model,
+                                total, project, breakdown)
+    return None if malformed and not seen else seen
 
 
 gemini_files = FileCache(parse_gemini_file)
@@ -2382,9 +2734,10 @@ gemini_files = FileCache(parse_gemini_file)
 
 def gemini_profiles():
     yield GEMINI_DIR, "Gemini CLI"
+    detached = unlinked_profiles()
     for folder in sorted(HOME.glob(".chostoken-*")):
         label = profile_label(folder, "chostoken")
-        if label and (folder / ".gemini").is_dir():
+        if label and local_source(folder / ".gemini") and profile_linked("gemini", folder, detached) and (folder / ".gemini").is_dir():
             yield folder / ".gemini", "Gemini CLI · " + label.capitalize()
 
 
@@ -2399,20 +2752,30 @@ def gemini_cli_records(force=False) -> list:
         stamp, paths = _gemini_paths.get(root, (-301, []))
         if force or now - stamp >= 300:
             paths = [str(p) for p in (root / "tmp").glob("*/chats/session-*.json*")
-                     if p.suffix in (".json", ".jsonl")]
+                     if p.suffix in (".json", ".jsonl") and local_source(p, root=root)]
             _gemini_paths[root] = (now, paths)
-        files.extend((name, path, file_stamp(path)) for path in paths)
+        for path in paths:
+            if not local_source(path, root=root):
+                continue
+            project = Path(path).parent.parent / ".project_root"
+            project_stamp = file_stamp(project) if local_source(project, root=root) else None
+            files.append((name, path, file_stamp(path), project_stamp))
 
     def build():
         merged = {}
-        for name, path, stamp in files:
+        for name, path, stamp, project_stamp in files:
             if stamp:
-                for key, record in (gemini_files.get(path, stamp) or {}).items():
-                    merged[name, key] = record
+                for key, record in (gemini_files.get(path, (stamp, project_stamp)) or {}).items():
+                    identity = (name, key)
+                    if identity not in merged or merged[identity][4] <= record[4]:
+                        merged[identity] = record
         return [(day, family, name, model, total, project, cost_of(model, breakdown),
                  impact_of(family, model, breakdown, total))
                 for (name, _), (day, family, _, model, total, project, breakdown) in merged.items()]
-    return _gemini_memo.get(files, build)
+    result = _gemini_memo.get(files, build)
+    if gemini_files.has_failures(path for _, path, stamp, _ in files if stamp):
+        _gemini_memo.key = None
+    return result
 
 
 def gemini_cli_installed() -> str | None:
@@ -2466,7 +2829,7 @@ def google_post(url: str, body: bytes, headers: dict) -> tuple[int, dict]:
         return data if isinstance(data, dict) else {}
 
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_provider_request(request) as response:
             return response.status, as_dict(response.read())
     except urllib.error.HTTPError as error:
         try:
@@ -2507,6 +2870,8 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             "layout": "models"}
     login_hint = "Abre «gemini» en la terminal e inicia sesión con Google"
     try:
+        if not local_source(creds_file, root=creds_file.parent):
+            return [dict(tile, error=login_hint)]
         creds = json.loads(creds_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return [dict(tile, error=login_hint)]
@@ -2654,8 +3019,17 @@ def update_hidden_tiles(action: str, name: str | None = None) -> list[str]:
     return ordered
 
 
+def detached_tile(name, key):
+    provider, _, alias = key.partition("/")
+    service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}.get(provider)
+    if not service or not alias:
+        return False
+    prefixes = (f"{service} · {alias[:1].upper() + alias[1:]}", f"{service} · {alias.capitalize()}")
+    return any(name == p or name.startswith(p + " · ") for p in prefixes)
+
+
 def forget_profile_tiles(provider: str, alias: str):
-    """Elimina de la memoria local las tarjetas recordadas de un perfil secundario borrado."""
+    """Retira las tarjetas recordadas de un perfil secundario desvinculado."""
     global _tile_buffer, _tile_dirty
     service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}[provider]
     pretty = alias[:1].upper() + alias[1:]
@@ -2679,14 +3053,11 @@ def forget_profile_tiles(provider: str, alias: str):
                       and not any(h == p or h.startswith(p + " · ") for p in prefixes)]
     if len(cleaned_hidden) != len(hidden):
         save_state("hiddenTiles", sorted(cleaned_hidden))
-    if provider == "claude":
-        # Su historial de cuentas abiertas ya no sirve: el perfil se ha borrado (también si aún no se había cargado).
-        timeline = account_timeline([])
-        if timeline.pop(profile_key(HOME / (PROFILE_TYPES["claude"][1] + alias)), None) is not None:
-            save_state("claudeTimeline", timeline)
     _claude_tiles.update(at=0.0, key=None, value=None)
     _services_cache.update(at=0.0, names=[])
     _claude_cache.clear()
+    if provider == "claude":
+        _profile_info.clear()
     _codex_live_cache.update(at=0.0, value={}, profiles=None)
     _gemini_caches.clear()
     _gemini_paths.clear()
@@ -2694,6 +3065,7 @@ def forget_profile_tiles(provider: str, alias: str):
     _codex_memo.key = None
     _gemini_memo.key = None
     _summary_memo.key = None
+    _last_ingestion.pop({"claude": "Claude Code", "codex": "Codex", "gemini": "Gemini CLI"}[provider], None)
 
 
 def flush_tiles():
@@ -2748,8 +3120,14 @@ def _remember_tiles(tiles: list) -> list:
             out.append(stale)
         else:
             out.append(tile)
+    detached = unlinked_profiles()
     for key, entry in list(saved.items()):
         if key in present:
+            continue
+        name = (entry.get("tile") or {}).get("name") or key
+        if any(detached_tile(name, profile) for profile in detached):
+            del saved[key]
+            changed = True
             continue
         if now - entry.get("seenAt", 0) > KEEP_TILE_DAYS * 86400:
             del saved[key]
@@ -2892,12 +3270,26 @@ def safe(label: str, default, function, *args):
         return default
 
 
+_last_ingestion: dict = {}
+_FAILED_INGESTION = object()
+
+
 def collect(force: bool = False) -> dict:
     # Una sola carga: sin tabla de precios no hay que releerla (ni invalidar cachés) en cada lectura.
     if not PRICES.get("loaded"):
         load_prices()
     with _lock:
         check_zone()
+        data_warnings = []
+
+        def read_source(source, default, reader, *args):
+            value = safe(source, _FAILED_INGESTION, reader, *args)
+            if value is _FAILED_INGESTION:
+                data_warnings.append({"source": source, "message": "Lectura incompleta. Se conservan los datos disponibles."})
+                return _last_ingestion.get(source, default)
+            _last_ingestion[source] = value
+            return value
+
         profiles = safe("perfiles de Claude", [], claude_profiles)
         # Las consultas por red y a `agy` van en paralelo mientras se leen los registros.
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -2906,17 +3298,28 @@ def collect(force: bool = False) -> dict:
             agy_job = pool.submit(safe, "límites de Antigravity", [], antigravity_limits, force)
             gemini_job = pool.submit(safe, "límites de Gemini CLI", [], gemini_cli_limits, force)
             codex_live_job = pool.submit(safe, "límites de Codex en vivo", {}, codex_live_limits, force)
-            gemini_app_tiles, gemini_app = safe("app de Gemini", ([], None), gemini_app_data)
-            antigravity_records, antigravity = safe(
+            gemini_app_tiles, gemini_app = read_source("Gemini", ([], None), gemini_app_data)
+            antigravity_records, antigravity = read_source(
                 "Antigravity", ([], {"models": [], "months": [], "total": 0, "cost": 0, "media": {}}),
                 antigravity_data)
-            gemini_records = safe("tokens de Gemini CLI", [], gemini_cli_records, force)
-            codex_records, codex_tiles, codex_accounts = safe(
+            gemini_records = read_source("Gemini CLI", [], gemini_cli_records, force)
+            codex_records, codex_tiles, codex_accounts = read_source(
                 "Codex", ([], [], []), codex_data, codex_live_job)
             # Los límites de Claude traen el email de cada cuenta: hacen falta para nombrar sus tokens.
             claude_tiles = claude_job.result() if claude_job else []
             agy_tiles, gemini_tiles = agy_job.result(), gemini_job.result()
-        records, claude_accounts = safe("tokens de Claude", ([], []), claude_records, profiles)
+        records, claude_accounts = read_source("Claude Code", ([], []), claude_records, profiles)
+        for source, caches in (
+            ("Claude Code", (claude_files, desktop_files)), ("Codex", (codex_files,)),
+            ("Antigravity", (antigravity_files,)), ("Gemini CLI", (gemini_files,)),
+            ("Gemini", (gemini_app_logs,)),
+        ):
+            if any(cache.has_failures() for cache in caches) and not any(w["source"] == source for w in data_warnings):
+                data_warnings.append({"source": source, "message": "Algunos archivos no se pudieron leer. Se conserva la última lectura disponible."})
+        if antigravity.get("unknownDateTokens"):
+            data_warnings.append({"source": "Antigravity", "message": "El consumo sin fecha se conserva en el histórico, fuera de Hoy y 30 días."})
+        if antigravity.get("excludedOtherFamilies"):
+            data_warnings.append({"source": "Antigravity", "message": "El uso de Claude y GPT en Antigravity se indica aparte para no sumar duplicados sin verificar."})
         tiles = list(claude_tiles) + codex_tiles + agy_tiles + gemini_tiles
         ready_profiles, waiting_profiles = safe("perfiles locales", ([], []), _scan_profiles)
         safe("previsión de cuotas", None, forecast_windows, tiles)
@@ -2930,6 +3333,7 @@ def collect(force: bool = False) -> dict:
             **summary,
             "antigravity": antigravity,
             "geminiApp": gemini_app,
+            "dataWarnings": data_warnings,
             "platform": SYSTEM,
             "claudeAccounts": [dict(a, service="Claude", account=bool(a["account"])) for a in claude_accounts],
             "codexAccounts": [dict(a, account=bool(a["account"])) for a in codex_accounts],
@@ -2953,21 +3357,20 @@ def usage_summary(sources):
     tools: dict[str, dict] = {}
     projects: dict[str, dict] = {}
     cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
-    cost_by_day: dict[str, float] = {}
+    day_costs: dict[str, dict] = {}
     impact_total = {"wh30": 0.0, "whToday": 0.0, "waterDirectMl30": 0.0, "waterDirectMlToday": 0.0,
                     "waterTotalMl30": 0.0, "waterTotalMlToday": 0.0}
     impact_by_day: dict[str, dict[str, float]] = {}
     impact_by_family: dict[str, dict] = {}
-    unpriced_tokens = 0
     activity = set()
     # 1.º Agrupa las filas iguales (día, familia, herramienta, modelo, carpeta). Hay decenas de miles
     # de registros, pero pocos grupos: el trabajo caro de abajo se hace una vez por grupo.
     groups: dict[tuple, list] = {}
     for row in chain.from_iterable(sources):
         day = row[0]
-        activity.add(day)
-        if day > today:
+        if not day or day > today:
             continue  # el gráfico admite todo el historial; los totales siguen siendo de 30 días
+        activity.add(day)
         family, model, tokens, cost = row[1], row[3], row[4], row[6]
         impact = row[7] if len(row) > 7 and row[7] is not None else impact_of(family, model, None, tokens)
         key = (day, family, row[2], model, row[5])
@@ -2986,17 +3389,17 @@ def usage_summary(sources):
         group[6] += impact[1]
         group[7] += impact[2]
 
-    def add_group_cost(entry, day, priced, cost, unpriced):
+    def add_group_cost(entry, day, priced, cost, tokens, missing, unpriced):
         if unpriced:
-            entry["unpriced"] = True
+            add_cost(entry, day, cutoff, today, None, missing)
         if priced:
-            add_cost(entry, day, cutoff, today, cost)
+            add_cost(entry, day, cutoff, today, cost, tokens - missing)
 
     folders: dict[str, tuple] = {}
     for (day, family, tool, model, folder), group in groups.items():
         tokens, cost, priced, missing, unpriced, wh, water_direct, water_total = group
         # Series por día: todo el historial (el panel elige 7, 30, 90 días o todo).
-        cost_by_day[day] = cost_by_day.get(day, 0.0) + cost
+        add_group_cost(day_costs.setdefault(day, {"cost": 0.0}), day, priced, cost, tokens, missing, unpriced)
         day_imp = impact_by_day.setdefault(day, {"wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0})
         day_imp["wh"] += wh
         day_imp["waterDirectMl"] += water_direct
@@ -3016,8 +3419,7 @@ def usage_summary(sources):
         if day < cutoff:
             continue
         # A partir de aquí, solo los últimos 30 días: totales, tablas y proyectos.
-        unpriced_tokens += missing
-        add_group_cost(cost_total, day, priced, cost, unpriced)
+        add_group_cost(cost_total, day, priced, cost, tokens, missing, unpriced)
         impact_total["wh30"] += wh
         impact_total["waterDirectMl30"] += water_direct
         impact_total["waterTotalMl30"] += water_total
@@ -3038,7 +3440,7 @@ def usage_summary(sources):
                               "tools": {}, "models": {}, "last": day,
                               "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
         project = projects[pkey]
-        add_group_cost(project, day, priced, cost, unpriced)
+        add_group_cost(project, day, priced, cost, tokens, missing, unpriced)
         project["tokens"] += tokens
         project["tools"][tool] = project["tools"].get(tool, 0) + tokens
         project["models"][model] = project["models"].get(model, 0) + tokens
@@ -3052,7 +3454,7 @@ def usage_summary(sources):
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                            "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0}
         entry = models[key]
-        add_group_cost(entry, day, priced, cost, unpriced)
+        add_group_cost(entry, day, priced, cost, tokens, missing, unpriced)
         entry["tokens"] += tokens
         entry["wh"] += wh
         entry["waterDirectMl"] += water_direct
@@ -3061,7 +3463,7 @@ def usage_summary(sources):
             tools[tool] = {"tool": tool, "tokens": 0, "today": 0, "days": set(),
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
         tool_entry = tools[tool]
-        add_group_cost(tool_entry, day, priced, cost, unpriced)
+        add_group_cost(tool_entry, day, priced, cost, tokens, missing, unpriced)
         tool_entry["tokens"] += tokens
         tool_entry["days"].add(day)
         if day == today:
@@ -3080,6 +3482,9 @@ def usage_summary(sources):
     for item in projects.values():
         if repeated[item["name"]] > 1:
             item["name"] = item["name"] + " · " + (os.path.basename(os.path.dirname(item["path"])) or "raíz")
+    for entry in chain(models.values(), tools.values(), projects.values(), day_costs.values(),
+                       (cost_total,)):
+        finalize_cost(entry)
     return {
         "spend": {
             "providers": [{"provider": f, "label": LABELS.get(f, f.title()), "tokens": t}
@@ -3088,30 +3493,28 @@ def usage_summary(sources):
                      for d, fams in sorted(by_day.items())],
         },
         "models": sorted(models.values(), key=lambda m: -m["tokens"])[:8],
-        "tools": [{"tool": t["tool"], "tokens": t["tokens"], "today": t["today"],
-                   "activeDays": len(t["days"]), "cost30": t["cost30"], "costToday": t["costToday"]}
+        "tools": [dict({k: v for k, v in t.items() if k != "days"}, activeDays=len(t["days"]))
                   for t in sorted(tools.values(), key=lambda t: -t["tokens"])],
         "cost": {"cost30": cost_total["cost30"], "today": cost_total["costToday"],
-                 "byDay": cost_by_day, "unpricedTokens": unpriced_tokens,
+                 "byDay": {day: entry["cost"] for day, entry in day_costs.items()},
+                 "coverageByDay": {day: {k: entry[k] for k in ("pricedTokens", "unpricedTokens")}
+                                   for day, entry in day_costs.items()},
+                 "pricedTokens": cost_total["pricedTokens30"],
+                 "unpricedTokens": cost_total["unpricedTokens30"],
+                 "pricedTokensToday": cost_total["pricedTokensToday"],
+                 "unpricedTokensToday": cost_total["unpricedTokensToday"],
                  "usdEur": PRICES["usd_eur"], "pricesDate": PRICES["date"], "fxDate": PRICES["fx_date"]},
         "impact": {
-            **{k: round(v, 3) for k, v in impact_total.items()},
-            "byDay": {d: {k: round(v, 3) for k, v in vals.items()} for d, vals in sorted(impact_by_day.items())},
+            **impact_total,
+            "byDay": dict(sorted(impact_by_day.items())),
             "byFamily": [
-                {
-                    "family": item["family"], "label": item["label"], "tokens": item["tokens"],
-                    "wh": round(item["wh"], 3),
-                    "waterDirectMl": round(item["waterDirectMl"], 3),
-                    "waterTotalMl": round(item["waterTotalMl"], 3),
-                    "byDay": {d: [vals[0], round(vals[1], 3), round(vals[2], 3), round(vals[3], 3)]
-                              for d, vals in sorted(item["byDay"].items())},
-                }
-                for item in sorted(impact_by_family.values(), key=lambda x: -x["wh"]) if item["byDay"]
+                dict(item, byDay=dict(sorted(item["byDay"].items())))
+                for item in sorted(impact_by_family.values(), key=lambda x: -x["wh"]) if item["tokens"] > 0
             ],
             "reference": IMPACT_REFERENCE,
         },
         "streak": streak,
-        "projects": [dict(p, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
+        "projects": [dict({k: v for k, v in p.items() if k != "path"}, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
                                           key=lambda x: -x["tokens"]),
                           models=[m for m, _ in sorted(p["models"].items(), key=lambda kv: -kv[1])[:3]])
                      for p in sorted(projects.values(), key=lambda p: -p["tokens"])[:12]],
@@ -3126,6 +3529,14 @@ _inflight = None
 _pending_force = False
 _forcing = False
 _stopping = threading.Event()
+_last_refresh_failed = False
+_FAILED_REFRESH = object()
+
+
+def refresh_failed():
+    """Hay una lectura anterior visible, pero el último intento terminado falló."""
+    with _refresh_lock:
+        return bool(_last_refresh_failed and _inflight is None and SNAPSHOT["body"] is not None)
 
 
 def refresh(force: bool = False):
@@ -3143,9 +3554,11 @@ def refresh(force: bool = False):
                         "stale": bool(provider.get("stale") or provider.get("cachedAt")),
                         "cachedAt": provider.get("cachedAt"),
                         "remaining": max(0, min(100, 100 - max(used)))})
-    body = json.dumps(data, separators=(",", ":")).encode()
-    SNAPSHOT.update(body=body, bar=json.dumps(bar, separators=(",", ":")).encode(), at=time.monotonic())
-    save_disk_cache(defer=True)
+    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
+    with _refresh_lock:
+        SNAPSHOT.update(body=body, bar=bar_body, at=time.monotonic())
+    safe("caché de historial", None, lambda: save_disk_cache(defer=True))
 
 
 def refresh_in_background(force=False):
@@ -3162,13 +3575,14 @@ def refresh_in_background(force=False):
         _inflight, _forcing = done, force
 
     def run():
-        global _inflight, _forcing, _pending_force
+        global _inflight, _forcing, _pending_force, _last_refresh_failed
         while True:
-            safe("refresco", None, refresh, _forcing)
+            result = safe("refresco", _FAILED_REFRESH, refresh, _forcing)
             with _refresh_lock:
                 if _pending_force:
                     _pending_force, _forcing = False, True
                     continue
+                _last_refresh_failed = result is _FAILED_REFRESH
                 _inflight, _forcing = None, False
                 done.set()
                 return
@@ -3228,23 +3642,25 @@ def find_profile_cli(provider: str) -> str | None:
 def _profile_ready(provider: str, folder: Path) -> bool:
     _, _, _, config = PROFILE_TYPES[provider]
     try:
-        content = json.loads((folder / config).read_text(encoding="utf-8"))
+        file = folder / config
+        content = json.loads(file.read_text(encoding="utf-8")) if local_source(file, root=folder) else {}
         key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
         if bool(content.get(key)):
             return True
     except (OSError, ValueError, AttributeError):
         pass
-    if provider == "claude" and (folder / ".credentials.json").exists():
+    if provider == "claude" and local_source(folder / ".credentials.json", root=folder):
         return True
     return False
 
 
 def _scan_profiles():
     ready_list, pending_list = [], []
+    detached = unlinked_profiles()
     for provider, (_, prefix, _, _) in PROFILE_TYPES.items():
         for folder in sorted(HOME.glob(prefix + "*")):
             alias = folder.name[len(prefix):]
-            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink():
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or not local_source(folder) or not profile_linked(provider, folder, detached):
                 continue
             item = {"provider": provider, "alias": alias}
             if _profile_ready(provider, folder):
@@ -3262,57 +3678,111 @@ def pending_profiles():
     return _scan_profiles()[1]
 
 
+class ProfileActionError(Exception):
+    """Fallo esperado del asistente, sin incluir rutas ni texto externo."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+_profile_lock = threading.Lock()
+
+
+def unlinked_profiles():
+    items = load_state().get("unlinkedProfiles")
+    return set(i for i in items if isinstance(i, str)) if isinstance(items, list) else set()
+
+
+def profile_linked(provider, folder, detached):
+    _, prefix, _, _ = PROFILE_TYPES[provider]
+    # También excluye la misma carpeta si el proveedor la abre por otra ruta.
+    for path in (folder.absolute(), folder.resolve()):
+        if path.parent == HOME.resolve() and path.name.lower().startswith(prefix):
+            if f"{provider}/{path.name[len(prefix):].lower()}" in detached:
+                return False
+    return True
+
+
+def unlinked_cache_path(path, detached):
+    if not detached:
+        return False
+    path = Path(path)
+    try:
+        relative = path.absolute().relative_to(HOME.absolute())
+    except ValueError:
+        return False
+    if not relative.parts:
+        return False
+    folder = relative.parts[0].lower()
+    return any(folder.startswith(prefix) and f"{provider}/{folder[len(prefix):]}" in detached
+               for provider, (_, prefix, _, _) in PROFILE_TYPES.items())
+
+
+def set_profile_linked(provider, alias, linked):
+    key = f"{provider}/{alias}"
+
+    def transform(previous):
+        current = set(item for item in previous if isinstance(item, str)) if isinstance(previous, list) else set()
+        if linked:
+            current.discard(key)
+        else:
+            current.add(key)
+        return sorted(current)
+
+    with _profile_lock:
+        if not update_state("unlinkedProfiles", transform):
+            raise ProfileActionError(503, "No se pudo guardar el cambio. El perfil no se ha modificado.")
+
+
 def start_profile(provider, alias, mode="login"):
-    """Solo acepta las tres herramientas conocidas y un nombre de carpeta sin metacaracteres."""
+    """Gestiona solo perfiles secundarios, sin borrar archivos o historiales del proveedor."""
     if not isinstance(provider, str) or provider not in PROFILE_TYPES or not isinstance(alias, str) or not re.fullmatch(
             "[a-z0-9][a-z0-9_-]{0,23}", alias):
         raise ValueError
     variable, prefix, command, _ = PROFILE_TYPES[provider]
     folder = HOME / (prefix + alias)
-    if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
+    mode = {"unlink": "remove", "discard": "delete"}.get(mode, mode) if isinstance(mode, str) else mode
+    if mode not in ("login", "use", "delete", "remove") or (os.path.lexists(folder) and not local_source(folder)):
         raise ValueError
-    if mode == "delete":
-        if not folder.exists():
-            return "No había ningún perfil pendiente con ese nombre."
-        if _profile_ready(provider, folder):
-            return "Solo se pueden descartar perfiles sin sesión iniciada."
-        shutil.rmtree(folder)
-        return "Perfil pendiente descartado. Ya puedes volver a intentarlo."
-    if mode == "remove":
-        if folder.exists():
-            shutil.rmtree(folder)
-        (DATA / f"conectar-{provider}-{alias}.command").unlink(missing_ok=True)
-        if provider == "claude" and SYSTEM == "Darwin":
-            # En Mac la sesión de ese perfil vive en el Llavero, no en su carpeta: si se queda, la cuenta
-            # borrada seguiría leyéndose (y renovándose). Se borra solo la entrada de esa carpeta.
-            service = "Claude Code-credentials-" + hashlib.sha256(str(folder).encode()).hexdigest()[:8]
-            try:
-                subprocess.run(["security", "delete-generic-password", "-s", service],
-                               capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
-            except (OSError, subprocess.SubprocessError):
-                pass
-        # Con el bloqueo de collect(): una lectura en curso no debe resucitar la tarjeta recién borrada.
-        with _lock:
-            forget_profile_tiles(provider, alias)
-        return "Perfil secundario eliminado. Ya no aparecerá en Resumen."
+    detached = not profile_linked(provider, folder, unlinked_profiles())
+    if mode in ("remove", "delete"):
+        if detached:
+            return "El perfil ya estaba desvinculado. Sus archivos siguen intactos."
+        if not folder.is_dir():
+            raise ProfileActionError(404, "No se encontró ese perfil secundario.")
+        if mode == "delete" and _profile_ready(provider, folder):
+            raise ProfileActionError(409, "Ese perfil ya tiene sesión. Usa «Desvincular».")
+        set_profile_linked(provider, alias, False)
+        forget_profile_tiles(provider, alias)
+        for cache in CACHES.values():
+            with cache.lock:
+                for path in list(cache.entries):
+                    if unlinked_cache_path(path, {f"{provider}/{alias}"}):
+                        del cache.entries[path]
+                        cache.dirty = True
+        return "Perfil desvinculado de ChosToken. No se ha borrado ningún archivo ni historial."
+    if detached and mode == "login" and _profile_ready(provider, folder):
+        set_profile_linked(provider, alias, True)
+        return "Perfil vuelto a vincular. ChosToken usará la sesión existente."
     if SYSTEM not in ("Windows", "Darwin"):
-        return "Copia el comando y ejecútalo en tu terminal."
+        raise ProfileActionError(501, "El asistente no abre la terminal en este sistema. Usa el comando manual.")
     created = False
     retrying = False
     cli = find_profile_cli(provider) if SYSTEM == "Windows" else None
     if mode == "use":
         if {"alias": alias, "provider": provider} not in configured_profiles():
-            raise ValueError
+            raise ProfileActionError(409, "El perfil no está vinculado o todavía no tiene una sesión.")
         if SYSTEM == "Windows" and not cli:
-            return PROFILE_INSTALL_HINTS[provider]
+            raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
         command = command.split()[0]
     else:
         if folder.exists():
             if _profile_ready(provider, folder):
-                return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
+                raise ProfileActionError(409, "Ese perfil ya existe. Comprueba la conexión o elige otro nombre.")
             retrying = True
         if SYSTEM == "Windows" and not cli:
-            return PROFILE_INSTALL_HINTS[provider]
+            raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
         if not folder.exists():
             folder.mkdir(mode=0o700)
             created = True
@@ -3332,11 +3802,16 @@ def start_profile(provider, alias, mode="login"):
                 env["PATH"] = cli_dir + os.pathsep + env.get("PATH", "")
             comspec = os.environ.get("COMSPEC") or "cmd.exe"
             subprocess.Popen([comspec, "/d", "/k", *command.split()], env=env, cwd=HOME,
-                             creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
     except (OSError, subprocess.SubprocessError):
         if created:
-            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                folder.rmdir()  # Solo si sigue vacía; jamás eliminar datos recién creados.
+            except OSError:
+                pass
         raise
+    if detached and mode == "login":
+        set_profile_linked(provider, alias, True)
     if mode == "use":
         return "Perfil abierto en la terminal."
     if retrying:
@@ -3361,8 +3836,8 @@ def exit_when_idle(server):
             return
 
 
-class LocalServer(ThreadingHTTPServer):
-    """En Windows, SO_REUSEADDR deja que otro programa se enganche al mismo puerto: se usa uso exclusivo."""
+class LocalHTTPServer(ThreadingHTTPServer):
+    """Capacidad de vida corta e independiente del puerto y de las credenciales de proveedores."""
     daemon_threads = True
     allow_reuse_address = SYSTEM != "Windows"
 
@@ -3370,6 +3845,14 @@ class LocalServer(ThreadingHTTPServer):
         if SYSTEM == "Windows" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def __init__(self, address, handler):
+        self.capability = secrets.token_hex(32)
+        super().__init__(address, handler)
+
+    @property
+    def launch_url(self):
+        return f"http://127.0.0.1:{self.server_port}/#{self.capability}"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -3386,21 +3869,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
         if _inflight is not None:
             self.send_header("X-ChosToken-Updating", "1")
+        if status == 200 and self.path.partition("?")[0] == "/api/usage" and refresh_failed():
+            self.send_header("X-ChosToken-Refresh-Failed", "1")
         try:
             self.end_headers()
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
-            pass  # la ventana se cerró o la barra agotó su espera: no es un error del motor
+            pass  # el panel se cerró o agotó su espera
 
-    def allowed(self, action=False):
+    def allowed(self, private=False):
         host = self.headers.get("Host")
         port = self.server.server_port
-        return (host in (f"127.0.0.1:{port}", f"localhost:{port}")
+        if not (host in (f"127.0.0.1:{port}", f"localhost:{port}")
                 and self.headers.get("Origin") in (None, "http://" + host)
-                and self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin")
-                and (not action or self.headers.get("X-ChosToken") == "1"))
+                and self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin")):
+            return False
+        if not private:
+            return True
+        cap = self.headers.get("X-ChosToken", "")
+        return (len(cap) == 64 and cap.isascii()
+                and secrets.compare_digest(cap, self.server.capability))
+
+    def error_message(self, status, message):
+        self.send(status, json.dumps({"message": message}).encode(), "application/json")
 
     def do_POST(self):
         if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/tiles") or not self.allowed(True):
@@ -3430,22 +3924,28 @@ class Handler(BaseHTTPRequestHandler):
                 hidden = update_hidden_tiles(payload.get("action", ""), payload.get("name"))
                 refresh_in_background()
                 return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
-            message = start_profile(payload["provider"], payload["alias"], payload.get("mode", "login"))
+            mode = payload.get("mode", "login")
+            with _lock:  # No mezclar una lectura de perfiles con un cambio de vínculo.
+                message = start_profile(payload["provider"], payload["alias"], mode)
+            if mode != "use":
+                refresh_in_background(force=True)
+        except ProfileActionError as error:
+            return self.error_message(error.status, str(error))
         except (ValueError, KeyError, TypeError):
-            return self.send(400, b"Solicitud no permitida", "text/plain")
+            return self.error_message(400, "Solicitud no permitida.")
         except (OSError, subprocess.SubprocessError):
             if self.path == "/api/tiles":
-                return self.send(503, b"Sin acceso al estado", "text/plain")
-            if isinstance(payload, dict) and payload.get("mode") in ("delete", "remove"):
-                message = "No se pudo borrar la carpeta del perfil. Ciérralo en la herramienta y vuelve a intentarlo."
-            else:
-                message = "No se pudo abrir la terminal. Copia el comando y ejecútalo manualmente."
+                return self.error_message(503, "Sin acceso al estado.")
+            return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
     def do_GET(self):
-        if not self.allowed():
-            return self.send(403, b"Acceso denegado", "text/plain")
-        route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+        try:
+            route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+        except ValueError:
+            return self.error_message(400, "Solicitud no permitida.")
+        if not self.allowed(route.startswith("/api/")):
+            return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         if route == "/api/currency":
             currency = load_state().get("currency")
             return self.send(200, json.dumps(currency if currency in ("EUR", "USD") else None).encode(),
@@ -3470,8 +3970,6 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             force = query.get("refresh") == ["1"]
             bar = query.get("bar") == ["1"]
-            if force and not self.allowed(True):
-                return self.send(403, b"Acceso denegado", "text/plain")
             first = SNAPSHOT["body"] is None
             done = _inflight
             if force or first or time.monotonic() - SNAPSHOT["at"] > 45:
@@ -3523,15 +4021,8 @@ def open_window(url: str):
     webbrowser.open(url)
 
 
-def is_our_panel(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(url + "api/ping", timeout=2) as response:
-            return response.read(64).strip() == b"chostoken"
-    except (OSError, ValueError):
-        return False
-
-
 def main():
+    global _state_read_only
     parser = argparse.ArgumentParser(description="Panel local de uso de IA")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--no-open", action="store_true", help="no abrir la ventana")
@@ -3541,36 +4032,37 @@ def main():
     args = parser.parse_args()
 
     if args.connect:
+        DATA.mkdir(parents=True, exist_ok=True)
         alias = input("Nombre corto para el perfil nuevo: ").strip().lower()
         try:
             print(start_profile(args.connect, alias))
+        except ProfileActionError as error:
+            print(error, file=sys.stderr)
+            return 1
         except ValueError:
             print("Usa de 1 a 24 letras sin acentos, números, guiones o guiones bajos.")
         except (OSError, subprocess.SubprocessError):
             print("No se pudo abrir la terminal. Usa la configuración manual de Cuentas.")
         return
     if args.json:
-        load_disk_cache()
-        load_prices()
-        refresh_prices_if_old()
-        print(json.dumps(collect(force=True), indent=2))
-        save_disk_cache()
+        _state_read_only = True
+        try:
+            load_disk_cache()
+            load_prices()
+            print(json.dumps(collect(force=True), indent=2))
+        finally:
+            _state_read_only = False
         return
 
+    DATA.mkdir(parents=True, exist_ok=True)
     server = None
     for port in range(args.port, args.port + 10):
-        url = f"http://127.0.0.1:{port}/"
         try:
-            server = LocalServer(("127.0.0.1", port), Handler)
-            url = f"http://127.0.0.1:{server.server_port}/"
+            server = LocalHTTPServer(("127.0.0.1", port), Handler)
             break
         except OSError:
-            if is_our_panel(url):  # ya está abierto: solo mostramos la ventana
-                print(f"ChosToken ya está en marcha: {url}", flush=True)
-                if not args.no_open:
-                    open_window(url)
-                return
-            # el puerto lo usa otro programa: probamos el siguiente
+            # No confiar en un servidor desconocido aunque ocupe el puerto del panel.
+            continue
     if server is None:
         print("No hay ningún puerto libre entre", args.port, "y", args.port + 9)
         return
@@ -3586,8 +4078,18 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     if args.parent_stdin:
         threading.Thread(target=watch_parent, daemon=True).start()
-    print(url if args.parent_stdin else f"ChosToken en {url}  (Ctrl+C para salir)", flush=True)
+    url = server.launch_url
+    if args.parent_stdin:
+        # Canal privado al lanzador nativo. Nunca enviar la capacidad a stderr.
+        print(url, flush=True)
+    elif args.no_open:
+        # Modo manual explícito: se entrega el acceso temporal solo en su terminal.
+        print(f"Acceso local temporal (no compartir): {url}  (Ctrl+C para salir)", flush=True)
+    else:
+        print(f"ChosToken en 127.0.0.1:{server.server_port}  (Ctrl+C para salir)", flush=True)
     load_disk_cache()
+    if load_state().get("knownAccounts"):
+        save_state("knownAccounts", {})  # Retira el índice histórico de IDs y nombres derivados.
     load_prices()
     refresh_in_background()
     # Precios y cambio del día en segundo plano; al llegar, se recalcula.
@@ -3613,4 +4115,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

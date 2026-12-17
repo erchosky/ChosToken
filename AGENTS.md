@@ -16,7 +16,9 @@ Este archivo es para quien programa.
    `security -i` por la entrada estándar, `.credentials.json` o `auth.json`), sin tocar nada más.
    Antes de pedir y antes de guardar se relee lo guardado: si la CLI ya renovó, manda lo suyo. Un
    refresh rechazado no se reintenta. Gemini se renueva **en memoria** y no se guarda.
-3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Las únicas
+3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Toda ruta `/api/*` exige la clave temporal de la instancia en la
+   cabecera `X-ChosToken`. El panel la recibe en el fragmento y la retira de la URL.
+   Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
    LiteLLM y al cambio de open.er-api.com.
@@ -103,7 +105,7 @@ consulta (`stale`).
 La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
-En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o descartar perfiles sin sesión iniciada (`mode="delete"`) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
+En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o desvincular perfiles secundarios sin borrar sus archivos (`mode="unlink"`, o `mode="discard"` si está pendiente) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
 El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas

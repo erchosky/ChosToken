@@ -7,7 +7,8 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import call, patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 import ai_usage as app
 
@@ -78,6 +79,51 @@ class Rendimiento(unittest.TestCase):
         self.assertFalse(cache.dirty)
         self.assertNotEqual(initial, app.CACHE_FILE.read_bytes())
 
+    def test_cache_local_invalida_se_ignora(self):
+        cache = app.FileCache(lambda _: "válido")
+        app.CACHE_FILE.parent.mkdir()
+        source = self.root / "ejemplo.jsonl"
+        source.touch()
+        stamp = app.file_stamp(source)
+        base = {"version": app.CACHE_VERSION, "zone": app._zone}
+        for payload in [
+            {"caches": ["formato inesperado"]},
+            {"caches": {"<lambda>": {str(source): (stamp,)}}},
+        ]:
+            app.CACHE_FILE.write_bytes(app.pickle.dumps({**base, **payload}))
+            app.load_disk_cache()
+            self.assertEqual(cache.entries, {})
+        data = {"caches": {"<lambda>": {str(source): (stamp, "contadores")}}}
+        app.CACHE_FILE.write_bytes(app.pickle.dumps({**base, **data}))
+        with patch.object(app, "MAX_PARSED_CACHE", 8):
+            app.load_disk_cache()
+        self.assertEqual(cache.entries, {})
+        app.load_disk_cache()
+        self.assertEqual(cache.entries[str(source)], (stamp, "contadores"))
+
+    def test_referencia_de_imagen_se_migra_sin_duplicar(self):
+        image_id = "identificador-de-prueba"
+        day = "2026-12-12"
+        app.save_state("geminiApp", {"image": {image_id: day}})
+        with patch.multiple(app, SYSTEM="Darwin", GEMINI_APP_CACHE=self.root, _gemini_images=app.LastResult()), \
+                patch.object(app, "gemini_app_images", return_value={image_id: day}):
+            _, summary = app.gemini_app_data()
+        self.assertEqual(summary["image"]["total"], 1)
+        keys = app.load_state()["geminiApp"]["image"]
+        self.assertNotIn(image_id, keys)
+        self.assertIn(app.gemini_image_reference(image_id), keys)
+
+    def test_nombre_implicito_no_expone_email_ni_id(self):
+        mocked_email = "nombre.privado@example.invalid"
+        account = "identificador-no-publico"
+        name = app.short_name(mocked_email, account)
+        self.assertNotIn("nombre", name)
+        self.assertNotIn("identificador", name)
+        self.assertNotIn("knownAccounts", app.load_state())
+        self.assertEqual(name, app.short_name(None, account))
+        self.assertEqual(app.claude_account_reference(app.claude_account_reference(account)),
+                         app.claude_account_reference(account))
+
     def test_estado_en_paralelo(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda i: app.save_state(str(i), i), range(12)))
@@ -123,7 +169,7 @@ class Rendimiento(unittest.TestCase):
         def line(identifier):
             return json.dumps({"timestamp": "2026-01-01T10:00:00Z",
                                "message": {"id": identifier, "usage": usage}}) + "\n"
-        log.write_text(line(1) * 2)
+        log.write_text(line(1) + line("1"))
         parsed = app.parse_claude_file(log)
         self.assertEqual(len(parsed), 1)
         self.assertEqual(app.cost_of("claude", next(iter(parsed.values()))[6]), 192.5)
@@ -135,7 +181,7 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(len(more), 2)
         self.assertEqual(len(parsed), 1)
         log.write_text(line(3))
-        self.assertEqual(list(app.parse_claude_file(log)), [(3, None)])
+        self.assertEqual(list(app.parse_claude_file(log)), [("3", None)])
 
     def test_codex_delta_y_fragmento(self):
         log = self.root / "ejemplo.jsonl"
@@ -209,7 +255,8 @@ class Rendimiento(unittest.TestCase):
             for alias in ("../otra", "ejemplo@dominio", "a;salir", "-d", "a" * 25):
                 with self.assertRaises(ValueError):
                     app.start_profile("codex", alias)
-            self.assertIn("ya existe", app.start_profile("codex", "pro"))
+            with self.assertRaisesRegex(app.ProfileActionError, "ya existe"):
+                app.start_profile("codex", "pro")
             proc.assert_not_called()
             app.start_profile("codex", "nuevo")
             self.assertEqual(proc.call_count, 1)
@@ -257,33 +304,78 @@ class Rendimiento(unittest.TestCase):
                 app.gemini_cli_limits_uncached(None, path, cache, "Prueba")
             self.assertEqual(post.call_count, 3)
 
-    def test_servidor_sin_esperas_y_sin_refresco_externo(self):
-        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{server.server_port}/api/usage"
+    def make_request(self, path, headers=None):
+        # Handler sin socket ni conexión: todas las dependencias son sintéticas.
+        handler = object.__new__(app.Handler)
+        handler.server = SimpleNamespace(server_port=8787, capability="c" * 64)
+        handler.path = path
+        handler.headers = {"Host": "127.0.0.1:8787", **(headers or {})}
+        handler.send = Mock()
+        return handler
+
+    def test_capacidad_local_y_refresco_asincrono(self):
         gate = threading.Event()
         with patch.object(app, "_inflight", gate), patch.object(app, "refresh_in_background", return_value=gate) as refresh:
-            for headers in ({}, {"Origin": "https://otro.invalid", "X-ChosToken": "1"}):
-                with self.assertRaises(app.urllib.error.HTTPError) as response:
-                    app.urllib.request.urlopen(app.urllib.request.Request(url + "?refresh=1", headers=headers))
-                self.assertEqual(response.exception.code, 403)
-                response.exception.close()
-            refresh.assert_not_called()
-            with app.urllib.request.urlopen(url) as res:
-                self.assertEqual(res.status, 202)
+            handler = self.make_request("/api/usage", {"X-ChosToken": "c" * 64})
+            handler.do_GET()
+            self.assertEqual(handler.send.call_args.args[0], 202)
             app.SNAPSHOT.update(body=b"{}", bar=b"[]")
-            request = app.urllib.request.Request(url + "?bar=1&refresh=1", headers={"X-ChosToken": "1"})
-            with app.urllib.request.urlopen(request, timeout=1) as res:
-                self.assertEqual(res.read(), b"[]")
+            handler.path += "?bar=1&refresh=1"
+            handler.do_GET()
+            handler.send.assert_called_with(200, b"[]", "application/json")
             refresh.assert_called_with(True)
+
+    def test_autorizacion_de_rutas_privadas_precede_trabajo(self):
+        with patch.object(app, "refresh_in_background") as refresh, patch.object(app, "start_profile") as profile:
+            for path in ("/api/ping?keep=1", "/api/currency", "/api/usage", "/api/usage?bar=1"):
+                handler = self.make_request(path)
+                handler.do_GET()
+                self.assertEqual(handler.send.call_args.args[0], 403)
+            protected = self.make_request("/api/profiles")
+            protected.do_POST()
+            self.assertEqual(protected.send.call_args.args[0], 403)
+            refresh.assert_not_called()
+            profile.assert_not_called()
+        allowed = self.make_request("/api/usage", {"X-ChosToken": "c" * 64})
+        self.assertTrue(allowed.allowed(private=True))
+        for headers in ({"Origin": "https://otro.invalid"}, {"Sec-Fetch-Site": "cross-site"},
+                        {"X-ChosToken": "d" * 64}, {"X-ChosToken": "á" * 64}):
+            self.assertFalse(self.make_request("/api/usage", {"X-ChosToken": "c" * 64, **headers}).allowed(private=True))
+
+    def test_red_de_cuotas_restringe_destino_y_redirecciones(self):
+        request = app.urllib.request.Request(
+            "https://chatgpt.com/backend-api/wham/usage", headers={"Authorization": "Bearer ficticio"})
+        with patch.object(app._PROVIDER_HTTP, "open") as opener:
+            app.open_provider_request(request)
+            opener.assert_called_once_with(request, timeout=5)
+            with self.assertRaises(ValueError):
+                app.open_provider_request(app.urllib.request.Request("https://otro.invalid/"))
+            self.assertEqual(opener.call_count, 1)
+        self.assertIsNone(app.NoProviderRedirect().redirect_request(request, None, 302, "", {}, "https://otro.invalid/"))
+
+    def test_lectura_local_no_atraviesa_referencias(self):
+        base = self.root / "fuente"
+        base.mkdir()
+        (base / "local.jsonl").touch()
+        other = self.root / "otra"
+        other.mkdir()
+        (other / "externo.jsonl").touch()
+        self.assertFalse(app.local_source(other / "externo.jsonl", root=base))
+        # Un punto de reanálisis de Windows también es una referencia aunque tenga modo DIR.
+        self.assertTrue(app.is_reference(SimpleNamespace(st_mode=app.stat.S_IFDIR, st_file_attributes=0x400)))
+        try:
+            (base / "enlace").symlink_to(other, target_is_directory=True)
+            (base / "enlace.jsonl").symlink_to(other / "externo.jsonl")
+        except OSError:
+            self.skipTest("El sistema no permite crear enlaces simbólicos en esta cuenta.")
+        self.assertFalse(app.local_source(base / "enlace" / "externo.jsonl", root=base))
+        self.assertEqual([Path(path).name for path, _ in app.tree_files(base)], ["local.jsonl"])
 
     def test_perfiles_pendientes_y_windows(self):
         with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
                 patch.object(app.subprocess, "Popen") as popen:
-            msg = app.start_profile("gemini", "trabajo")
-            self.assertIn("No se encontró Gemini CLI", msg)
+            with self.assertRaisesRegex(app.ProfileActionError, "No se encontró Gemini CLI"):
+                app.start_profile("gemini", "trabajo")
             self.assertFalse((self.root / ".chostoken-trabajo").exists())
             popen.assert_not_called()
 
@@ -300,16 +392,17 @@ class Rendimiento(unittest.TestCase):
             self.assertIn("Reintentando", msg)
             self.assertEqual(popen.call_count, 1)
 
-        msg = app.start_profile("gemini", "trabajo", mode="delete")
-        self.assertIn("descartado", msg)
-        self.assertFalse(incomplete.exists())
+        msg = app.start_profile("gemini", "trabajo", mode="discard")
+        self.assertIn("desvinculado", msg)
+        self.assertTrue(incomplete.exists())
+        self.assertEqual(app.pending_profiles(), [])
 
         # Un perfil ya autenticado nunca se borra con mode="delete".
         ready = self.root / ".chostoken-bueno" / ".gemini" / "oauth_creds.json"
         ready.parent.mkdir(parents=True)
         ready.write_text(json.dumps({"access_token": "tok"}), encoding="utf-8")
-        msg = app.start_profile("gemini", "bueno", mode="delete")
-        self.assertIn("sin sesión", msg)
+        with self.assertRaisesRegex(app.ProfileActionError, "ya tiene sesión"):
+            app.start_profile("gemini", "bueno", mode="delete")
         self.assertTrue(ready.exists())
 
         # Si falla al abrir la terminal en un perfil recién creado, no deja carpeta vacía.
@@ -363,8 +456,10 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(summary["impact"]["byFamily"][0]["family"], "openai")
         self.assertTrue(summary["impact"]["reference"])
         self.assertNotIn("@", json.dumps(summary["impact"]))
+        self.assertNotIn("/tmp/demo", json.dumps(summary["projects"]))
+        self.assertEqual(summary["projects"][0]["name"], "demo")
 
-    def test_ocultar_tarjetas_y_eliminar_perfil_secundario(self):
+    def test_ocultar_tarjetas_y_desvincular_perfil_secundario(self):
         # Perfil secundario configurado + tarjeta recordada en lastTiles.
         main_codex = self.root / ".codex" / "auth.json"
         main_codex.parent.mkdir(parents=True)
@@ -394,12 +489,28 @@ class Rendimiento(unittest.TestCase):
         # Restaurar todas deja hiddenTiles vacío.
         self.assertEqual(app.update_hidden_tiles("show_all"), [])
 
-        # Eliminar el perfil secundario borra su carpeta y su tarjeta recordada, sin tocar el principal.
-        msg = app.start_profile("codex", "extra", mode="remove")
-        self.assertIn("eliminado", msg)
-        self.assertFalse(sec.parent.exists())
+        # Desvincular conserva datos y evita volver a leerlos en la detección automática.
+        history = sec.parent / "historial-ficticio.jsonl"
+        history.write_bytes(b"registro local")
+        msg = app.start_profile("codex", "extra", mode="unlink")
+        self.assertIn("desvinculado", msg)
+        self.assertEqual(history.read_bytes(), b"registro local")
+        self.assertTrue(sec.exists())
         self.assertTrue(main_codex.exists())
+        self.assertNotIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
         self.assertNotIn("Codex · Extra", app.load_state().get("lastTiles") or {})
+        with patch.object(app, "CODEX_DIR", sec.parent):
+            self.assertNotIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
+        self.assertIn("vuelto a vincular", app.start_profile("codex", "extra", mode="login"))
+        self.assertIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
+
+    def test_no_anuncia_desvinculacion_si_no_se_guarda(self):
+        path = self.root / ".codex-reserva"
+        path.mkdir()
+        with patch.object(app, "update_state", return_value=False), self.assertRaises(app.ProfileActionError):
+            app.start_profile("codex", "reserva", mode="remove")
+        self.assertTrue(path.is_dir())
+        self.assertEqual(app.pending_profiles(), [{"provider": "codex", "alias": "reserva"}])
 
 
 class Auditoria(unittest.TestCase):
@@ -412,10 +523,11 @@ class Auditoria(unittest.TestCase):
         for code, body in ((500, b'{"error": "texto"}'), (502, b"<html>")):
             error = app.urllib.error.HTTPError("https://x", code, "error", {}, io.BytesIO(body))
             self.addCleanup(error.close)
-            with patch.object(app.urllib.request, "urlopen", side_effect=error):
+            with patch.object(app, "open_provider_request", side_effect=error):
                 self.assertEqual(app.fetch_claude_usage("t"), (None, f"HTTP {code}"))
 
     def test_token_caducado_conserva_el_nombre(self):
+        (app.DATA / "nombres.json").write_text(json.dumps({"cuenta-1": "ana"}))
         app._profile_info[("cuenta-1", b"viejo")] = (1.0, {"uuid": "cuenta-1", "email": "ana@example.com"})
         sessions = [{"account": "cuenta-1", "expires": 1000, "token": "nuevo", "plan": "pro"}]
         with patch.object(app, "claude_credentials", return_value=sessions), \
@@ -567,7 +679,7 @@ class Incoherencias(unittest.TestCase):
                 patch.object(app, "claude_files", app.FileCache(app.parse_claude_file)):
             # Se cierra sesión y se entra con otra cuenta Pro en la misma carpeta.
             log.write_text(linea(1, now - dt.timedelta(hours=3)) + linea(2, now + dt.timedelta(minutes=1)), encoding="utf-8")
-            app.save_state("knownAccounts", {"cuenta-a": "Ana", "cuenta-b": "Bea"})
+            (app.DATA / "nombres.json").write_text(json.dumps({"cuenta-a": "Ana", "cuenta-b": "Bea"}))
             app._known_names.clear()
             accounts = app.claude_records([dict(profile, account="cuenta-b")])[1]
         self.assertEqual(sorted((a["name"], a["total"]) for a in accounts), [("Ana", 11), ("Bea", 11)])
@@ -704,6 +816,8 @@ class Incoherencias(unittest.TestCase):
             def __enter__(self): return self
             def __exit__(self, *_): return False
 
+        (app.DATA / "nombres.json").write_text(json.dumps({"ana": "ana", "carla": "carla"}))
+
         def red(request, timeout=None):
             account = request.get_header("Chatgpt-account-id")
             used = {"acc-carla": 10, "acc-dani": 55}[account]
@@ -718,7 +832,7 @@ class Incoherencias(unittest.TestCase):
                 patch.object(app, "claude_profile_info", return_value={}), \
                 patch.object(app, "fetch_claude_usage",
                              side_effect=lambda token: ([app.window("5 hours", 18000, usage[token], None)], None)), \
-                patch.object(app.urllib.request, "urlopen", side_effect=red), \
+                patch.object(app, "open_provider_request", side_effect=red), \
                 patch.object(app, "desktop_sessions", return_value={}), \
                 patch.object(app, "gemini_app_data", return_value=([], None)), \
                 patch.object(app, "antigravity_limits", return_value=[]), \
@@ -745,7 +859,7 @@ class Incoherencias(unittest.TestCase):
             (self.root / folder / ".credentials.json").write_text(json.dumps({"claudeAiOauth": {
                 "accessToken": "token-" + uuid, "expiresAt": 9e12, "subscriptionType": "max"}}))
             profiles.append({"dir": self.root / folder, "account": uuid, "email": None, "label": label, "cache": {}})
-        app.save_state("knownAccounts", {"uuid-ana": "Ana"})
+        (app.DATA / "nombres.json").write_text(json.dumps({"uuid-ana": "Ana"}))
         with patch.object(app, "SYSTEM", "Windows"), \
                 patch.object(app, "claude_profile_info", return_value={}), \
                 patch.object(app, "fetch_claude_usage", side_effect=lambda token: (
@@ -786,12 +900,12 @@ class Incoherencias(unittest.TestCase):
             self.assertEqual(app.claude_limits_uncached([], False)[0]["status"], "ok")
 
     def test_preferencias_en_el_motor(self):
-        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+        server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/api/prefs"
-        headers = {"X-ChosToken": "1", "Content-Type": "application/json"}
+        headers = {"X-ChosToken": server.capability, "Content-Type": "application/json"}
 
         def post(body):
             request = app.urllib.request.Request(url, data=json.dumps(body).encode(), headers=headers, method="POST")
@@ -804,7 +918,7 @@ class Incoherencias(unittest.TestCase):
                 post(bad)
             self.assertEqual(error.exception.code, 400)
             error.exception.close()
-        with app.urllib.request.urlopen(url, timeout=2) as res:
+        with app.urllib.request.urlopen(app.urllib.request.Request(url, headers=headers), timeout=2) as res:
             self.assertEqual(json.loads(res.read()), {"currency": "USD", "waterScope": "direct"})
 
     def test_codex_renovacion_con_las_mismas_protecciones(self):
@@ -923,7 +1037,7 @@ class Incoherencias(unittest.TestCase):
         self.assertEqual(app.seconds_or("abc", 3600), 3600)
 
     def test_servidor_local_y_tiempo_limite(self):
-        server = app.LocalServer(("127.0.0.1", 0), app.Handler)
+        server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         self.assertEqual(app.Handler.timeout, 10)
         self.assertEqual(server.allow_reuse_address, app.SYSTEM != "Windows")
