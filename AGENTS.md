@@ -12,7 +12,7 @@ Este archivo es para quien programa.
 2. **Privacidad.** Nunca envíes correos al panel ni los guardes en disco: se muestran
    nombres (`nombres.json`). Los tokens de sesión solo se **leen**. Nunca los renueves ni
    los escribas, salvo Gemini, que se renueva **en memoria**. Nunca imprimas un token.
-3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Las únicas
+3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Cada proceso genera una clave de acceso local; toda `/api/*` exige la cabecera `X-ChosToken`. La interfaz recibe la clave en el fragmento y la quita de la URL; los lanzadores la reciben por el canal stdout dedicado. No registrarla. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la tabla de precios de
    LiteLLM y al cambio de open.er-api.com.
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
@@ -92,7 +92,7 @@ consulta (`stale`).
 
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
-En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o descartar perfiles sin sesión iniciada (`mode="delete"`) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
+En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o desvincular perfiles secundarios sin borrar sus archivos (`mode="unlink"`, o `mode="discard"` si está pendiente) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
 Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Nunca copies la carpeta de trabajo completa
 ni incluyas nombres.json personalizado, datos locales, SDK, dist/ o sesiones en Proyecto.
