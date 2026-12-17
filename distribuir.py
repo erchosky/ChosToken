@@ -1,11 +1,14 @@
 """Compila en macOS o Windows los paquetes portátiles de ChosToken. Sin paquetes de pip."""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
+import stat
 import struct
 import subprocess
 import tempfile
@@ -13,7 +16,7 @@ import urllib.request
 import zipfile
 
 ROOT = Path(__file__).resolve().parent
-os.chdir(ROOT)
+VERSION = "1.0"
 PYTHON = "https://www.python.org/ftp/python/3.14.11/python-3.14.11-"
 NUGET = "https://api.nuget.org/v3-flatcontainer/"
 SDK = {
@@ -40,40 +43,123 @@ def run(*args, **kwargs):
         raise
 
 
-def unpack(name, work):
+def stream_sha256(stream):
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(chunk)
+    return digest.hexdigest()
+
+
+def file_sha256(path):
+    with path.open("rb") as stream:
+        return stream_sha256(stream)
+
+
+def download(url, target):
+    if shutil.which("curl"):
+        run("curl", "-fLsS", "--retry", "2", url, "-o", target)
+    else:
+        request = urllib.request.Request(url, headers={"User-Agent": "ChosToken-Builder/" + VERSION})
+        with urllib.request.urlopen(request, timeout=60) as response, target.open("wb") as stream:
+            shutil.copyfileobj(response, stream)
+
+
+def unpack(name, work, sdk_cache=None):
+    """Solo acepta archivos verificados; nunca reutiliza una extracción de caché."""
     url, digest = SDK[name]
-    file = work / name
-    if not file.exists():
-        if shutil.which("curl"):
-            run("curl", "-fLsS", "--retry", "2", url, "-o", file)
-        else:
-            req = urllib.request.Request(url, headers={"User-Agent": "ChosToken-Builder/1.0"})
-            with urllib.request.urlopen(req, timeout=60) as response:
-                file.write_bytes(response.read())
-    if hashlib.sha256(file.read_bytes()).hexdigest() != digest:
-        raise ValueError(f"No se pudo verificar {name}")
-    dest = work / file.stem
-    if not dest.exists():
-        if file.suffix == ".pkg":
-            run("pkgutil", "--expand-full", file, dest)
-        else:
-            with zipfile.ZipFile(file) as package:
-                package.extractall(dest)
+    private = Path(tempfile.mkdtemp(prefix="sdk-", dir=work))
+    file = private / name
+    cached = sdk_cache / name if sdk_cache is not None else None
+    reuse = cached is not None and cached.exists()
+    if reuse:
+        shutil.copyfile(cached, file)
+    else:
+        download(url, file)
+    if file_sha256(file) != digest:
+        raise ValueError(f"No se pudo verificar {name}; no se usó el SDK")
+    if cached is not None and not reuse:
+        with tempfile.TemporaryDirectory(prefix="descarga-", dir=sdk_cache) as pending:
+            verified = Path(pending) / name
+            shutil.copyfile(file, verified)
+            verified.replace(cached)
+
+    dest = private / "expanded"
+    if file.suffix == ".pkg":
+        run("pkgutil", "--expand-full", file, dest)
+    else:
+        with zipfile.ZipFile(file) as package:
+            package.extractall(dest)
     return dest
 
 
-def copy_files(dest, names):
+PANEL = ("dashboard.html", "ai_usage.py", "precios.json", "assets/logo.png")
+LAUNCHERS = tuple(
+    f"{name}.{ext}"
+    for name in ("Abrir ChosToken", "Conectar otra cuenta de Claude",
+                 "Conectar otra cuenta de Codex", "Conectar otra cuenta de Gemini")
+    for ext in ("bat", "command")
+)
+PROJECT_FILES = PANEL + LAUNCHERS + (
+    ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
+    "LEEME.md", "AGENTS.md", "AUDITORIA.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
+    "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest",
+    "test_ai_usage.py", "test_cost_impact.py", "test_distribuir.py",
+    "test_ingestion_regression.py", "probar_offline.py",
+)
+
+
+def source_file(name, source=None):
+    source = ROOT if source is None else source
+    candidate = source / name
+    if (candidate.is_symlink() or not candidate.is_file()
+            or not candidate.resolve().is_relative_to(source.resolve())):
+        raise ValueError(f"El archivo de entrega no es una fuente local: {name}")
+    return candidate
+
+
+def copy_files(dest, names, source=None):
     for name in names:
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(name, target)
+        shutil.copy(source_file(name, source), target)
+        if target.suffix in (".command", ".sh"):
+            target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-PANEL = ["dashboard.html", "ai_usage.py", "precios.json", "assets/logo.png"]
+def source_fingerprint(source=None):
+    digest = hashlib.sha256()
+    for name in sorted(PROJECT_FILES):
+        digest.update(name.encode("utf-8") + b"\0")
+        digest.update(bytes.fromhex(file_sha256(source_file(name, source))))
+    return digest.hexdigest()
 
 
-def motor_mac(work, dest):
-    base = unpack("mac.pkg", work)
+def build_info():
+    fingerprint = source_fingerprint()
+    revision = "local"
+    if shutil.which("git"):
+        def git(*args):
+            return subprocess.check_output(
+                ["git", "--no-optional-locks", "-C", str(ROOT), *args],
+                text=True, stderr=subprocess.DEVNULL,
+            ).strip()
+
+        try:
+            if Path(git("rev-parse", "--show-toplevel")).resolve() == ROOT.resolve():
+                head = git("rev-parse", "HEAD")
+                if re.fullmatch(r"[a-f0-9]{40}", head) and not git("status", "--short", "--untracked-files=no"):
+                    revision = head
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return {"version": VERSION, "revision": revision, "sourceHash": fingerprint}
+
+
+def write_build_info(out, info):
+    (out / "build-info.json").write_text(json.dumps(info, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def motor_mac(work, dest, sdk_cache=None):
+    base = unpack("mac.pkg", work, sdk_cache)
     src = base / "Python_Framework.pkg/Payload/Versions/3.14"
     (dest / "bin").mkdir(parents=True)
     shutil.copy(base / "Resources/License.rtf", dest)
@@ -108,30 +194,32 @@ def motor_mac(work, dest):
         env={"PYTHONHOME": str(dest), "PATH": "/usr/bin:/bin", "SSL_CERT_FILE": "/etc/ssl/cert.pem"})
 
 
-def mac(work, out):
+def mac(work, out, info, sdk_cache=None, source=None):
     app = out / "ChosToken.app"
     contents = app / "Contents"
     resources = contents / "Resources"
     binaries = contents / "MacOS"
     binaries.mkdir(parents=True)
-    copy_files(resources, PANEL)
+    copy_files(resources, PANEL, source)
+    write_build_info(resources, info)
     iconset = work / "AppIcon.iconset"
     iconset.mkdir(exist_ok=True)
     for size in (16, 32, 128, 256, 512):
         for factor, suffix in ((1, ""), (2, "@2x")):
-            run("sips", "-Z", str(size * factor), "assets/icon.png", "--out",
+            run("sips", "-Z", str(size * factor), source_file("assets/icon.png", source), "--out",
                 iconset / f"icon_{size}x{size}{suffix}.png", stdout=subprocess.DEVNULL)
     run("iconutil", "-c", "icns", iconset, "-o", resources / "AppIcon.icns")
     plist = dict(CFBundleName="ChosToken", CFBundleDisplayName="ChosToken",
                  CFBundleIdentifier="local.chostoken.desktop", CFBundleExecutable="ChosToken",
                  CFBundleIconFile="AppIcon", CFBundlePackageType="APPL",
-                 CFBundleShortVersionString="1.0", CFBundleVersion="1", LSMinimumSystemVersion="12.0",
+                 CFBundleShortVersionString=VERSION, CFBundleVersion="1", LSMinimumSystemVersion="12.0",
                  LSUIElement=True, NSHighResolutionCapable=True,
                  NSAppTransportSecurity=dict(NSAllowsLocalNetworking=True))
     (contents / "Info.plist").write_bytes(plistlib.dumps(plist))
-    motor_mac(work, resources / "motor")
+    motor_mac(work, resources / "motor", sdk_cache)
     for arch in ("arm64", "x86_64"):
-        run("swiftc", "-O", "-target", arch + "-apple-macosx12.0", "-o", work / arch, "macos/AIUsageBar.swift")
+        run("swiftc", "-O", "-target", arch + "-apple-macosx12.0", "-o", work / arch,
+            source_file("macos/AIUsageBar.swift", source))
     run("lipo", "-create", work / "arm64", work / "x86_64", "-output", binaries / "ChosToken")
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
@@ -177,12 +265,13 @@ def windows_compiler():
     raise RuntimeError("No se encontró el compilador de C# (.NET SDK o .NET Framework 4.8 csc.exe).")
 
 
-def windows(work, out):
-    out.mkdir(parents=True, exist_ok=True)
-    net = unpack("net.zip", work) / "build/.NETFramework/v4.8"
-    wv = unpack("wv.zip", work)
-    shutil.copytree(unpack("win.zip", work), out / "motor", dirs_exist_ok=True)
-    copy_files(out, PANEL)
+def windows(work, out, info, sdk_cache=None, source=None):
+    out.mkdir(parents=True)
+    net = unpack("net.zip", work, sdk_cache) / "build/.NETFramework/v4.8"
+    wv = unpack("wv.zip", work, sdk_cache)
+    shutil.copytree(unpack("win.zip", work, sdk_cache), out / "motor")
+    copy_files(out, PANEL, source)
+    write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))
     shutil.copy(wv / "runtimes/win-x64/native/WebView2Loader.dll", out)
@@ -197,7 +286,7 @@ def windows(work, out):
     data = b""
     for size in sizes:
         png = work / f"{size}.png"
-        resize_png(ROOT / "assets/icon.png", png, size)
+        resize_png(source_file("assets/icon.png", source), png, size)
         image = png.read_bytes()
         header += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(image),
                               6 + 16 * len(sizes) + len(data))
@@ -208,50 +297,139 @@ def windows(work, out):
     if deterministic:
         flags.append("-deterministic")
     run(*cmd, *flags, "-win32icon:" + str(work / "app.ico"),
-        "-win32manifest:" + str(ROOT / "windows" / "app.manifest"), "-out:" + str(out / "ChosToken.exe"),
-        *["-r:" + str(path) for path in refs], str(ROOT / "windows" / "ChosToken.cs"))
+        "-win32manifest:" + str(source_file("windows/app.manifest", source)), "-out:" + str(out / "ChosToken.exe"),
+        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)))
 
 
-def project(out):
-    launchers = [f"{name}.{ext}" for name in ("Abrir ChosToken", "Conectar otra cuenta de Claude",
-                                              "Conectar otra cuenta de Codex", "Conectar otra cuenta de Gemini")
-                 for ext in ("bat", "command")]
-    copy_files(out, PANEL + launchers + [".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png", "LEEME.md", "AGENTS.md", "AUDITORIA.md",
-                             "macos/AIUsageBar.swift", "macos/AppIcon.swift", "crear-app-mac.sh", "distribuir.py",
-                             "windows/ChosToken.cs", "windows/app.manifest", "test_ai_usage.py"])
+def project(out, info, source=None):
+    copy_files(out, PROJECT_FILES, source)
+    write_build_info(out, info)
     (out / "nombres.json").write_text("{}\n", encoding="utf-8")
+
+
+def publish_directory(staged, output, marker):
+    """Reemplaza la entrega entera y conserva la anterior si falla la publicación."""
+    if not (staged / marker).is_file():
+        raise ValueError("La entrega preparada está incompleta")
+    if output.is_symlink() or (output.exists() and not (output / marker).is_file()):
+        raise ValueError("La ruta de salida no contiene una entrega de ChosToken")
+    backup = None
+    if output.exists():
+        backup_dir = Path(tempfile.mkdtemp(prefix=".ChosToken-anterior-", dir=output.parent))
+        backup = backup_dir / output.name
+        try:
+            output.replace(backup)
+        except OSError:
+            backup_dir.rmdir()
+            raise
+    try:
+        staged.replace(output)
+    except OSError:
+        if backup is not None:
+            try:
+                backup.replace(output)
+            except OSError as error:
+                raise RuntimeError(f"No se pudo restaurar; la entrega anterior sigue en {backup}") from error
+            backup.parent.rmdir()
+        raise
+    if backup is not None:
+        try:
+            shutil.rmtree(backup.parent)
+        except OSError:
+            print(f"Entrega nueva publicada; copia anterior conservada en {backup.parent}")
+
+
+def validate_archive(path, expected, manifest):
+    with zipfile.ZipFile(path) as archive:
+        manifest_name = "ChosToken/SHA256SUMS"
+        names = archive.namelist()
+        if len(names) != len(expected) + 1 or set(names) != {*expected, manifest_name}:
+            raise ValueError("La lista del ZIP no coincide con la entrega")
+        if archive.read(manifest_name) != manifest:
+            raise ValueError("El manifiesto interno del ZIP no coincide")
+        for name, digest in expected.items():
+            with archive.open(name) as stream:
+                if stream_sha256(stream) != digest:
+                    raise ValueError(f"No se pudo verificar el contenido empaquetado: {name}")
+
+
+def create_archive(stage, archive_path):
+    files = []
+    for path in sorted(stage.rglob("*")):
+        relative = path.relative_to(stage)
+        if path.is_symlink() or any(
+            part.startswith(".env") or part in (".git", ".local", ".cache", "__pycache__", "dist")
+            or part.endswith(".log") for part in relative.parts
+        ):
+            raise ValueError(f"Entrada no permitida en la entrega: {relative}")
+        if path.is_file() and path.name != ".DS_Store":
+            name = relative.as_posix()
+            if name == "SHA256SUMS" or any(char in name for char in "\n\r\\"):
+                raise ValueError(f"No se puede identificar de forma inequívoca: {relative}")
+            files.append((path, name))
+    expected = {"ChosToken/" + relative: file_sha256(path) for path, relative in files}
+    manifest = "".join(
+        f"{expected['ChosToken/' + relative]}  {relative}\n" for _, relative in files
+    ).encode("utf-8")
+    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path, relative in files:
+            archive.write(path, "ChosToken/" + relative)
+        archive.writestr("ChosToken/SHA256SUMS", manifest)
+    validate_archive(archive_path, expected, manifest)
+    return file_sha256(archive_path)
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("target", choices=["mac", "windows", "todo"], default="todo", nargs="?")
+    parser.add_argument("target", choices=["mac", "windows", "todo"], nargs="?")
     parser.add_argument("--salida", type=Path, default=ROOT)
     args = parser.parse_args()
+    system = platform.system()
+    target = args.target or ("windows" if system == "Windows" else "todo")
+    if system not in ("Darwin", "Windows") or (system == "Windows" and target != "windows"):
+        parser.error("Para mac o todo necesitas macOS; en Windows usa el destino windows.")
     output = args.salida.resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory() as tmp:
-        work = Path(os.environ.get("CHOSTOKEN_SDK", tmp)).resolve()
-        work.mkdir(parents=True, exist_ok=True)
+    destination = output / ("dist/Windows" if target == "windows" else "ChosToken.app")
+    publish_at = output if target == "todo" else destination.parent
+    publish_at.mkdir(parents=True, exist_ok=True)
+    cache_env = os.environ.get("CHOSTOKEN_SDK")
+    cache = Path(cache_env).resolve() if cache_env else None
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
+    info = build_info()
+    with tempfile.TemporaryDirectory(prefix=".chostoken-build-", dir=publish_at) as tmp:
+        work = Path(tmp) / "work"
+        work.mkdir()
         stage = Path(tmp) / "ChosToken"
-        if args.target == "mac":
-            mac(work, stage)
-            target = output / "ChosToken.app"
-            if target.exists():
-                if not (target / "Contents/MacOS/ChosToken").exists():
-                    raise ValueError("Ya existe una carpeta con este nombre")
-                shutil.move(target, Path(tmp) / "anterior.app")
-            shutil.move(stage / "ChosToken.app", target)
-        elif args.target == "windows":
-            windows(work, output / "dist/Windows")
+        sources = Path(tmp) / "sources"
+        copy_files(sources, PROJECT_FILES)
+        if source_fingerprint(sources) != info["sourceHash"]:
+            raise ValueError("Las fuentes cambiaron mientras se preparaba la compilación")
+        if target == "mac":
+            mac(work, stage, info, cache, sources)
+            publish_directory(stage / "ChosToken.app", destination, "Contents/MacOS/ChosToken")
+        elif target == "windows":
+            windows(work, stage, info, cache, sources)
+            publish_directory(stage, destination, "ChosToken.exe")
         else:
-            mac(work, stage / "macOS")
-            windows(work, stage / "Windows")
-            project(stage / "Proyecto")
-            shutil.copy("LEEME.md", stage / "LEEME.txt")
-            with zipfile.ZipFile(output / "ChosToken-1.0.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-                for file in sorted(stage.rglob("*")):
-                    if file.is_file() and file.name != ".DS_Store":
-                        archive.write(file, file.relative_to(stage.parent))
+            mac(work, stage / "macOS", info, cache, sources)
+            windows(work, stage / "Windows", info, cache, sources)
+            project(stage / "Proyecto", info, sources)
+            shutil.copy(source_file("LEEME.md", sources), stage / "LEEME.txt")
+            staged_zip = Path(tmp) / "portable.zip"
+            digest = create_archive(stage, staged_zip)
+            fingerprint = (
+                info["revision"][:12] if info["revision"] != "local" else info["sourceHash"][:12]
+            )
+            name = f"ChosToken-{VERSION}-{fingerprint}-{digest[:12]}.zip"
+            target_zip = output / name
+            if target_zip.exists() and file_sha256(target_zip) != digest:
+                raise ValueError("Ya existe un ZIP diferente con el mismo identificador")
+            staged_zip.replace(target_zip)
+            checksum = Path(tmp) / "portable.sha256"
+            checksum.write_text(f"{digest}  {name}\n", encoding="utf-8")
+            checksum.replace(output / (name + ".sha256"))
+            print(f"{target_zip.name}: {digest}")
 
 
 if __name__ == "__main__":

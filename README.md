@@ -6,7 +6,9 @@ Creé ChosToken porque utilizo varias herramientas de inteligencia artificial pa
 
 La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos tokens he gastado, cuándo se reinician los límites y en qué proyectos estoy consumiendo más. También quería hacerme una idea de cuánto dinero equivaldría todo ese consumo si utilizara las API.
 
-[**Descargar ChosToken 1.0 para Mac y Windows**](../../releases/tag/v1.0)
+[**Descargar la versión publicada ChosToken 1.0 para Mac y Windows**](../../releases/tag/v1.0)
+
+El código actual incluye mejoras locales que aún no forman parte de esa descarga. Las notas siguientes describen el código de esta revisión.
 
 ## Así se ve ChosToken
 
@@ -27,8 +29,9 @@ La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos 
 - **Calcular el valor de tu consumo:** saber cuánto costarían los tokens utilizados a precio de API, tanto en euros como en dólares.
 - **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel.
 - **Comparar proyectos:** descubrir cuáles consumen más tokens y cuáles tendrían un mayor coste de API.
+- **Estimar electricidad y agua:** consultar estimaciones orientativas, no mediciones, y distinguir refrigeración directa de consumo total de agua.
 
-El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción.
+El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción. Si faltan tarifas, las cifras se marcan como parciales o sin precio conocido.
 
 ## Herramientas compatibles
 
@@ -76,13 +79,13 @@ python3 ai_usage.py --no-open
 
 En Windows puedes utilizar `py -3 ai_usage.py --no-open` si lo necesitas.
 
-Abre [http://127.0.0.1:8787/](http://127.0.0.1:8787/) o la dirección que aparezca en la terminal.
+Abre solo la dirección temporal completa que aparece en la terminal. No la compartas; su fragmento final permite que esta instancia del panel consulte el motor local.
 
 ## ¿Cómo añado otra cuenta?
 
 Desde el propio panel, entra en **Cuentas → Añadir cuenta**, selecciona la herramienta que quieres conectar y sigue los pasos para iniciar sesión desde su herramienta oficial.
 
-Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil para distinguir tus cuentas personales o de trabajo sin tener que mezclar sus datos.
+Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil para distinguir tus cuentas personales o de trabajo sin tener que mezclar sus datos. Desvincular una cuenta la oculta de ChosToken sin borrar los archivos o las credenciales de su herramienta.
 
 ## ¿Dónde se guardan mis datos?
 
