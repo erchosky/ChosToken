@@ -43,6 +43,8 @@
   header { background: #13151d; border-bottom: 1px solid var(--border); }
   .top, nav, nav a, .identity, .actions, .head, .hint, .status, .summary, .legend, .streak, .filters { display: flex; align-items: center; }
   .top { gap: clamp(22px, 4vw, 65px); }
+  .skip-link { position: absolute; z-index: 3; left: 12px; top: 8px; padding: 10px 12px; border-radius: 6px; color: var(--text); background: var(--bg); transform: translateY(-200%); }
+  .skip-link:focus { transform: none; }
   .identity { gap: 10px; font-size: 21px; font-weight: 740; letter-spacing: -.7px; white-space: nowrap; }
   .logo { width: 40px; height: 40px; }
   .identity b { background: linear-gradient(105deg,#c59cff,#8cb8ff,#63e3c9); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -83,7 +85,8 @@
   .actions { margin-left: auto; gap: 12px; }
   .status { font-size: 12px; color: var(--faint); gap: 6px; margin-right: 7px; }
   .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--codex); box-shadow: 0 0 0 4px #52d9b311; }
-  .status.problem::before { background: var(--warn); }
+  .status.problem::before, .status.updating::before { background: var(--warn); }
+  #refresh[aria-disabled="true"] { opacity: .6; cursor: wait; }
   .switch { display: inline-flex; border-radius: 9px; background: #10121a; border: 1px solid var(--border); padding: 3px; gap: 2px; }
   .switch button { background: transparent; color: var(--faint); border: 0; border-radius: 6px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
   .switch button:hover { color: white; }
@@ -176,9 +179,12 @@
   .axis.y { right: calc(100% + 10px); transform: translateY(-50%); }
   .axis.x { top: calc(100% + 8px); transform: translateX(-50%); }
   #cursor { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #c3c6d9; pointer-events: none; }
-  #tooltip { position: absolute; pointer-events: none; top: -15px; background: #242836; color: var(--text); border-radius: 10px; border: 1px solid #42465b; box-shadow: 0 5px 24px #0005; padding: 11px 13px; font-size: 12px; width: max-content; z-index: 1; }
+  #tooltip { position: absolute; pointer-events: none; top: -15px; background: #242836; color: var(--text); border-radius: 10px; border: 1px solid #42465b; box-shadow: 0 5px 24px #0005; padding: 11px 13px; font-size: 12px; width: max-content; max-width: 100%; overflow-wrap: anywhere; z-index: 1; }
   #tooltip div { display: flex; justify-content: space-between; gap: 15px; margin-top: 5px; }
   .legend { gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+  .graph-details { margin-top: 12px; }
+  .graph-details summary { color: var(--dim); cursor: pointer; }
+  .table-scroll { overflow: auto; }
   .legend span, .part span, #tooltip span, .tool { display: inline-flex; align-items: center; gap: 7px; }
   .today { display: flex; flex-direction: column; }
   .today h2 { min-height: 35px; }
@@ -224,7 +230,8 @@
   .acct .meta + .meta { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
   .ag { align-items: start; }
   .agm td { white-space: normal; }
-  .months { display: flex; gap: 6px; height: 190px; overflow: auto; margin: 12px 0; }
+  .months { display: flex; gap: 6px; height: 210px; overflow: auto; margin: 12px 0; }
+  .months .money { text-align: center; white-space: normal; }
   .months .col { flex: 1 0 42px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; color: var(--dim); font-size: 11px; }
   .months .bar { width: 65%; max-width: 36px; border-radius: 5px 5px 2px 2px; flex-direction: column-reverse; min-height: 2px; }
   .media { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
@@ -260,7 +267,7 @@
     .actions { gap: 8px; }
     .activity, .extras { gap: 13px; margin-top: 13px; }
     .impact-box { margin-top: 13px; }
-    .status span:first-child { display: none; }
+    .status[data-state="fresh"] #stampLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .ag { grid-template-columns: 1fr; }
   }
   .embed main { padding-top: 17px; }
@@ -285,7 +292,8 @@
   @media (max-width: 910px) {
     .wrap { width: 94%; }
     .top { flex-wrap: wrap; gap: 4px; padding-top: 12px; }
-    nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
+    nav { width: 100%; justify-content: space-between; gap: 6px; }
+    .actions { margin: 0 0 8px auto; }
     nav a, .embed nav a { height: 46px; }
     .activity { grid-template-columns: 1fr; }
     .impact-grid { grid-template-columns: 1fr; }
@@ -322,14 +330,8 @@
     th, td small { font-size: 11px; }
     .agm { margin-top: 12px; }
     #projectCount { margin-bottom: 12px; }
-    .proj, .agm, .proj tbody, .agm tbody { display: block; }
-    .proj thead, .agm thead { display: none; }
-    .proj tr, .agm tr { display: grid; grid-template-columns: repeat(3,1fr); padding: 13px 0; border-top: 1px solid var(--border); gap: 10px; }
-    .proj tr:first-child, .agm tr:first-child { border: none; padding-top: 0; }
-    .proj td, .agm td, .proj td.t { padding: 0; text-align: left; border: 0; font-size: 13px; }
-    .proj .p, .agm td:first-child, .proj td.t, .agm td:last-child { grid-column: 1 / -1; width: 100%; }
-    td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--faint); }
-    .agm td:last-child { grid-column: 2 / -1; }
+    .proj, .agm { min-width: 490px; }
+    .graph-details table { min-width: 410px; }
   }
   @media (max-width: 400px) {
     .status { font-size: 11px; margin-right: 2px; }
@@ -346,6 +348,7 @@
 </style>
 </head>
 <body>
+<a class="skip-link" href="#contenido" id="skipLink">Saltar al contenido</a>
 <header>
   <div class="wrap top">
     <a class="identity" href="#resumen">
@@ -358,7 +361,7 @@
       <a href="#antigravity"><i data-icon="orbit"></i>Antigravity</a>
     </nav>
     <div class="actions">
-      <div class="status" id="status" role="status"><span>Actualizado</span><span id="stamp">—</span></div>
+      <div class="status" id="status"><span id="stampLabel">Sin datos</span><time id="stamp"></time></div>
       <div class="switch" id="currency" role="group" aria-label="Moneda">
         <button data-currency="EUR" aria-label="Euros">€</button><button data-currency="USD" aria-label="Dólares">$</button>
       </div>
@@ -366,22 +369,24 @@
     </div>
   </div>
 </header>
-<main class="wrap">
+<main class="wrap" id="contenido" tabindex="-1">
   <p id="error" role="alert" hidden></p>
   <p id="loading" class="empty" role="status">Cargando datos de uso…</p>
+  <ul id="dataWarnings" class="warning" aria-label="Avisos sobre los datos" hidden></ul>
   <div id="content" hidden>
     <section data-view="resumen">
       <div class="head page-head">
         <h1>Límites de uso</h1>
         <div class="hint"><i class="pace"></i> Ritmo uniforme <button class="info" data-dialog="help" aria-label="Cómo leer los límites"><i data-icon="info"></i></button></div>
         <button id="hiddenBtn" class="add-like" data-dialog="hiddenTilesDialog" hidden></button>
-        <button class="add" data-dialog="connect">Añadir cuenta</button>
+        <button class="add" id="addFirst" data-dialog="connect">Añadir cuenta</button>
       </div>
       <div class="box" id="welcome" hidden>
         <h2>Tu primera cuenta</h2>
         <p>ChosToken detecta las sesiones de este equipo. Inicia sesión en tu herramienta habitual o añade un perfil independiente.</p>
         <button class="primary" data-dialog="connect">Conectar una cuenta</button>
       </div>
+      <p class="warning" id="tileError" role="alert" hidden></p>
       <div class="tiles" id="tiles"></div>
       <div class="activity">
         <section class="box graph">
@@ -397,10 +402,16 @@
           <div class="plot" id="plot" tabindex="0" role="slider" aria-label="Consumo por día" aria-valuemin="1">
             <svg id="chart" viewBox="0 0 1000 150" preserveAspectRatio="none" aria-hidden="true"></svg>
             <div id="axes" aria-hidden="true"></div>
-            <div id="cursor" hidden></div><div id="tooltip" hidden></div>
+            <div id="cursor" aria-hidden="true" hidden></div><div id="tooltip" aria-hidden="true" hidden></div>
           </div>
           <div class="empty" id="noTokens" hidden></div>
           <div class="legend" id="legend"></div>
+          <details class="graph-details" id="graphDetails" hidden>
+            <summary>Ver datos diarios en tabla</summary>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de consumo diario">
+              <table><thead><tr><th scope="col">Fecha</th><th scope="col">Tokens</th><th scope="col">Valor API</th><th scope="col">Electricidad estimada</th><th scope="col" id="graphWaterLabel">Agua total estimada</th></tr></thead><tbody id="graphRows"></tbody></table>
+            </div>
+          </details>
         </section>
         <section class="box today">
           <h2><i data-icon="calendar"></i>Actividad de hoy</h2>
@@ -448,11 +459,13 @@
       </div>
       <div class="box">
         <p id="projectCount" class="muted" role="status"></p>
-        <table class="proj" id="projectTable"><thead><tr><th>Proyecto</th><th>Hoy</th><th>30 días</th><th>Valor API</th><th>Herramientas</th></tr></thead><tbody id="projRows"></tbody></table>
+        <div class="table-scroll" id="projectTable" tabindex="0" role="region" aria-label="Tabla de proyectos">
+          <table class="proj"><thead><tr><th scope="col">Proyecto</th><th scope="col">Hoy</th><th scope="col">30 días</th><th scope="col">Valor API</th><th scope="col">Herramientas</th></tr></thead><tbody id="projRows"></tbody></table>
+        </div>
       </div>
     </section>
     <section data-view="cuentas" hidden>
-      <div class="head page-head"><h1>Cuentas</h1><button class="primary add" data-dialog="connect">Añadir cuenta</button></div>
+      <div class="head page-head"><h1>Cuentas</h1><button class="primary add" id="addAccounts" data-dialog="connect">Añadir cuenta</button></div>
       <p class="intro">Tus perfiles se detectan en este equipo. Selecciona uno para ver cómo usarlo desde la terminal.</p>
       <div id="profiles" class="profiles"></div>
       <h2>Historial por cuenta</h2>
@@ -462,10 +475,13 @@
     <section data-view="antigravity" hidden>
       <div class="head page-head"><h1>Antigravity</h1><span class="muted" id="agSince"></span></div>
       <p class="empty" id="noAg" hidden>Sin actividad registrada en Antigravity.</p>
+      <p class="warning" id="agCoverage" hidden></p>
       <div class="ag" id="agBox">
         <section class="box">
           <h2><i data-icon="layers"></i>Modelos de Google</h2>
-          <table class="agm"><thead><tr><th>Modelo</th><th>Hoy</th><th>30 días</th><th>Histórico</th><th>Valor API</th><th>Último uso</th></tr></thead><tbody id="agRows"></tbody></table>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de modelos de Google">
+            <table class="agm"><thead><tr><th scope="col">Modelo</th><th scope="col">Hoy</th><th scope="col">30 días</th><th scope="col">Histórico</th><th scope="col">Valor API</th><th scope="col">Último uso</th></tr></thead><tbody id="agRows"></tbody></table>
+          </div>
         </section>
         <section class="box"><h2><i data-icon="chart"></i>Histórico por mes</h2><div class="months" id="agMonths"></div><div class="agtotal" id="agTotal"></div><div class="media" id="agMedia"></div></section>
       </div>
@@ -482,7 +498,7 @@
   </div>
   <p class="muted" id="hint">Usa letras sin acentos, números, guiones o guiones bajos. No introduzcas correos ni claves.</p>
   <p class="muted" id="providerNote" hidden></p>
-  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button><button id="discard" hidden>Descartar pendiente</button><button id="removeProfile" class="danger" hidden>Eliminar perfil</button></div>
+  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button><button id="discard" hidden>Descartar pendiente</button><button id="removeProfile" class="danger" hidden>Desvincular perfil</button></div>
   <p role="status" id="feedback"></p>
   <details id="manual"><summary>Configurar desde la terminal</summary>
     <code id="command"></code><div class="steps"><button id="copy" disabled>Copiar comando</button></div>
@@ -491,6 +507,7 @@
 <dialog id="hiddenTilesDialog" aria-labelledby="hiddenTilesTitle">
   <div class="head"><h2 id="hiddenTilesTitle">Tarjetas ocultas</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p id="hiddenNote">Estas cuentas siguen conectadas, pero no se muestran en Resumen.</p>
+  <p class="warning" id="hiddenTilesError" role="alert" hidden></p>
   <div class="hidden-list" id="hiddenList"></div>
   <div class="steps" style="margin-top:16px"><button class="primary" id="showAllTiles">Mostrar todas</button></div>
 </dialog>
@@ -516,6 +533,29 @@
 "use strict";
 if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");
 const byId = id => document.getElementById(id);
+const CAP_STORAGE_KEY = "chostoken.localAccess";
+const CAP_PATTERN = /^[a-f0-9]{64}$/;
+function localAccess() {
+  const fragment = location.hash.slice(1);
+  if (CAP_PATTERN.test(fragment)) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try { sessionStorage.setItem(CAP_STORAGE_KEY, fragment); } catch { /* Solo en memoria. */ }
+    return fragment;
+  }
+  if (fragment && !["resumen", "proyectos", "cuentas", "antigravity", "contenido"].includes(fragment)) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try {
+    const saved = sessionStorage.getItem(CAP_STORAGE_KEY);
+    if (CAP_PATTERN.test(saved || "")) return saved;
+  } catch { /* El contenedor puede denegar el almacenamiento. */ }
+  return null;
+}
+const localCapability = localAccess();
+function apiRequest(path, {headers, ...options} = {}) {
+  if (!localCapability) return Promise.reject(new Error("Abre ChosToken desde la aplicación."));
+  return fetch(path, {...options, headers: {...headers, "X-ChosToken": localCapability}});
+}
 const palette = new Map();
 function css(name) {
   if (!palette.has(name)) palette.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
@@ -637,13 +677,14 @@ function tone(rem) {
 }
 
 // ---- anillos SVG
-function arc(cx, r, th, remaining, pace, color) {
+function arc(cx, r, th, remaining, windowInfo, color) {
+  const pace = paceOf(windowInfo);
   const c = 2 * Math.PI * r;
   const len = remaining === null ? 0 : c * remaining / 100;
   const cap = remaining !== null && (remaining >= 99.9 || remaining < 2) ? "butt" : "round";
   let out = `<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="${th}"/>`;
   if (len > 0) out += `<circle class="arc" cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${color}" stroke-width="${th}" stroke-linecap="${cap}" stroke-dasharray="${len} ${c}" transform="rotate(-90 ${cx} ${cx})"/>`;
-  if (pace !== null) out += `<rect x="${cx - 1.5}" y="${cx - r - (th + 5) / 2}" width="3" height="${th + 5}" rx="1.5" fill="${css("--critical")}" transform="rotate(${3.6 * pace} ${cx} ${cx})"/>`;
+  if (windowInfo?.resetsAt) out += `<rect x="${cx - 1.5}" y="${cx - r - (th + 5) / 2}" width="3" height="${th + 5}" rx="1.5" fill="${css("--critical")}" transform="rotate(${3.6 * pace} ${cx} ${cx})" data-pace-at="${esc(windowInfo.resetsAt)}" data-pace-seconds="${Number(windowInfo.windowSeconds) || 0}" data-pace-center="${cx}"${pace === null ? ' style="display:none"' : ""}/>`;
   return out;
 }
 
@@ -655,7 +696,7 @@ function keyRow(w, i, color) {
   const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString("es-ES") : "Sin fecha de reinicio";
   return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
     <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
-    <span class="reset" title="${esc(time)}">${icon("clock")}${compactReset(w)}</span>`;
+    <span class="reset" title="${esc(time)}">${icon("clock")}<span data-reset-at="${esc(w.resetsAt || "")}">${compactReset(w)}</span></span>`;
 }
 
 // «~1 h 40 m», «~25 min», «~2 d 3 h».
@@ -685,7 +726,7 @@ function forecastLine(windows) {
 function tileHeading(p, subtitle, warning = false) {
   return `<button class="tile-hide" data-hide-tile="${esc(p.key || p.name)}" aria-label="Ocultar ${esc(p.name)} de Resumen" title="Ocultar de Resumen">${icon("eyeOff")}</button>
     <h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
-    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}</div>`;
+    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}${p.cachedAt ? ` · <span data-cached-at="${esc(p.cachedAt)}">${ago(p.cachedAt)}</span>` : ""}</div>`;
 }
 
 // La app cuenta creaciones. Los segmentos suman el total de los últimos 30 días.
@@ -710,29 +751,54 @@ function appTile(p) {
     </div></article>`;
 }
 
+const lastMarkup = new WeakMap();
+function renderFocusedMarkup(root, markup, keyAttr, fallback) {
+  if (lastMarkup.get(root) === markup) return;
+  const previous = document.activeElement;
+  const key = root.contains(previous) ? previous.getAttribute(keyAttr) : null;
+  root.innerHTML = markup;
+  lastMarkup.set(root, markup);
+  if (key !== null) {
+    const replacement = [...root.querySelectorAll(`[${keyAttr}]`)].find(el => el.getAttribute(keyAttr) === key);
+    (replacement || fallback)?.focus({preventScroll: true});
+  }
+}
 function renderHiddenDialog() {
   // Se ocultan por clave estable de la cuenta (o por nombre si la tarjeta no tiene clave).
   const ids = new Set(data?.hiddenTiles || []);
   const hidden = [...(data?.providers || [])].filter(p => ids.has(p.key || p.name) || ids.has(p.name))
     .map(p => ({id: p.key || p.name, name: p.name}));
   const btn = byId("hiddenBtn");
+  const showAll = byId("showAllTiles");
+  const dialog = byId("hiddenTilesDialog");
+  const close = dialog.querySelector(".head button");
+  if (!hidden.length && document.activeElement === btn && !dialog.open) byId("addFirst").focus();
+  if (!hidden.length && document.activeElement === showAll) close.focus();
   btn.hidden = !hidden.length;
-  btn.innerHTML = `${icon("eye")}<span>Ocultas (${hidden.length})</span>`;
+  const label = `Ocultas (${hidden.length})`;
+  if (btn.textContent !== label) btn.innerHTML = `${icon("eye")}<span>${label}</span>`;
+  showAll.hidden = !hidden.length;
   btn.title = "Ver las tarjetas ocultas";
   const where = {Darwin: " ni cuentan para el porcentaje de la barra de menús",
                  Windows: " ni cuentan para el aviso del icono del área de notificación"}[data?.platform] || "";
   byId("hiddenNote").textContent = `Estas cuentas siguen conectadas, pero no se muestran en Resumen${where}.`;
-  byId("hiddenList").innerHTML = hidden.map(item => `<div class="hidden-row">
+  const markup = hidden.map(item => `<div class="hidden-row">
     <span>${esc(item.name)}</span>
-    <button data-show-tile="${esc(item.id)}">Mostrar</button>
+    <button data-show-tile="${esc(item.id)}" aria-label="Mostrar ${esc(item.name)}">Mostrar</button>
   </div>`).join("") || '<p class="muted">No hay tarjetas ocultas.</p>';
-  byId("showAllTiles").hidden = !hidden.length;
+  renderFocusedMarkup(byId("hiddenList"), markup, "data-show-tile", hidden.length ? showAll : close);
 }
+let tileMutation = false;
 async function changeHiddenTile(action, name) {
+  if (tileMutation) return;
+  tileMutation = true;
+  const dialog = byId("hiddenTilesDialog");
+  const focusedError = dialog.open ? byId("hiddenTilesError") : byId("tileError");
+  focusedError.hidden = true;
   try {
-    const res = await fetch("/api/tiles", {
+    const res = await apiRequest("/api/tiles", {
       method: "POST",
-      headers: {"X-ChosToken": "1", "Content-Type": "application/json"},
+      headers: {"Content-Type": "application/json"},
       body: JSON.stringify(name ? {action, name} : {action}),
     });
     if (!res.ok) throw new Error();
@@ -740,10 +806,13 @@ async function changeHiddenTile(action, name) {
     if (data) data.hiddenTiles = out.hiddenTiles || [];
     rendered.delete(renderTiles);
     renderView();
-    if (action === "show_all" || byId("hiddenBtn").hidden) byId("hiddenTilesDialog").close();
+    if (dialog.open && (action === "show_all" || byId("hiddenBtn").hidden)) dialog.close();
   } catch {
-    byId("error").textContent = "No se pudo actualizar la visibilidad de la tarjeta.";
-    byId("error").hidden = false;
+    const error = dialog.open ? byId("hiddenTilesError") : byId("tileError");
+    updateText(error, "No se pudo actualizar la visibilidad de la tarjeta.");
+    error.hidden = false;
+  } finally {
+    tileMutation = false;
   }
 }
 function renderTiles() {
@@ -755,7 +824,7 @@ function renderTiles() {
   byId("welcome").hidden = all.length > 0;
   byId("tiles").hidden = !all.length;
   byId("tiles").style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1,count));
-  byId("tiles").innerHTML = providers.map(p => {
+  const markup = providers.map(p => {
     if (p.layout === "app") return appTile(p);
     const brand = colorOf(p.name);
     const shades = [brand, mix(brand, "#ffffff", .48), css("--dim")];
@@ -771,7 +840,7 @@ function renderTiles() {
     else if (p.stale) meta.push("Últimos datos");
     else if (p.cachedAt) meta.push("Caché");
     else if (p.layout === "models") meta.push("Cuota diaria");
-    if (p.cachedAt) meta.push(ago(p.cachedAt));
+
     const head = tileHeading(p, meta.join(" · ") || (windows.length ? "Cuota disponible" : "Sin cuota disponible"), p.stale || p.offline || p.cachedAt);
     const style = `--brand:${brand};--wash:${alpha(brand, windows.length ? .085 : .03)}`;
     if (!windows.length) {
@@ -783,8 +852,8 @@ function renderTiles() {
     return `<article class="tile" style="${style}">${head}
       <div class="ring">
         <svg viewBox="0 0 112 112" aria-hidden="true">
-          ${arc(56,47,9,rem,paceOf(windows[0]),brand)}
-          ${windows[1] ? arc(56,35,5,remainingOf(windows[1]),paceOf(windows[1]),shades[1]) : ""}
+          ${arc(56,47,9,rem,windows[0],brand)}
+          ${windows[1] ? arc(56,35,5,remainingOf(windows[1]),windows[1],shades[1]) : ""}
         </svg>
         <span class="value${rem === 100 ? " full" : ""}" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
         <small>restante</small>
@@ -793,6 +862,18 @@ function renderTiles() {
       ${p.offline || p.stale ? "" : forecastLine(windows)}</article>`;
   }).join("") || (all.length ? '<p class="empty">Has ocultado todas las tarjetas. Pulsa «Ocultas» arriba para mostrarlas.</p>' :
     '<p class="empty">No se han encontrado cuotas en este equipo.</p>');
+  renderFocusedMarkup(byId("tiles"), markup, "data-hide-tile", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
+}
+function updateTileClock() {
+  const tiles = byId("tiles");
+  for (const el of tiles.querySelectorAll("[data-reset-at]")) updateText(el, compactReset({resetsAt: el.dataset.resetAt}));
+  for (const el of tiles.querySelectorAll("[data-cached-at]")) updateText(el, ago(el.dataset.cachedAt));
+  for (const el of tiles.querySelectorAll("[data-pace-at]")) {
+    const pace = paceOf({resetsAt: el.dataset.paceAt, windowSeconds: Number(el.dataset.paceSeconds)});
+    el.style.display = pace === null ? "none" : "";
+    const center = el.dataset.paceCenter;
+    if (pace !== null) el.setAttribute("transform", `rotate(${3.6 * pace} ${center} ${center})`);
+  }
 }
 function ago(when) {
   const m = Math.max(0, Math.round((now - new Date(when).getTime()) / 60000));
@@ -807,11 +888,11 @@ function renderExtras() {
     <td>${esc(m.model)}<small>${esc(m.tool)}</small>
       <div class="track"><div style="width:${Math.max(1.5, 100 * m.tokens / top)}%;background:${familyColor(m.family)}"></div></div></td>
     <td>${compact(m.tokens)}</td><td>${m.today ? compact(m.today) : "—"}</td>
-    <td>${moneySpan(m.unpriced && !m.cost30 ? null : m.cost30)}</td></tr>`).join("") ||
+    <td>${moneySpan(m, "30")}</td></tr>`).join("") ||
     '<tr><td colspan="4">Sin datos de modelos</td></tr>';
   byId("tools").innerHTML = (data.tools || []).map(t => `<tr>
     <td><span class="tool">${dot(toolColor(t.tool))}${esc(t.tool)}</span></td>
-    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t.cost30)}</td>
+    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t, "30")}</td>
     </tr>`).join("") || '<tr><td colspan="5">Sin datos de herramientas</td></tr>';
   const streak = data.streak || 0;
   byId("streak").innerHTML = `<b>${streak} ${streak === 1 ? "día" : "días"}</b> de actividad consecutiva`;
@@ -841,7 +922,8 @@ function renderProjects() {
   const sort = byId("sort").value;
   const list = projects.filter(p => [p.name, ...p.models, ...p.tools.map(t => t.tool)]
     .some(value => value.toLocaleLowerCase("es").includes(query)));
-  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") : b[sort] - a[sort]);
+  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") :
+    ((b[sort] ?? -Infinity) - (a[sort] ?? -Infinity)) || b.tokens - a.tokens);
   byId("projectCount").textContent = !projects.length ? "Sin proyectos en los últimos 30 días." :
     !list.length ? "Sin coincidencias. Prueba con otro nombre." :
     `${list.length} de ${projects.length} proyectos con más uso · Últimos 30 días`;
@@ -852,7 +934,7 @@ function renderProjects() {
       <div class="seg" style="width:${Math.max(3, 100 * p.tokens / top)}%">${p.tools.map(t =>
         `<div style="flex:${t.tokens};background:${toolColor(t.tool)}"></div>`).join("")}</div></td>
     <td data-label="Hoy">${p.today ? compact(p.today) : "—"}</td>
-    <td data-label="30 días"><b>${compact(p.tokens)}</b></td><td data-label="Valor API">${moneySpan(p.cost30)}</td>
+    <td data-label="30 días"><b>${compact(p.tokens)}</b></td><td data-label="Valor API">${moneySpan(p, "30")}</td>
     <td class="t">${p.tools.map(t => `${dot(toolColor(t.tool))}${esc(t.tool)} ${compact(t.tokens)}`).join("<br>")}</td>
   </tr>`).join("");
 }
@@ -860,41 +942,25 @@ function renderProjects() {
 function renderAccounts() {
   const list = [...(data.claudeAccounts || []), ...(data.codexAccounts || [])];
   const profiles = byId("profiles");
-  profiles.replaceChildren();
-  for (const {alias,provider} of data.profiles || []) {
-    const button = document.createElement("button");
-    button.textContent = tools[provider].name + " · " + alias;
-    button.onclick = () => {
-      byId("provider").value = provider;
-      byId("alias").value = alias;
-      profilePreview();
-      byId("connect").showModal();
-    };
-    profiles.append(button);
-  }
-  for (const {alias,provider} of data.pendingProfiles || []) {
-    const button = document.createElement("button");
-    button.className = "pending";
-    button.textContent = tools[provider].name + " · " + alias + " (pendiente)";
-    button.title = "Perfil sin sesión iniciada: reintenta el acceso o descártalo";
-    button.onclick = () => {
-      byId("provider").value = provider;
-      byId("alias").value = alias;
-      profilePreview();
-      byId("connect").showModal();
-    };
-    profiles.append(button);
-  }
+  const entries = [
+    ...(data.profiles || []).map(p => ({...p, pending: false})),
+    ...(data.pendingProfiles || []).map(p => ({...p, pending: true})),
+  ];
+  const markup = entries.filter(p => Object.hasOwn(tools, p.provider)).map(({alias, provider, pending}) =>
+    `<button data-select-profile="${esc(provider + ":" + alias)}" data-provider="${esc(provider)}"
+      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${esc(tools[provider].name + " · " + alias)}${pending ? " (pendiente)" : ""}</button>`
+  ).join("");
+  renderFocusedMarkup(profiles, markup, "data-select-profile", byId("addAccounts"));
   profiles.hidden = !profiles.childElementCount;
   profiles.previousElementSibling.textContent = profiles.hidden ?
     "Añade una cuenta secundaria sin salir de tu perfil principal." :
     "Selecciona un perfil para abrirlo en su propia terminal.";
   byId("accts").innerHTML = list.map(a => {
-    const stat = (period,tokens,cost) => `<div>${period}<b>${compact(tokens)}</b>${moneySpan(cost)}</div>`;
+    const stat = (period,tokens,suffix) => `<div>${period}<b>${compact(tokens)}</b>${moneySpan(a, suffix)}</div>`;
     return `<article class="box acct" style="--brand:${colorOf(a.service)}">
       <h2 class="name who">${brandIcon(a.service)}${esc(a.service)} · ${esc(a.account ? a.name : "Sin identificar")}</h2>
       <div class="sub">${a.account ? (a.plan ? "Plan " + esc(a.plan) : "Tokens y valor de API") : "Sesiones sin cuenta registrada"}</div>
-      <div class="nums">${stat("Hoy",a.today,a.costToday)}${stat("30 días",a.days30,a.cost30)}${stat("Histórico",a.total,a.cost)}</div>
+      <div class="nums">${stat("Hoy",a.today,"Today")}${stat("30 días",a.days30,"30")}${stat("Histórico",a.total,"")}</div>
       ${a.images ? `<div class="meta">Imágenes generadas · <b>${a.images.total}</b> en total · ${a.images.days30} en 30 días</div>` : ""}
       <div class="meta">Desde ${shortDate(a.first)} · Último uso ${shortDate(a.last)}<br>
         ${a.models.map(m => `${esc(m.model)} <b>${compact(m.tokens)}</b>`).join(" · ")}</div>
@@ -905,6 +971,12 @@ function renderAccounts() {
 function renderAntigravity() {
   const ag = data.antigravity;
   const empty = !ag?.models?.length;
+  const caveats = [];
+  if (ag?.unknownDateTokens > 0) caveats.push(`${compact(ag.unknownDateTokens)} tokens sin fecha; no se atribuyen a ningún periodo.`);
+  const excluded = Object.values(ag?.excludedOtherFamilies || {}).filter(Number.isFinite).reduce((a,b) => a+b, 0);
+  if (excluded > 0) caveats.push(`${compact(excluded)} tokens de otras familias excluidos de estos totales.`);
+  byId("agCoverage").hidden = !caveats.length;
+  updateText(byId("agCoverage"), caveats.join(" "));
   byId("agBox").hidden = empty;
   byId("noAg").hidden = !empty;
   if (empty) { byId("agSince").textContent = ""; return; }
@@ -914,14 +986,14 @@ function renderAntigravity() {
   byId("agRows").innerHTML = ag.models.map(m => `<tr>
       <td class="m">${esc(m.name)}${m.efforts.length ? `<small>${m.efforts.map(esc).join(" · ")}</small>` : ""}
         <div class="track"><div style="width:${Math.max(1.5, 100 * m.total / top)}%;background:${GROUP_COLORS[m.group] || COLORS.gemini}"></div></div></td>
-      ${cell(m.today,"Hoy")}${cell(m.days30,"30 días")}<td data-label="Histórico"><b>${compact(m.total)}</b></td><td data-label="Valor API">${moneySpan(m.unpriced && !m.cost ? null : m.cost)}</td><td data-label="Último uso">${shortDate(m.last)}</td></tr>`).join("");
+      ${cell(m.today,"Hoy")}${cell(m.days30,"30 días")}<td data-label="Histórico"><b>${compact(m.total)}</b></td><td data-label="Valor API">${moneySpan(m)}</td><td data-label="Último uso">${shortDate(m.last)}</td></tr>`).join("");
   const peak = Math.max(...ag.months.map(m => m.total), 1);
   byId("agMonths").innerHTML = ag.months.map(m => {
     const segs = Object.entries(m.groups).map(([g, v]) =>
       `<div style="flex:${v};background:${GROUP_COLORS[g] || "#888"}"></div>`).join("");
     const label = new Date(m.month + "-15T12:00:00").toLocaleDateString("es", { month: "short", year: "2-digit" });
-    return `<div class="col" title="${compact(m.total)} tokens · ${money(m.cost)}"><span class="v">${compact(m.total)}</span>
-      <div class="bar" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span></div>`;
+    return `<div class="col"><span class="v">${compact(m.total)} tokens</span>
+      <div class="bar" aria-hidden="true" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span>${moneySpan(m)}</div>`;
   }).join("");
   const best = ag.months.reduce((a, b) => (!a || b.total > a.total ? b : a), null);
   const media = ag.media || {};
@@ -932,7 +1004,7 @@ function renderAntigravity() {
   };
   byId("agMedia").innerHTML = stat("IMÁGENES", media.image, "Ninguna generada") + stat("VÍDEOS", media.video, "Ninguno generado");
   const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString("es", {month:"long",year:"numeric"}) : "";
-  byId("agTotal").innerHTML = `Valor estimado de API · <b>${money(ag.cost)}</b><br>` +
+  byId("agTotal").innerHTML = `Valor estimado de API · <b>${rowCost(ag)}</b><br>` +
     (best ? `Mes con más uso · <b>${bestMonth}</b> (${compact(best.total)})<br>` : "") +
     (ag.total ? `Modelo más usado · <b>${esc(ag.models[0].name)}</b> (${Math.round(100 * ag.models[0].total / ag.total)} %)` : "");
 }
@@ -971,7 +1043,40 @@ function money(usd) {
   }
   return prices.get(key).format(v);
 }
-const moneySpan = usd => `<span class="money">${money(usd)}</span>`;
+function costText(usd, unpriced = 0, priced) {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || (unpriced > 0 && priced === 0)) return "Sin precio";
+  return money(usd) + (unpriced > 0 ? " (parcial)" : "");
+}
+function rowCost(row, suffix = "") {
+  const unknown = row["unpricedTokens" + suffix] ?? row.unpriced;
+  const amount = row["cost" + suffix];
+  return costText(amount, unknown, row["pricedTokens" + suffix] ?? (row.unpriced && !amount ? 0 : undefined));
+}
+const moneySpan = (row, suffix) => `<span class="money">${rowCost(row, suffix)}</span>`;
+function dayCost(costs, day) {
+  if (!day.total) return costText(0);
+  const coverage = costs.coverageByDay?.[day.key] || {};
+  const estimate = costs.byDay?.[day.key];
+  if (!costs.coverageByDay && costs.unpricedTokens > 0) {
+    return estimate > 0 ? costText(estimate, costs.unpricedTokens) : "Sin precio confirmado";
+  }
+  return costText(estimate, coverage.unpricedTokens, coverage.pricedTokens);
+}
+function rangeCost(costs, days) {
+  if (!days.some(day => day.total > 0)) return costText(0);
+  if (days.length === 30) return costText(costs.cost30, costs.unpricedTokens, costs.pricedTokens);
+  let total = 0, known = false, priced = 0, unpriced = 0;
+  for (const {key} of days) {
+    const value = costs.byDay?.[key];
+    if (typeof value === "number") { total += value; known = true; }
+    priced += costs.coverageByDay?.[key]?.pricedTokens || 0;
+    unpriced += costs.coverageByDay?.[key]?.unpricedTokens || 0;
+  }
+  if (!costs.coverageByDay && costs.unpricedTokens > 0) {
+    return total > 0 ? costText(total, costs.unpricedTokens) : "Sin precio confirmado";
+  }
+  return costText(known ? total : null, unpriced, costs.coverageByDay ? priced : undefined);
+}
 const dateKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
 const FAMILY_LABELS = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" };
@@ -1062,7 +1167,8 @@ function formatEquivWater(ml) {
   if (ml >= 1500) return `≈ ${decimal.format(ml / 1000)} botellas de 1 L`;
   const glasses = ml / 250; // 250 mL por vaso
   if (glasses >= 0.2) return `≈ ${decimal.format(glasses)} vasos de agua (250 mL)`;
-  return `≈ ${integer.format(Math.max(1, Math.round(ml / 5)))} cucharaditas (5 mL)`;
+  if (ml < 5) return "Menos de una cucharadita (5 mL)";
+  return `≈ ${decimal.format(ml / 5)} cucharaditas (5 mL)`;
 }
 function renderImpact() {
   const imp = data.impact;
@@ -1103,13 +1209,13 @@ function renderImpact() {
     <div class="impact-card">
       <div class="label"><span>${icon("bolt")}Electricidad estimada</span><span class="muted">Hoy: ${formatWh(whToday)}</span></div>
       <div class="big energy">${formatWh(whTotal)}</div>
-      <div class="rate">${whPerM !== null ? `Media real: <b>${formatWh(whPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="rate">${whPerM !== null ? `Media estimada: <b>${formatWh(whPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
       <div class="equiv">${formatEquivEnergy(whTotal)}</div>
     </div>
     <div class="impact-card">
-      <div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua (solo refrigeración)" : "Agua total (con red)"}</span><span class="muted">Hoy: ${formatWater(waterToday)}</span></div>
+      <div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua estimada (solo refrigeración)" : "Agua total estimada (con red)"}</span><span class="muted">Hoy: ${formatWater(waterToday)}</span></div>
       <div class="big water">${formatWater(waterTotal)}</div>
-      <div class="rate">${waterPerM !== null ? `Media real: <b>${formatWater(waterPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="rate">${waterPerM !== null ? `Media estimada: <b>${formatWater(waterPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
       <div class="equiv">${formatEquivWater(waterTotal)}</div>
     </div>
     <div class="impact-card">
@@ -1131,14 +1237,25 @@ let chart;
 let selectedDay = null;
 const plot = byId("plot");
 
+function renderChartTable(c, costs) {
+  byId("graphDetails").hidden = !c.peak;
+  updateText(byId("graphWaterLabel"), waterScope === "direct" ? "Agua estimada de refrigeración" : "Agua total estimada");
+  byId("graphRows").innerHTML = c.days.map(d => {
+    const impact = data.impact?.byDay?.[d.key];
+    const water = waterScope === "direct" ? impact?.waterDirectMl : impact?.waterTotalMl;
+    const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES");
+    return `<tr><th scope="row">${date}</th><td>${integer.format(d.total)}</td><td>${dayCost(costs, d)}</td>
+      <td>${impact ? formatWh(impact.wh) : "—"}</td><td>${impact ? formatWater(water) : "—"}</td></tr>`;
+  }).join("");
+}
 function renderChart() {
   const c = chart = chartData(data.spend || {providers: [], days: []});
   const costs = data.cost || {};
-  const estimate = costs.byDay ? c.days.reduce((sum,d) => sum + (costs.byDay[d.key] || 0), 0)
-    : period === 30 ? costs.cost30 : null;
+  const estimate = rangeCost(costs, c.days);
+  renderChartTable(c, costs);
   byId("total").textContent = compact(c.total);
   byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
-  byId("value").textContent = money(estimate);
+  byId("value").textContent = estimate;
   const trend = byId("trend");
   trend.hidden = !(c.previous > 0);
   if (c.previous > 0) {
@@ -1151,7 +1268,7 @@ function renderChart() {
   const today = c.days[c.days.length-1];
   byId("todayBig").textContent = compact(today.total);
   byId("todayBig").title = today.total.toLocaleString("es-ES") + " tokens";
-  byId("todayCost").textContent = money(costs.today);
+  byId("todayCost").textContent = costText(costs.today ?? (!today.total ? 0 : null), costs.unpricedTokensToday, costs.pricedTokensToday);
   byId("todayBar").innerHTML = c.series.map((s,i) => today.values[i] ?
     `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
   byId("todayParts").innerHTML = c.series.map((s,i) => `<div class="part">
@@ -1204,22 +1321,27 @@ function showDay(index, visible = true) {
   const i = Math.max(0, Math.min(chart.n-1, index));
   const d = chart.days[i];
   const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES", {weekday:"long",day:"numeric",month:"short"});
-  const value = money(data.cost?.byDay?.[d.key] ?? (d.total ? null : 0));
+  const value = dayCost(data.cost || {}, d);
   const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString("es-ES")}));
+  const dayImp = data.impact?.byDay?.[d.key];
+  const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
+  const impactLabel = dayImp ? [
+    "Electricidad estimada: " + formatWh(dayImp.wh),
+    (waterScope === "direct" ? "Agua estimada de refrigeración: " : "Agua total estimada: ") + formatWater(dayWater),
+  ] : [];
   plot.setAttribute("aria-valuenow", i+1);
-  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", value, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
+  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", "Valor API: " + value,
+    ...impactLabel, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
   if (!visible) return;
   selectedDay = i;
   const tip = byId("tooltip");
-  const dayImp = data.impact?.byDay?.[d.key];
-  const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
   tip.hidden = byId("cursor").hidden = false;
   tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString("es-ES")} tokens <span class="money">${value}</span></div>` +
     parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
-    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>Electricidad · agua</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
+    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>Electricidad y agua estimadas</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
   const x = i * plot.clientWidth / (chart.n-1);
   byId("cursor").style.left = x + "px";
-  tip.style.left = Math.max(-35, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
+  tip.style.left = Math.max(0, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
     plot.clientWidth-tip.offsetWidth)) + "px";
 }
 function hideDay() {
@@ -1270,8 +1392,9 @@ function renderView() {
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (view === "resumen") {
-    changed(renderTiles, providers, data.hiddenTiles, Math.floor(now / 30000));
-    changed(renderChart, spend, cost, currency, period, dateKey(new Date(data.refreshedAt)));
+    changed(renderTiles, providers, data.hiddenTiles);
+    updateTileClock();
+    changed(renderChart, spend, cost, impact?.byDay, currency, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderImpact, impact, spend, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderExtras, models, tools, streak, accounts, currency, rate);
   } else if (view === "proyectos") {
@@ -1283,14 +1406,24 @@ function renderView() {
   }
 }
 
+function renderDataWarnings() {
+  const warnings = Array.isArray(data.dataWarnings) ? data.dataWarnings : [];
+  byId("dataWarnings").hidden = !warnings.length;
+  byId("dataWarnings").innerHTML = warnings.map(w => `<li>${esc(w.source)}: ${esc(w.message)}</li>`).join("");
+}
 function render() {
   if (!data) return;
   byId("geminiAppHelp").hidden = data.platform !== "Darwin";
   renderPrices(data.cost || {});
+  changed(renderDataWarnings, data.dataWarnings);
   renderView();
   const time = new Date(data.refreshedAt);
-  byId("stamp").textContent = isFinite(time) ? time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}) : "—";
-  byId("status").title = "Última actualización · " + time.toLocaleString("es-ES");
+  const stamp = byId("stamp");
+  const full = time.toLocaleString("es-ES");
+  updateText(stamp, time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}));
+  stamp.dateTime = data.refreshedAt;
+  stamp.setAttribute("aria-label", "Datos del " + full);
+  byId("status").title = "Datos del " + full;
 }
 
 const tools = {
@@ -1312,10 +1445,25 @@ function setFeedback(text, warn = false) {
   el.classList.toggle("warn", warn);
 }
 let confirmRemove = false;
+let profileBusy = false;
+let profileSession = 0;
 function resetRemoveConfirm() {
   confirmRemove = false;
-  byId("removeProfile").textContent = "Eliminar perfil";
+  byId("removeProfile").textContent = "Desvincular perfil";
 }
+function openProfile(provider, alias = "", opener = document.activeElement) {
+  profileSession++;
+  if (provider) byId("provider").value = provider;
+  byId("alias").value = alias;
+  byId("manual").open = false;
+  profilePreview();
+  showChosDialog(byId("connect"), opener);
+  if (!profileBusy) byId("alias").focus();
+}
+byId("profiles").addEventListener("click", event => {
+  const button = event.target.closest("[data-select-profile]");
+  if (button) openProfile(button.dataset.provider, button.dataset.alias, button);
+});
 function profilePreview() {
   resetRemoveConfirm();
   const {provider,alias,valid,known,pending} = selectedProfile();
@@ -1327,7 +1475,7 @@ function profilePreview() {
     `$env:${t.env} = Join-Path $HOME '${folder}'\nNew-Item -ItemType Directory -Force $env:${t.env} | Out-Null\n${run}` :
     `(export ${t.env}="$HOME/${folder}" && mkdir -p "$${t.env}" && ${run})`;
   byId("manual").querySelector("summary").textContent = (known ? "Usar este perfil en " : "Configurar desde ") + (windows ? "PowerShell" : "la terminal");
-  byId("manual").open = data?.platform === "Linux";
+  if (data?.platform === "Linux") byId("manual").open = true;
   byId("launch").disabled = !valid;
   byId("launch").hidden = data?.platform === "Linux";
   byId("launch").textContent = known ? "Abrir perfil" : pending ? "1 · Reintentar acceso" : "1 · Abrir terminal";
@@ -1340,7 +1488,7 @@ function profilePreview() {
   byId("check").textContent = known || data?.platform === "Linux" ? "Comprobar" : "2 · Comprobar";
   const note = byId("providerNote");
   if (provider === "gemini") {
-    note.textContent = "Nota: Google cerró el inicio de sesión personal en Gemini CLI. Para cuentas personales de Gemini usa Antigravity (se detecta automáticamente). Gemini CLI solo funciona con Google Cloud/Enterprise o clave de API.";
+    note.textContent = "Usa un método de acceso disponible en tu versión de Gemini CLI. Si utilizas Antigravity, ChosToken lo detecta por separado.";
     note.hidden = false;
   } else {
     note.textContent = "";
@@ -1352,62 +1500,77 @@ function profilePreview() {
   else setFeedback("");
 }
 byId("alias").oninput = byId("provider").onchange = profilePreview;
-byId("launch").onclick = async () => {
-  const {provider,alias,valid,known} = selectedProfile();
-  if (!valid) return;
-  byId("launch").disabled = true;
-  try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    setFeedback(message, /No se encontró|ya existe/i.test(message));
-  } catch {
-    setFeedback("No se pudo iniciar el asistente. Usa el comando manual.", true);
-    byId("manual").open = true;
-  } finally {
-    byId("launch").disabled = !selectedProfile().valid;
+function setProfileBusy(busy) {
+  profileBusy = busy;
+  byId("provider").disabled = byId("alias").disabled = busy;
+  for (const id of ["launch", "discard", "removeProfile", "check"]) {
+    if (busy) byId(id).setAttribute("aria-disabled", "true");
+    else byId(id).removeAttribute("aria-disabled");
   }
-};
-byId("discard").onclick = async () => {
-  const {provider,alias,pending} = selectedProfile();
-  if (!pending) return;
-  byId("discard").disabled = true;
+}
+async function postProfile(provider, alias, mode) {
+  const res = await apiRequest("/api/profiles", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({provider, alias, mode}),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(result?.message || "No se pudo completar la operación.");
+  return result?.message || "";
+}
+async function profileOperation(mode, {provider, alias}) {
+  if (profileBusy) return;
+  const session = profileSession;
+  const stillOpen = () => byId("connect").open && session === profileSession;
+  const action = document.activeElement;
+  setProfileBusy(true);
+  setFeedback(mode === "check" ? "Buscando perfiles…" : "Completando la operación…");
   try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"delete"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    await load(true);
-    profilePreview();
-    setFeedback(message);
-  } catch {
-    setFeedback("No se pudo descartar el perfil pendiente.", true);
+    const message = mode === "check" ? "" : await postProfile(provider, alias, mode);
+    if (mode === "unlink" || mode === "discard" || mode === "check") {
+      const updated = await load(true);
+      if (!stillOpen()) return;
+      profilePreview();
+      if (!updated) {
+        setFeedback(message ? message + " No se pudo actualizar la vista. Pulsa Actualizar." :
+          "No se pudo comprobar el perfil. Inténtalo de nuevo.", true);
+      } else if (mode === "check" && !selectedProfile().known) {
+        setFeedback("Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.", true);
+      } else if (message) {
+        setFeedback(message);
+      }
+    } else if (stillOpen()) {
+      setFeedback(message);
+    }
+  } catch (error) {
+    if (!stillOpen()) return;
+    resetRemoveConfirm();
+    setFeedback(error?.message && !(error instanceof TypeError) ? error.message : "No se pudo completar la operación. Inténtalo de nuevo.", true);
+    if (mode === "login" || mode === "use") byId("manual").open = true;
   } finally {
-    byId("discard").disabled = !selectedProfile().pending;
+    setProfileBusy(false);
+    if (stillOpen() && action?.hidden && byId("connect").contains(action)) byId("alias").focus();
   }
+}
+byId("launch").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.valid) profileOperation(profile.known ? "use" : "login", profile);
 };
-byId("removeProfile").onclick = async () => {
-  const {provider,alias,known} = selectedProfile();
-  if (!known) return;
+byId("discard").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.pending) profileOperation("discard", profile);
+};
+byId("removeProfile").onclick = () => {
+  if (profileBusy) return;
+  const profile = selectedProfile();
+  if (!profile.known) return;
   if (!confirmRemove) {
     confirmRemove = true;
-    byId("removeProfile").textContent = "¿Seguro? Pulsa de nuevo";
-    setFeedback("Se eliminará este perfil secundario y su tarjeta de Resumen. Tu cuenta principal no se toca.", true);
+    byId("removeProfile").textContent = "Confirmar desvinculación";
+    setFeedback("Se retirará de ChosToken y de Inicio. Se conservarán su carpeta, configuración y datos locales. Puedes volver a conectar el mismo perfil.", true);
     return;
   }
-  byId("removeProfile").disabled = true;
-  try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"remove"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    await load(true);
-    profilePreview();
-    setFeedback(message);
-  } catch {
-    resetRemoveConfirm();
-    setFeedback("No se pudo eliminar el perfil secundario.", true);
-  } finally {
-    byId("removeProfile").disabled = !selectedProfile().known;
-  }
+  profileOperation("unlink", profile);
 };
 byId("tiles").addEventListener("click", e => {
   const btn = e.target.closest("[data-hide-tile]");
@@ -1430,86 +1593,155 @@ byId("copy").onclick = async () => {
     setFeedback("Copia el texto seleccionado.");
   }
 };
-byId("check").onclick = async () => {
-  byId("check").disabled = true;
-  setFeedback("Buscando perfiles…");
-  const updated = await load(true);
-  profilePreview();
-  if (!updated) setFeedback("No se pudo actualizar. Vuelve a intentarlo.", true);
-  else if (!selectedProfile().known) setFeedback("Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.", true);
+byId("check").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.valid) profileOperation("check", profile);
 };
-let currentLoad;
-async function load(force, wait = Boolean(data)) {
-  if (currentLoad) {
-    if (!force) return currentLoad;
-    await currentLoad;
-  }
-  currentLoad = readUsage(force, wait);
-  try { return await currentLoad; } finally { currentLoad = null; }
+const REFRESH_DEADLINE_MS = 20000;
+const SNAPSHOT_MAX_AGE_MS = 60000;
+let currentLoad, queuedForce;
+function beginLoad(force, wait) {
+  const job = {force, controller: new AbortController(), paused: false};
+  currentLoad = job;
+  job.promise = readUsage(job, wait).finally(() => {
+    if (currentLoad === job) currentLoad = null;
+  });
+  return job.promise;
 }
-async function readUsage(force, wait) {
+function load(force = false, wait = false) {
+  if (!localCapability) return Promise.resolve(false);
+  if (!currentLoad || currentLoad.controller.signal.aborted) return beginLoad(force, wait);
+  if (!force || currentLoad.force) return currentLoad.promise;
+  if (!queuedForce) {
+    queuedForce = currentLoad.promise.then(() => {
+      queuedForce = null;
+      return load(true);
+    });
+  }
+  return queuedForce;
+}
+function updateText(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
+function refreshState(state, message = "") {
+  const status = byId("status");
+  const error = byId("error");
+  status.classList.toggle("problem", state === "failed" || state === "old");
+  status.classList.toggle("updating", state === "updating");
+  status.dataset.state = state;
+  updateText(byId("stampLabel"), {
+    fresh: "Actualizado", updating: "Actualizando…",
+    old: "Datos anteriores", failed: "No actualizado",
+  }[state]);
+  if (message) updateText(error, message);
+  error.hidden = !message;
+}
+function applySnapshot(snapshot) {
+  if (!Number.isFinite(Date.parse(snapshot?.refreshedAt))) throw new Error("Datos incompletos");
+  if (data && Date.parse(snapshot.refreshedAt) < Date.parse(data.refreshedAt)) return;
+  data = snapshot;
+  now = Date.now();
+  byId("content").hidden = false;
+  byId("loading").hidden = true;
+  if (panelOpen && !document.hidden) render();
+}
+async function readUsage(job, wait) {
   const button = byId("refresh");
-  button.disabled = force;
-  button.setAttribute("aria-busy","true");
+  if (job.force) button.setAttribute("aria-disabled", "true");
+  button.setAttribute("aria-busy", "true");
+  if (!data) byId("loading").hidden = false;
+  if (job.force || !data || byId("status").dataset.state === "old") refreshState("updating");
+  const deadline = setTimeout(() => job.controller.abort(), REFRESH_DEADLINE_MS);
+  let query = job.force ? "?refresh=1" : wait ? "?wait=1" : "";
   try {
-    const query = force ? "?refresh=1" : wait ? "?wait=1" : "";
-    const request = q => fetch("/api/usage" + q, {cache:"no-store",headers:{"X-ChosToken":"1"}});
-    let res = await request(query);
-    // Como mucho ~45 s esperando la primera lectura: si el motor no responde, se avisa en vez de seguir sin fin.
-    for (let tries = 0; res.status === 202; tries++) {
-      if (tries >= 75) throw new Error("El motor tarda demasiado");
-      byId("loading").textContent = "Leyendo tus registros y consultando cuotas…";
-      await new Promise(resolve => setTimeout(resolve, 600));
-      res = await request("?wait=1");
+    for (;;) {
+      const res = await apiRequest("/api/usage" + query, {
+        cache: "no-store", signal: job.controller.signal,
+      });
+      if (job.paused) return false;
+      const updating = res.status === 202 || res.headers.get("X-ChosToken-Updating") === "1";
+      if (res.status === 403) {
+        refreshState("failed", "La sesión local ya no es válida. Abre ChosToken desde la aplicación.");
+        return false;
+      }
+      if (!res.ok) throw new Error("No se pudieron leer los datos");
+      if (res.status !== 202) {
+        const snapshot = await res.json();
+        if (job.paused) return false;
+        applySnapshot(snapshot);
+      }
+      if (updating) {
+        refreshState("updating");
+        if (!data) updateText(byId("loading"), "Leyendo tus registros y consultando cuotas.");
+        await new Promise(resolve => setTimeout(resolve, 600));
+        query = "?wait=1";
+        continue;
+      }
+      if (res.headers.get("X-ChosToken-Refresh-Failed") === "1") {
+        refreshState("failed", "Falló la actualización. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar.");
+        return false;
+      }
+      if (Date.now() - Date.parse(data.refreshedAt) > SNAPSHOT_MAX_AGE_MS) {
+        refreshState("old");
+        if (query === "") { query = "?wait=1"; continue; }
+        return false;
+      }
+      refreshState("fresh");
+      return true;
     }
-    if (!res.ok) throw new Error("No se pudieron leer los datos");
-    const fresh = await res.json();
-    if (!fresh.refreshedAt) throw new Error("Datos incompletos");
-    data = fresh;
-    now = Date.now();
-    byId("content").hidden = false;
-    if (panelOpen && !document.hidden) render();
-    byId("error").hidden = true;
-    byId("status").classList.remove("problem");
-    // Al abrir se ve primero la copia inmediata y, si es antigua, se espera al cálculo en curso.
-    if (!wait && !force && panelOpen && !document.hidden && now - Date.parse(data.refreshedAt) > 45000) {
-      setTimeout(() => load(false, true), 0);
-    }
-    return true;
   } catch {
-    byId("error").textContent = data ? "No se pudo actualizar. Se conservan los últimos datos. Vuelve a pulsar Actualizar." :
-      "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.";
-    byId("error").hidden = false;
-    byId("status").classList.add("problem");
+    if (job.paused) return false;
+    refreshState("failed", data ?
+      "No se pudo actualizar. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar." :
+      "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.");
+    return false;
   } finally {
-    byId("loading").hidden = true;
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
+    clearTimeout(deadline);
+    if (currentLoad === job) {
+      byId("loading").hidden = true;
+      button.removeAttribute("aria-disabled");
+      button.removeAttribute("aria-busy");
+    }
   }
 }
 
-function navigate() {
+function focusSection() {
+  const heading = !byId("content").hidden &&
+    document.querySelector(`[data-view="${view}"] h1`);
+  if (heading) heading.tabIndex = -1;
+  (heading || byId("contenido")).focus({preventScroll: true});
+}
+function navigate(moveFocus = false) {
   const links = [...document.querySelectorAll("nav a")];
   const active = links.find(a => a.hash === location.hash) || links[0];
   links.forEach(a => a === active ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = "#" + el.dataset.view !== active.hash; });
   view = active.hash.slice(1);
+  document.title = active.textContent.trim() + " · ChosToken";
   hideDay();
   now = Date.now();
   renderView();
+  if (moveFocus) focusSection();
   window.scrollTo(0,0);
 }
 function markButtons(key,value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute("aria-pressed",b.dataset[key] === String(value)));
 }
-window.addEventListener("hashchange", navigate);
-byId("refresh").addEventListener("click", () => load(true));
+window.addEventListener("hashchange", () => navigate(true));
+byId("skipLink").addEventListener("click", event => {
+  event.preventDefault();
+  focusSection();
+  byId("contenido").scrollIntoView();
+});
+byId("refresh").addEventListener("click", () => {
+  if (byId("refresh").getAttribute("aria-disabled") !== "true") load(true);
+});
 byId("query").addEventListener("input", renderView);
 byId("sort").addEventListener("change", renderView);
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
   currencyChosen = true;
   currency = b.dataset.currency;
-  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+  apiRequest("/api/prefs", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({name:"currency", value:currency}),keepalive:true}).catch(() => {});
   try { localStorage.setItem("aiusage.currency", currency); } catch { /* Preferencia solo para esta ventana. */ }
   markButtons("currency", currency);
@@ -1519,7 +1751,7 @@ document.querySelectorAll("[data-days]").forEach(b => b.addEventListener("click"
   periodChosen = true;
   period = b.dataset.days === "all" ? "all" : Number(b.dataset.days);
   selectedDay = null;
-  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+  apiRequest("/api/prefs", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({name:"period", value:String(period)}),keepalive:true}).catch(() => {});
   markButtons("days",period);
   hideDay();
@@ -1528,23 +1760,34 @@ document.querySelectorAll("[data-days]").forEach(b => b.addEventListener("click"
 document.querySelectorAll("[data-water]").forEach(b => b.addEventListener("click", () => {
   waterChosen = true;
   waterScope = b.dataset.water === "direct" ? "direct" : "total";
-  fetch("/api/prefs", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+  apiRequest("/api/prefs", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({name:"waterScope", value:waterScope}),keepalive:true}).catch(() => {});
   try { localStorage.setItem("aiusage.waterScope", waterScope); } catch { /* Preferencia solo para esta ventana. */ }
   markButtons("water", waterScope);
   hideDay();
   renderView();
 }));
+const modalOpeners = new WeakMap();
+function showChosDialog(dialog, opener) {
+  modalOpeners.set(dialog, {opener, key: opener?.dataset.selectProfile});
+  if (dialog.id === "hiddenTilesDialog") byId("hiddenTilesError").hidden = true;
+  dialog.showModal();
+}
 document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
-  if (b.dataset.dialog === "connect") {
-    byId("alias").value = "";
-    profilePreview();
-  }
-  byId(b.dataset.dialog).showModal();
+  if (b.dataset.dialog === "connect") openProfile(undefined, "", b);
+  else showChosDialog(byId(b.dataset.dialog), b);
 }));
 document.querySelectorAll("dialog").forEach(d => {
   d.querySelector("button").addEventListener("click", () => d.close());
   d.addEventListener("click", e => { if (e.target === d) d.close(); });
+  d.addEventListener("close", () => {
+    if (document.querySelector("dialog[open]")) return;
+    const {opener, key} = modalOpeners.get(d) || {};
+    const replacement = key && [...byId("profiles").querySelectorAll("[data-select-profile]")]
+      .find(el => el.dataset.selectProfile === key);
+    const target = replacement || (opener?.isConnected && !opener.closest("[hidden]") ? opener : null);
+    (target || (view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({preventScroll: true});
+  });
 });
 let panelOpen = true;
 let pollTimer, clockTimer;
@@ -1552,10 +1795,15 @@ function setPanelOpen(open) {
   panelOpen = open;
   clearInterval(pollTimer);
   clearInterval(clockTimer);
+  if (!localCapability) return;
   if (!open || document.hidden) {
+    if (currentLoad && !currentLoad.force) {
+      currentLoad.paused = true;
+      currentLoad.controller.abort();
+    }
     // Solo la ventana independiente mantiene vivo el servidor con cierre automático.
     if (!document.documentElement.classList.contains("embed")) {
-      pollTimer = setInterval(() => fetch("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
+      pollTimer = setInterval(() => apiRequest("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
     }
     return;
   }
@@ -1565,35 +1813,41 @@ function setPanelOpen(open) {
   pollTimer = setInterval(() => load(false), 60000);
   clockTimer = setInterval(() => {
     now = Date.now();
-    // Mismos argumentos que en renderView: si no, la tarjeta se redibuja aunque nada cambie.
-    if (data && view === "resumen") changed(renderTiles, data.providers, data.hiddenTiles, Math.floor(now / 30000));
+    if (data && view === "resumen") updateTileClock();
   }, 30000);
 }
 document.addEventListener("visibilitychange", () => setPanelOpen(panelOpen));
 navigate();
 markButtons("currency",currency);
 markButtons("water",waterScope);
-setPanelOpen(true);
-// Los contenedores nativos usan un puerto nuevo en cada arranque: las preferencias se guardan en el motor.
-fetch("/api/prefs", {cache:"no-store"}).then(r => r.json()).then(saved => {
-  let redraw = false;
-  if (!currencyChosen && ["USD","EUR"].includes(saved.currency) && saved.currency !== currency) {
-    currency = saved.currency;
-    markButtons("currency", currency);
-    redraw = true;
-  }
-  if (!periodChosen && ["7","30","90","all"].includes(saved.period) && saved.period !== String(period)) {
-    period = saved.period === "all" ? "all" : Number(saved.period);
-    markButtons("days", period);
-    redraw = true;
-  }
-  if (!waterChosen && ["total","direct"].includes(saved.waterScope) && saved.waterScope !== waterScope) {
-    waterScope = saved.waterScope;
-    markButtons("water", waterScope);
-    redraw = true;
-  }
-  if (redraw) render();
-}).catch(() => {});
+if (!localCapability) {
+  byId("loading").hidden = true;
+  byId("currency").hidden = byId("refresh").hidden = true;
+  byId("error").textContent = "Abre ChosToken desde la aplicación.";
+  byId("error").hidden = false;
+} else {
+  setPanelOpen(true);
+  // Los contenedores nativos usan un puerto nuevo en cada arranque: las preferencias se guardan en el motor.
+  apiRequest("/api/prefs", {cache:"no-store"}).then(r => r.ok ? r.json() : {}).then(saved => {
+    let redraw = false;
+    if (!currencyChosen && ["USD","EUR"].includes(saved.currency) && saved.currency !== currency) {
+      currency = saved.currency;
+      markButtons("currency", currency);
+      redraw = true;
+    }
+    if (!periodChosen && ["7","30","90","all"].includes(saved.period) && saved.period !== String(period)) {
+      period = saved.period === "all" ? "all" : Number(saved.period);
+      markButtons("days", period);
+      redraw = true;
+    }
+    if (!waterChosen && ["total","direct"].includes(saved.waterScope) && saved.waterScope !== waterScope) {
+      waterScope = saved.waterScope;
+      markButtons("water", waterScope);
+      redraw = true;
+    }
+    if (redraw) render();
+  }).catch(() => {});
+}
 </script>
 </body>
 </html>

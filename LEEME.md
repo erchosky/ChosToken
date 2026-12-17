@@ -31,37 +31,42 @@ Cada tarjeta avisa de tu ritmo: «a este ritmo se agota en ~1 h 40 m» o «llega
 
 Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesión de Claude Code o Codex de una cuenta caduca, ChosToken la renueva y la guarda en el mismo sitio que la herramienta oficial (Llavero o su archivo), sin copiarla a ningún otro lugar. Si la renovación es rechazada, vuelve a iniciar sesión en la herramienta oficial. La compatibilidad con los formatos de inicio de sesión depende de las versiones de las herramientas. Antigravity y la app de Gemini del Mac se detectan automáticamente y no tienen asistente de perfiles. De Antigravity solo se cuentan los modelos de Google: lo que hagas allí con Claude o GPT no aparece. Codex debe guardar la sesión en su archivo, que es lo predeterminado; si configuras cli_auth_credentials_store para usar el Llavero, ChosToken no podrá leer sus cuotas en vivo.
 
+**Desvincular** deja de mostrar y consultar el perfil en ChosToken. **Descartar** hace lo mismo con un perfil pendiente. Ninguna de las dos acciones borra su carpeta, credenciales, configuraciones o historiales. Para volver a vincularlo, elige la misma herramienta y el mismo alias. En macOS, si desvinculas un perfil Claude, ChosToken no consulta entradas secundarias del Llavero cuyo perfil no puede verificar; las cuotas asociadas pueden dejar de mostrarse hasta que lo vuelvas a vincular.
+
 ## Leer el panel
 
 - Resumen muestra el porcentaje restante y la hora del siguiente reinicio. El anillo exterior corresponde a la primera fila. El interior corresponde a la segunda. La marca roja indica el ritmo uniforme. Las copias antiguas se identifican con su antigüedad y se excluyen del mínimo de la barra.
 - Pasa el puntero por una tarjeta y pulsa el ojo tachado para ocultarla de Resumen; deja de contar para el porcentaje de la barra de menús o del área de notificación. El botón Ocultas las vuelve a mostrar.
-- El gráfico permite elegir 7 o 30 días, incluido hoy. Para consultar un día pasa el ratón, toca el gráfico o usa Tab y las flechas. La moneda se guarda localmente.
+- El gráfico permite elegir 7, 30 o 90 días, o todo el historial. Para consultar un día pasa el ratón, toca el gráfico o usa Tab y las flechas. La moneda se guarda localmente.
 - Los límites del proveedor pueden incluir uso desde otros dispositivos. Los tokens, proyectos y creaciones proceden de registros de este equipo. El valor de API estima el precio de los tokens y no implica un cargo adicional en tu suscripción.
-- Huella ambiental estima la electricidad (Wh / kWh) y el agua (mL / L) de tu consumo y tu media por millón de tokens, diferenciando entrada sin caché, lectura de caché KV, escritura y salida, y permitiendo alternar entre agua total (con red eléctrica) y solo refrigeración directa del centro de datos.
+- El valor de API usa el catálogo y el cambio disponibles al consultar; una estimación parcial excluye tokens sin tarifa identificable. «Sin precio» no significa gratis.
+- La huella ambiental estima electricidad (Wh / kWh) y agua (mL / L) con factores supuestos de entrada, salida, caché y centro de datos. No mide consumos reales del equipo ni del proveedor. El agua total incluye refrigeración y generación eléctrica; el modo directo solo estima refrigeración en el centro de datos. La media por millón de tokens también es estimada.
 - Proyectos muestra hasta 12 carpetas por consumo de los últimos 30 días. Puedes buscar por nombre, herramienta o modelo y ordenar por uso o valor.
 - Cuentas desglosa el historial de Claude Code y Codex. Gemini CLI aparece en Resumen y Herramientas. Antigravity muestra modelos, meses y creaciones. Gemini para macOS permite contar imágenes descargadas, vídeos y música identificables en sus registros locales.
 - Para cambiar nombres puedes crear nombres.json en la carpeta de datos con una equivalencia como {"trabajo":"Oficina"}. Usa fragmentos sin correo completo. Los perfiles secundarios utilizan preferentemente su alias de carpeta.
 
 ## Datos y privacidad
 
-La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
+La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Cada ejecución genera una clave temporal para acceder a los datos del panel. Si lo abres manualmente, usa la dirección completa que indica el motor y mantenla privada. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
 
 - En Mac los datos están en ~/Library/Application Support/ChosToken.
 - En Windows están en %LOCALAPPDATA%\ChosToken.
 - Al ejecutar el código fuente se usa su propia carpeta o la indicada en CHOSTOKEN_DATA.
-- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. La caché se puede regenerar. Los registros de uso originales pertenecen a cada herramienta.
+- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. Las cuotas guardadas caducan tras 45 días sin verse; las preferencias y los recuentos históricos se mantienen. La caché regenerable `.cache/parsed.pickle` puede conservar nombres y rutas locales, referencias de sesiones y contadores hasta que desaparecen las fuentes o se desvincula el perfil y se reescribe la caché. No distribuyas esta caché ni copies la carpeta de datos completa sin revisarla. Los registros de uso originales pertenecen a cada herramienta; desvincular no es un borrado de datos ni de copias anteriores.
 
 ## Desarrollo y compilación
 
 El motor funciona con Python 3.9 o posterior y su biblioteca estándar. El panel HTML no usa frameworks ni CDN. Desde Proyecto puedes ejecutar en macOS, Windows o Linux los siguientes comandos. En Windows sustituye python3 por py -3 si lo necesitas.
 
-    python3 -m unittest -q
+    python3 -B probar_offline.py
     python3 ai_usage.py --no-open
 
-Abre http://127.0.0.1:8787/ o la dirección que indique el programa. Para compilar los paquetes utiliza macOS con las herramientas de Xcode, Swift 5.7 o posterior y el SDK de .NET para la versión de Windows. La compilación descarga CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. Verifica los hashes SHA-256 antes de extraerlos. No instala paquetes de pip. Puedes indicar un directorio de compilación privado y de confianza con CHOSTOKEN_SDK para reutilizar esas descargas.
+La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Para abrir el panel manualmente, usa la dirección temporal completa que indica el programa, incluido el fragmento final. No la compartas.
+
+Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y Swift 5.7 o posterior; para el destino Windows puedes usar macOS con SDK de .NET o Windows con un compilador C# compatible. La compilación obtiene CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. No instala paquetes de pip. CHOSTOKEN_SDK permite guardar únicamente las descargas en un directorio privado: cada compilación vuelve a verificar el archivo y lo extrae en una etapa nueva.
 
     python3 distribuir.py mac
     python3 distribuir.py windows
     python3 distribuir.py todo
 
-Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0.zip, respectivamente. El ZIP se construye con una lista explícita de archivos. Se incluye el logo original en assets/original.png y su adaptación para los iconos. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
+Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
