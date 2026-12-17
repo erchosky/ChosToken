@@ -964,40 +964,30 @@ _known_lock = threading.Lock()
 
 
 def short_name(email: str | None, account: str | None) -> str:
-    """Nombre corto de una cuenta. Se recuerda (sin el correo) para cuando su sesión ya no esté."""
+    """Usa nombres elegidos o una referencia corta, nunca un fragmento automático del correo."""
     if email:
-        name = next((alias for fragment, alias in account_aliases().items() if fragment in email.lower()),
-                    None) or re.split(r"[.+@]", email)[0] or "cuenta"
-        if account:
-            remember_name(account, name)
-        return name
+        alias = next((name for fragment, name in account_aliases().items() if fragment in email.lower()), None)
+        if alias:
+            if account:
+                remember_name(account, alias)
+            return alias
     if account:
-        # nombres.json también admite el principio del id de la cuenta ("12345678": "Trabajo").
+        # nombres.json también admite el principio del ID de la cuenta.
         alias = next((v for k, v in account_aliases().items() if len(k) >= 6 and account.lower().startswith(k)), None)
         if alias:
             return alias
         with _known_lock:
-            if not _known_names:
-                _known_names.update(load_state().get("knownAccounts") or {})
             known = _known_names.get(account)
         if known:
             return known
-    if account and account.startswith("local-"):
-        return "cuenta " + account[-6:]
-    return f"cuenta {account[:8]}" if account else "sin identificar"
+        return "cuenta " + profile_key(account)[-8:]
+    return "sin identificar"
 
 
 def remember_name(account: str, name: str):
+    # La asociación entre una cuenta y su alias solo vive en esta ejecución.
     with _known_lock:
-        if not _known_names:
-            _known_names.update(load_state().get("knownAccounts") or {})
-        if _known_names.get(account) == name:
-            return
         _known_names[account] = name
-        save_state("knownAccounts", dict(_known_names))
-
-
-_claude_memo = LastResult()
 
 
 def claude_records(profiles: list) -> tuple[list, list]:
@@ -1314,13 +1304,19 @@ def claude_limits(profiles: list, force: bool) -> list[dict]:
     return result
 
 
+def claude_account_reference(account):
+    if re.fullmatch(r"h1:[0-9a-f]{64}", account):
+        return account
+    return "h1:" + hashlib.sha256(account.encode()).hexdigest()
+
+
 def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
     state = load_state()
     sessions = claude_credentials(profiles)
     if not sessions:
         return [{"name": "Claude", "status": "error", "windows": [], "error": "Inicia sesión en Claude Code"}]
-    free = set(state.get("freeAccounts") or []) - {None}
-    previous_free = free.copy()
+    saved_free = {key for key in state.get("freeAccounts") or [] if isinstance(key, str)}
+    free = {claude_account_reference(key) for key in saved_free}
 
     def query(session):
         key = session["account"]
@@ -1345,7 +1341,7 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
         if email:
             ACCOUNT_NAMES[account] = email
         name = "Claude · " + profile_name(profile, email, account)
-        is_free = info["orgType"] == "claude_free" if info.get("orgType") else account in free
+        is_free = info["orgType"] == "claude_free" if info.get("orgType") else claude_account_reference(account) in free
         if is_free:
             return account, True, {"name": name, "status": "paused", "windows": [], "plan": "Free",
                                    "error": "El plan gratuito no incluye cuotas de Claude Code."}
@@ -1378,12 +1374,12 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
                 continue
             account, is_free, tile = result
             if is_free:
-                free.add(account)
+                free.add(claude_account_reference(account))
             else:
-                free.discard(account)
+                free.discard(claude_account_reference(account))
             if account not in tiles or tile["status"] == "ok":
                 tiles[account] = tile
-    if previous_free != free:
+    if saved_free != free:
         save_state("freeAccounts", sorted(free))
     disambiguate(tiles)
     return list(tiles.values())
@@ -2518,27 +2514,37 @@ def update_hidden_tiles(action: str, name: str | None = None) -> list[str]:
     return ordered
 
 
+def detached_tile(name, key):
+    provider, _, alias = key.partition("/")
+    service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}.get(provider)
+    if not service or not alias:
+        return False
+    prefixes = (f"{service} · {alias[:1].upper() + alias[1:]}", f"{service} · {alias.capitalize()}")
+    return any(name == p or name.startswith(p + " · ") for p in prefixes)
+
+
 def forget_profile_tiles(provider: str, alias: str):
     """Elimina de la memoria local las tarjetas recordadas de un perfil secundario borrado."""
     global _tile_buffer, _tile_dirty
-    service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}[provider]
-    pretty = alias[:1].upper() + alias[1:]
-    prefixes = (f"{service} · {pretty}", f"{service} · {alias.capitalize()}")
+    detached = f"{provider}/{alias}"
     if _tile_buffer is None:
         _tile_buffer = load_state().get("lastTiles") or {}
     removed = False
     for key in list(_tile_buffer):
-        if any(key == p or key.startswith(p + " · ") for p in prefixes):
+        if detached_tile(key, detached):
             del _tile_buffer[key]
             removed = True
     if removed:
         _tile_dirty = True
         flush_tiles()
     hidden = hidden_tiles()
-    cleaned_hidden = [h for h in hidden if not any(h == p or h.startswith(p + " · ") for p in prefixes)]
+    cleaned_hidden = [h for h in hidden if not detached_tile(h, detached)]
     if len(cleaned_hidden) != len(hidden):
         save_state("hiddenTiles", sorted(cleaned_hidden))
     _claude_tiles.update(at=0.0, key=None, value=None)
+    if provider == "claude":
+        _profile_info.clear()
+        _claude_cache.clear()
     _codex_live_cache.update(at=0.0, value={}, profiles=None)
     _gemini_caches.clear()
     _gemini_paths.clear()
@@ -2583,8 +2589,13 @@ def remember_tiles(tiles: list) -> list:
             out.append(stale_tile(saved[tile["name"]], note=tile.get("error")))
         else:
             out.append(tile)
+    detached = unlinked_profiles()
     for name, entry in list(saved.items()):
         if name in present:
+            continue
+        if any(detached_tile(name, key) for key in detached):
+            del saved[name]
+            changed = True
             continue
         if now - entry.get("seenAt", 0) > KEEP_TILE_DAYS * 86400:
             del saved[name]
@@ -3363,6 +3374,8 @@ def main():
     else:
         print(f"ChosToken en 127.0.0.1:{server.server_port}  (Ctrl+C para salir)", flush=True)
     load_disk_cache()
+    if load_state().get("knownAccounts"):
+        save_state("knownAccounts", {})  # Retira el índice histórico de IDs y nombres derivados.
     load_prices()
     refresh_in_background()
     # Precios y cambio del día en segundo plano; al llegar, se recalcula.
