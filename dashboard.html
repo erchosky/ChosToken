@@ -477,7 +477,7 @@
   </div>
   <p class="muted" id="hint">Usa letras sin acentos, números, guiones o guiones bajos. No introduzcas correos ni claves.</p>
   <p class="muted" id="providerNote" hidden></p>
-  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button><button id="discard" hidden>Descartar pendiente</button><button id="removeProfile" class="danger" hidden>Eliminar perfil</button></div>
+  <div class="steps"><button class="primary" id="launch" disabled>1 · Abrir terminal</button><button id="check" disabled>2 · Comprobar</button><button id="discard" hidden>Descartar pendiente</button><button id="removeProfile" class="danger" hidden>Desvincular perfil</button></div>
   <p role="status" id="feedback"></p>
   <details id="manual"><summary>Configurar desde la terminal</summary>
     <code id="command"></code><div class="steps"><button id="copy" disabled>Copiar comando</button></div>
@@ -855,12 +855,7 @@ function renderAccounts() {
   for (const {alias,provider} of data.profiles || []) {
     const button = document.createElement("button");
     button.textContent = tools[provider].name + " · " + alias;
-    button.onclick = () => {
-      byId("provider").value = provider;
-      byId("alias").value = alias;
-      profilePreview();
-      byId("connect").showModal();
-    };
+    button.onclick = () => openProfile(provider, alias);
     profiles.append(button);
   }
   for (const {alias,provider} of data.pendingProfiles || []) {
@@ -868,12 +863,7 @@ function renderAccounts() {
     button.className = "pending";
     button.textContent = tools[provider].name + " · " + alias + " (pendiente)";
     button.title = "Perfil sin sesión iniciada: reintenta el acceso o descártalo";
-    button.onclick = () => {
-      byId("provider").value = provider;
-      byId("alias").value = alias;
-      profilePreview();
-      byId("connect").showModal();
-    };
+    button.onclick = () => openProfile(provider, alias);
     profiles.append(button);
   }
   profiles.hidden = !profiles.childElementCount;
@@ -1266,9 +1256,19 @@ function setFeedback(text, warn = false) {
   el.classList.toggle("warn", warn);
 }
 let confirmRemove = false;
+let profileBusy = false;
+let profileSession = 0;
 function resetRemoveConfirm() {
   confirmRemove = false;
-  byId("removeProfile").textContent = "Eliminar perfil";
+  byId("removeProfile").textContent = "Desvincular perfil";
+}
+function openProfile(provider, alias = "") {
+  profileSession++;
+  if (provider) byId("provider").value = provider;
+  byId("alias").value = alias;
+  byId("manual").open = false;
+  profilePreview();
+  byId("connect").showModal();
 }
 function profilePreview() {
   resetRemoveConfirm();
@@ -1281,7 +1281,7 @@ function profilePreview() {
     `$env:${t.env} = Join-Path $HOME '${folder}'\nNew-Item -ItemType Directory -Force $env:${t.env} | Out-Null\n${run}` :
     `(export ${t.env}="$HOME/${folder}" && mkdir -p "$${t.env}" && ${run})`;
   byId("manual").querySelector("summary").textContent = (known ? "Usar este perfil en " : "Configurar desde ") + (windows ? "PowerShell" : "la terminal");
-  byId("manual").open = data?.platform === "Linux";
+  if (data?.platform === "Linux") byId("manual").open = true;
   byId("launch").disabled = !valid;
   byId("launch").hidden = data?.platform === "Linux";
   byId("launch").textContent = known ? "Abrir perfil" : pending ? "1 · Reintentar acceso" : "1 · Abrir terminal";
@@ -1294,7 +1294,7 @@ function profilePreview() {
   byId("check").textContent = known || data?.platform === "Linux" ? "Comprobar" : "2 · Comprobar";
   const note = byId("providerNote");
   if (provider === "gemini") {
-    note.textContent = "Nota: Google cerró el inicio de sesión personal en Gemini CLI. Para cuentas personales de Gemini usa Antigravity (se detecta automáticamente). Gemini CLI solo funciona con Google Cloud/Enterprise o clave de API.";
+    note.textContent = "Usa un método de acceso disponible en tu versión de Gemini CLI. Si utilizas Antigravity, ChosToken lo detecta por separado.";
     note.hidden = false;
   } else {
     note.textContent = "";
@@ -1306,62 +1306,77 @@ function profilePreview() {
   else setFeedback("");
 }
 byId("alias").oninput = byId("provider").onchange = profilePreview;
-byId("launch").onclick = async () => {
-  const {provider,alias,valid,known} = selectedProfile();
-  if (!valid) return;
-  byId("launch").disabled = true;
-  try {
-    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    setFeedback(message, /No se encontró|ya existe/i.test(message));
-  } catch {
-    setFeedback("No se pudo iniciar el asistente. Usa el comando manual.", true);
-    byId("manual").open = true;
-  } finally {
-    byId("launch").disabled = !selectedProfile().valid;
+function setProfileBusy(busy) {
+  profileBusy = busy;
+  byId("provider").disabled = byId("alias").disabled = busy;
+  for (const id of ["launch", "discard", "removeProfile", "check"]) {
+    if (busy) byId(id).setAttribute("aria-disabled", "true");
+    else byId(id).removeAttribute("aria-disabled");
   }
-};
-byId("discard").onclick = async () => {
-  const {provider,alias,pending} = selectedProfile();
-  if (!pending) return;
-  byId("discard").disabled = true;
+}
+async function postProfile(provider, alias, mode) {
+  const res = await apiRequest("/api/profiles", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({provider, alias, mode}),
+  });
+  const result = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(result?.message || "No se pudo completar la operación.");
+  return result?.message || "";
+}
+async function profileOperation(mode, {provider, alias}) {
+  if (profileBusy) return;
+  const session = profileSession;
+  const stillOpen = () => byId("connect").open && session === profileSession;
+  const action = document.activeElement;
+  setProfileBusy(true);
+  setFeedback(mode === "check" ? "Buscando perfiles…" : "Completando la operación…");
   try {
-    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"delete"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    await load(true);
-    profilePreview();
-    setFeedback(message);
-  } catch {
-    setFeedback("No se pudo descartar el perfil pendiente.", true);
+    const message = mode === "check" ? "" : await postProfile(provider, alias, mode);
+    if (mode === "unlink" || mode === "discard" || mode === "check") {
+      const updated = await load(true);
+      if (!stillOpen()) return;
+      profilePreview();
+      if (!updated) {
+        setFeedback(message ? message + " No se pudo actualizar la vista. Pulsa Actualizar." :
+          "No se pudo comprobar el perfil. Inténtalo de nuevo.", true);
+      } else if (mode === "check" && !selectedProfile().known) {
+        setFeedback("Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.", true);
+      } else if (message) {
+        setFeedback(message);
+      }
+    } else if (stillOpen()) {
+      setFeedback(message);
+    }
+  } catch (error) {
+    if (!stillOpen()) return;
+    resetRemoveConfirm();
+    setFeedback(error?.message && !(error instanceof TypeError) ? error.message : "No se pudo completar la operación. Inténtalo de nuevo.", true);
+    if (mode === "login" || mode === "use") byId("manual").open = true;
   } finally {
-    byId("discard").disabled = !selectedProfile().pending;
+    setProfileBusy(false);
+    if (stillOpen() && action?.hidden && byId("connect").contains(action)) byId("alias").focus();
   }
+}
+byId("launch").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.valid) profileOperation(profile.known ? "use" : "login", profile);
 };
-byId("removeProfile").onclick = async () => {
-  const {provider,alias,known} = selectedProfile();
-  if (!known) return;
+byId("discard").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.pending) profileOperation("discard", profile);
+};
+byId("removeProfile").onclick = () => {
+  if (profileBusy) return;
+  const profile = selectedProfile();
+  if (!profile.known) return;
   if (!confirmRemove) {
     confirmRemove = true;
-    byId("removeProfile").textContent = "¿Seguro? Pulsa de nuevo";
-    setFeedback("Se eliminará este perfil secundario y su tarjeta de Inicio. Tu cuenta principal no se toca.", true);
+    byId("removeProfile").textContent = "Confirmar desvinculación";
+    setFeedback("Se retirará de ChosToken y de Inicio. Se conservarán su carpeta, configuración y datos locales. Puedes volver a conectar el mismo perfil.", true);
     return;
   }
-  byId("removeProfile").disabled = true;
-  try {
-    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"remove"})});
-    if (!result.ok) throw new Error();
-    const message = (await result.json()).message;
-    await load(true);
-    profilePreview();
-    setFeedback(message);
-  } catch {
-    resetRemoveConfirm();
-    setFeedback("No se pudo eliminar el perfil secundario.", true);
-  } finally {
-    byId("removeProfile").disabled = !selectedProfile().known;
-  }
+  profileOperation("unlink", profile);
 };
 byId("tiles").addEventListener("click", e => {
   const btn = e.target.closest("[data-hide-tile]");
@@ -1384,13 +1399,9 @@ byId("copy").onclick = async () => {
     setFeedback("Copia el texto seleccionado.");
   }
 };
-byId("check").onclick = async () => {
-  byId("check").disabled = true;
-  setFeedback("Buscando perfiles…");
-  const updated = await load(true);
-  profilePreview();
-  if (!updated) setFeedback("No se pudo actualizar. Vuelve a intentarlo.", true);
-  else if (!selectedProfile().known) setFeedback("Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.", true);
+byId("check").onclick = () => {
+  const profile = selectedProfile();
+  if (profile.valid) profileOperation("check", profile);
 };
 let currentLoad;
 async function load(force, wait = Boolean(data)) {
@@ -1481,11 +1492,8 @@ document.querySelectorAll("[data-water]").forEach(b => b.addEventListener("click
   renderView();
 }));
 document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
-  if (b.dataset.dialog === "connect") {
-    byId("alias").value = "";
-    profilePreview();
-  }
-  byId(b.dataset.dialog).showModal();
+  if (b.dataset.dialog === "connect") openProfile();
+  else byId(b.dataset.dialog).showModal();
 }));
 document.querySelectorAll("dialog").forEach(d => {
   d.querySelector("button").addEventListener("click", () => d.close());
