@@ -29,6 +29,8 @@ ChosToken detecta sesiones existentes en el ordenador. Para añadir otra cuenta 
 
 Cada alias utiliza un directorio diferente en la carpeta personal. Las ubicaciones son .claude-trabajo, .codex-trabajo y .chostoken-trabajo/.gemini. Repetir la misma cuenta en dos perfiles no duplica su cuota. La identificación por cuenta de Claude depende de los registros de escritorio o del perfil dedicado. Los registros sin propietario identificable se muestran aparte.
 
+**Desvincular** deja de mostrar y consultar el perfil en ChosToken. **Descartar** hace lo mismo con un perfil pendiente. Ninguna de las dos acciones borra su carpeta, credenciales, configuraciones o historiales. Para volver a vincularlo, elige la misma herramienta y el mismo alias. En macOS, si desvinculas un perfil Claude, ChosToken no consulta entradas secundarias del Llavero cuyo perfil no puede verificar; las cuotas asociadas pueden dejar de mostrarse hasta que lo vuelvas a vincular.
+
 Si una sesión caduca, renueva el acceso en la herramienta oficial. ChosToken no guarda las credenciales de los proveedores. La compatibilidad con los formatos de inicio de sesión depende de las versiones de las herramientas. Antigravity y la app de Gemini del Mac se detectan automáticamente y no tienen asistente de perfiles.
 
 ## Leer el panel
@@ -44,12 +46,12 @@ Si una sesión caduca, renueva el acceso en la herramienta oficial. ChosToken no
 
 ## Datos y privacidad
 
-La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Gemini CLI puede renovar el acceso en memoria. Las herramientas oficiales gestionan sus propios inicios de sesión.
+La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Los datos del panel requieren una clave temporal distinta en cada ejecución. Abre el panel desde ChosToken; conocer el puerto no da acceso a sus datos. No compartas la dirección de acceso manual, que incluye la clave temporal. Esto no aísla los datos de otros programas que actúen con los permisos de tu propia cuenta. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Gemini CLI puede renovar el acceso en memoria. Las herramientas oficiales gestionan sus propios inicios de sesión.
 
 - En Mac los datos están en ~/Library/Application Support/ChosToken.
 - En Windows están en %LOCALAPPDATA%\ChosToken.
 - Al ejecutar el código fuente se usa su propia carpeta o la indicada en CHOSTOKEN_DATA.
-- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. La caché se puede regenerar. Los registros de uso originales pertenecen a cada herramienta.
+- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. Las cuotas guardadas caducan tras 45 días sin verse; las preferencias y los recuentos históricos se mantienen. La caché regenerable `.cache/parsed.pickle` puede conservar nombres y rutas locales, referencias de sesiones y contadores hasta que desaparecen las fuentes o se desvincula el perfil y se reescribe la caché. No distribuyas esta caché ni copies la carpeta de datos completa sin revisarla. Los registros de uso originales pertenecen a cada herramienta; desvincular no es un borrado de datos ni de copias anteriores.
 
 ## Desarrollo y compilación
 
@@ -58,7 +60,7 @@ El motor funciona con Python 3.9 o posterior y su biblioteca estándar. El panel
     python3 -B probar_offline.py
     python3 ai_usage.py --no-open
 
-La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Para abrir el panel, ve a http://127.0.0.1:8787/ o a la dirección que indique el programa.
+La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Para abrir el panel manualmente, usa la dirección temporal completa que indica el programa, incluido el fragmento final. No la compartas.
 
 Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y Swift 5.7 o posterior; para el destino Windows puedes usar macOS con SDK de .NET o Windows con un compilador C# compatible. La compilación obtiene CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. No instala paquetes de pip. CHOSTOKEN_SDK permite guardar únicamente las descargas en un directorio privado: cada compilación vuelve a verificar el archivo y lo extrae en una etapa nueva.
 

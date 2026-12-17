@@ -362,12 +362,20 @@ class CacheReader(pickle.Unpickler):
         raise pickle.UnpicklingError("Tipo de dato inesperado en la caché")
 
 
+def source_stamp(stamp):
+    return (isinstance(stamp, tuple) and len(stamp) in (2, 4)
+            and all(type(part) is int or (type(part) is float and math.isfinite(part)) for part in stamp))
+
+
 def cache_entry_valid(path, entry, detached):
-    return (isinstance(path, str) and 0 < len(path) <= 32768 and "@" not in path
+    if not (isinstance(path, str) and 0 < len(path) <= 32768 and "@" not in path
             and not unlinked_cache_path(path, detached)
-            and isinstance(entry, tuple) and len(entry) == 2
-            and isinstance(entry[0], tuple) and len(entry[0]) in (2, 4)
-            and all((type(part) is int or (type(part) is float and math.isfinite(part))) for part in entry[0]))
+            and isinstance(entry, tuple) and len(entry) == 2):
+        return False
+    stamp = entry[0]
+    # Gemini añade a la firma de la sesión la del archivo .project_root, que puede faltar.
+    return (source_stamp(stamp) or isinstance(stamp, tuple) and len(stamp) == 2
+            and source_stamp(stamp[0]) and (stamp[1] is None or source_stamp(stamp[1])))
 
 
 def load_disk_cache():
