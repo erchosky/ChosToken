@@ -25,6 +25,7 @@ class Rendimiento(unittest.TestCase):
                              CACHE_FILE=self.root / "cache" / "prueba.pickle", CACHES={},
                              SNAPSHOT={"body": None, "bar": None, "at": 0.0},
                              _last_cache_write=0.0, _known_names={}, _codex_memo=app.LastResult(),
+                             _claude_memo=app.LastResult(),
                              PRICES=dict(app.PRICES), _rate_memo={})
         env.start()
         self.addCleanup(env.stop)
@@ -168,7 +169,7 @@ class Rendimiento(unittest.TestCase):
         def line(identifier):
             return json.dumps({"timestamp": "2026-01-01T10:00:00Z",
                                "message": {"id": identifier, "usage": usage}}) + "\n"
-        log.write_text(line(1) * 2)
+        log.write_text(line(1) + line("1"))
         parsed = app.parse_claude_file(log)
         self.assertEqual(len(parsed), 1)
         self.assertEqual(app.cost_of("claude", next(iter(parsed.values()))[-1]), 192.5)
@@ -180,7 +181,7 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(len(more), 2)
         self.assertEqual(len(parsed), 1)
         log.write_text(line(3))
-        self.assertEqual(list(app.parse_claude_file(log)), [(3, None)])
+        self.assertEqual(list(app.parse_claude_file(log)), [("3", None)])
 
     def test_codex_delta_y_fragmento(self):
         log = self.root / "ejemplo.jsonl"
@@ -503,7 +504,7 @@ class Rendimiento(unittest.TestCase):
     def test_no_anuncia_desvinculacion_si_no_se_guarda(self):
         path = self.root / ".codex-reserva"
         path.mkdir()
-        with patch.object(app, "save_state", return_value=False), self.assertRaises(app.ProfileActionError):
+        with patch.object(app, "update_state", return_value=False), self.assertRaises(app.ProfileActionError):
             app.start_profile("codex", "reserva", mode="remove")
         self.assertTrue(path.is_dir())
         self.assertEqual(app.pending_profiles(), [{"provider": "codex", "alias": "reserva"}])

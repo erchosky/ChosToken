@@ -29,7 +29,7 @@ from itertools import chain
 import json
 import math
 import mmap
-import math
+import ntpath
 import os
 import pickle
 import platform
@@ -171,6 +171,11 @@ def safe_label(value):
     return private_text(value) if isinstance(value, str) else None
 
 
+def stable_event_id(value):
+    """Normaliza ID de texto y enteros, nunca booleanos ni contenedores."""
+    return str(value) if type(value) is int else safe_label(value)
+
+
 def family_of(model: str, fallback: str) -> str:
     """Empresa que hay detrás de un modelo: así se agrupa el gráfico."""
     m = (model or "").lower()
@@ -183,7 +188,7 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 9  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 10  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
@@ -213,18 +218,17 @@ def local_source(path, *, root=None):
     """Rechaza enlaces y puntos de reanálisis dentro de la raíz de una fuente."""
     path = Path(os.path.abspath(path))
     root = Path(os.path.abspath(root)) if root is not None else path
-    home = Path(os.path.abspath(HOME))
-    if root.is_relative_to(home):
-        root = home
     if not path.is_relative_to(root):
         return False
-    current = root
+    home = Path(os.path.abspath(HOME))
+    anchor = home if root.is_relative_to(home) else root
+    current = anchor
     try:
         # HOME y raíces de entorno explícitas pueden tener ancestros gestionados por el SO.
         info = current.lstat()
         if is_reference(info):
             return False
-        for part in path.relative_to(root).parts:
+        for part in path.relative_to(anchor).parts:
             current /= part
             info = current.lstat()
             if is_reference(info):
@@ -885,8 +889,8 @@ def parse_claude_file(path: str):
                 model = safe_label(message.get("model")) or "claude"
                 if model == "<synthetic>" or tokens <= 0:
                     continue
-                message_id = safe_label(message.get("id")) or safe_label(row.get("uuid"))
-                request_id = safe_label(row.get("requestId"))
+                message_id = stable_event_id(message.get("id")) or stable_event_id(row.get("uuid"))
+                request_id = stable_event_id(row.get("requestId"))
                 if not message_id and not request_id:
                     message_id = f"{profile_key(path)}:{len(seen)}"
                 key = (message_id, request_id)
@@ -996,6 +1000,9 @@ def remember_name(account: str, name: str):
     # La asociación entre una cuenta y su alias solo vive en esta ejecución.
     with _known_lock:
         _known_names[account] = name
+
+
+_claude_memo = LastResult()
 
 
 def claude_records(profiles: list) -> tuple[list, list]:
@@ -2133,20 +2140,27 @@ def gemini_image_reference(image_id):
     return "h1:" + hashlib.sha256(image_id.encode()).hexdigest()
 
 
+def gemini_image_history(values):
+    """Migra claves antiguas sin volver a contar el mismo registro."""
+    result = {}
+    if isinstance(values, dict):
+        for image_id, day in values.items():
+            if isinstance(image_id, str) and isinstance(day, str):
+                key = gemini_image_reference(image_id)
+                result[key] = min(result.get(key, day), day)
+    return result
+
+
 def gemini_app_data() -> tuple[list, dict | None]:
     """Tarjeta y resumen de la app de Gemini: imágenes, vídeos, música y límites."""
     if SYSTEM != "Darwin" or not GEMINI_APP_CACHE.exists():
         return [], None
-    state = load_state()
-    memory = state.setdefault("geminiApp", {})
-    for kind in ("image", "video", "music"):
-        memory.setdefault(kind, {})
-    image_keys = {}
-    changed = False
-    for image_id, day in memory["image"].items():
-        key = gemini_image_reference(image_id)
-        image_keys[key] = day
-        changed |= key != image_id
+    previous = load_state().get("geminiApp")
+    previous = previous if isinstance(previous, dict) else {}
+    memory = {kind: dict(previous[kind]) if isinstance(previous.get(kind), dict) else {}
+              for kind in ("image", "video", "music")}
+    image_keys = gemini_image_history(memory["image"])
+    changed = image_keys != memory["image"]
     memory["image"] = image_keys
     quota = []
     counts = collections.Counter()
@@ -2174,7 +2188,15 @@ def gemini_app_data() -> tuple[list, dict | None]:
     if changed:
         def merge_history(previous):
             previous = previous if isinstance(previous, dict) else {}
-            return {kind: {**(previous.get(kind) or {}), **events} for kind, events in memory.items()}
+            merged = {}
+            for kind, events in memory.items():
+                current = previous.get(kind)
+                current = current if isinstance(current, dict) else {}
+                if kind == "image":
+                    merged[kind] = gemini_image_history({**current, **events})
+                else:
+                    merged[kind] = {**current, **events}
+            return merged
         if update_state("geminiApp", merge_history) and not _state_read_only:
             memory = load_state().get("geminiApp") or memory
 
@@ -2487,10 +2509,11 @@ def project_name(folder: str) -> str:
     home = normalize_project_path(str(HOME)).rstrip("/\\")
     if not clean or (clean.lower() == home.lower() if SYSTEM == "Windows" else clean == home):
         return "Carpeta personal" if clean else "Raíz del disco"
-    name = os.path.basename(clean) or clean
+    path = ntpath if SYSTEM == "Windows" else os.path
+    name = path.basename(clean) or clean
     if name.lower() in {"src", "docs", "app", "lib", "web", "client", "server", "scripts", "tests", "test",
                         "frontend", "backend", "public", "assets", "packages"}:
-        parent = os.path.basename(os.path.dirname(clean))
+        parent = path.basename(path.dirname(clean))
         return f"{parent}/{name}" if parent else name
     return name
 _lock = threading.Lock()
