@@ -11,6 +11,15 @@ import Cocoa
 import ServiceManagement
 import WebKit
 
+private final class LocalRequestDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
@@ -32,6 +41,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var manual = false
     private var stopping = false
     private var retries = 0
+    private let startupTimeoutSeconds: TimeInterval = 12
+    private let maxStartupLineBytes = 512
+    private let retryLimit = 5
+    private var startupBytes = Data()
+    private var startupDeadline: DispatchWorkItem?
+    private var retryWork: DispatchWorkItem?
+    private var engineOutput: FileHandle?
+    private var engineProblem: String?
+    private lazy var localSession: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.connectionProxyDictionary = [
+            "HTTPEnable": false, "HTTPSEnable": false, "SOCKSEnable": false,
+            "ProxyAutoConfigEnable": false, "ProxyAutoDiscoveryEnable": false,
+        ]
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config, delegate: LocalRequestDelegate(), delegateQueue: nil)
+    }()
 
     // MARK: - Arranque
 
@@ -83,10 +109,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func applicationWillTerminate(_ notification: Notification) {
         stopping = true
-        input?.fileHandleForWriting.closeFile()
+        retryWork?.cancel()
+        clearStartup()
+        localSession.invalidateAndCancel()
+        closeEngineInput()
     }
 
     private func startServer() {
+        guard !stopping, server == nil else { return }
+        engineProblem = nil
         let process = Process()
         let engine = resources.appendingPathComponent("motor")
         process.executableURL = engine.appendingPathComponent("bin/python3.14")
@@ -110,53 +141,140 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         process.terminationHandler = { [weak self] child in
             DispatchQueue.main.async {
                 guard let self, self.server === child, !self.stopping else { return }
+                self.clearStartup()
+                self.closeEngineInput()
                 self.server = nil
-                self.input = nil
                 self.baseURL = nil
                 self.updatingTitle = false
-                self.retry()
+                self.retry(self.engineProblem ?? "El motor se ha cerrado.")
             }
         }
         do {
             try process.run()
             server = process
         } catch {
-            retry()
+            closeEngineInput()
+            retry("No se pudo iniciar el motor incluido.")
             return
         }
-        // El propio motor comunica el puerto asignado por macOS.
-        DispatchQueue.global(qos: .utility).async {
-            let bytes = output.fileHandleForReading.availableData
+
+        // La primera línea llega por la tubería privada del proceso, nunca por un registro.
+        engineOutput = output.fileHandleForReading
+        engineOutput?.readabilityHandler = { [weak self, weak process] reader in
+            let bytes = reader.availableData
+            if bytes.isEmpty { reader.readabilityHandler = nil }
             DispatchQueue.main.async {
-                guard self.server === process, process.isRunning else { return }
-                guard let line = String(data: bytes, encoding: .utf8),
-                      let url = URL(string: line.trimmingCharacters(in: .whitespacesAndNewlines)),
-                      url.host == "127.0.0.1", url.scheme == "http" else {
-                    process.terminate()
-                    return
-                }
-                self.baseURL = url
-                self.webView?.load(URLRequest(url: URL(string: "?embed=1", relativeTo: url)!))
-                (self.window?.contentView as? WKWebView)?.load(URLRequest(url: url))
-                self.updateTitle()
-                if self.wantWindow {
-                    self.wantWindow = false
-                    UserDefaults.standard.set(true, forKey: "vistaInicial")
-                    self.openWindow()
-                } else if self.opening, let button = self.statusItem.button {
-                    self.opening = false
-                    self.togglePopover(button)
-                }
+                guard let self, let process, self.server === process, self.baseURL == nil,
+                      self.engineProblem == nil, !self.stopping else { return }
+                self.readStartup(bytes, from: process)
             }
+        }
+        let deadline = DispatchWorkItem { [weak self, weak process] in
+            guard let self, let process, self.server === process, self.baseURL == nil,
+                  !self.stopping else { return }
+            self.stopEngine(process, message: "El motor no anunció su puerto a tiempo.")
+        }
+        startupDeadline = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + startupTimeoutSeconds, execute: deadline)
+    }
+
+    private func readStartup(_ bytes: Data, from process: Process) {
+        guard !bytes.isEmpty else {
+            stopEngine(process, message: "El motor cerró la conexión de arranque.")
+            return
+        }
+        startupBytes.append(bytes.prefix(maxStartupLineBytes + 1 - startupBytes.count))
+        guard let end = startupBytes.firstIndex(of: 10) else {
+            if startupBytes.count > maxStartupLineBytes {
+                stopEngine(process, message: "La respuesta de arranque no es válida.")
+            }
+            return
+        }
+        guard end <= maxStartupLineBytes,
+              let line = String(data: startupBytes[..<end], encoding: .utf8),
+              let url = startupURL(from: line) else {
+            stopEngine(process, message: "La respuesta de arranque no es válida.")
+            return
+        }
+        startupDeadline?.cancel()
+        startupDeadline = nil
+        startupBytes.removeAll()
+        baseURL = url
+        if let embedded = embedURL(from: url) {
+            webView?.load(URLRequest(url: embedded))
+        }
+        (window?.contentView as? WKWebView)?.load(URLRequest(url: url))
+        updateTitle()
+        if wantWindow {
+            wantWindow = false
+            UserDefaults.standard.set(true, forKey: "vistaInicial")
+            openWindow()
+        } else if opening, let button = statusItem.button {
+            opening = false
+            togglePopover(button)
         }
     }
 
-    private func retry() {
-        retries = min(retries + 1, 6)
-        showProblem("Motor desconectado. Reintentando…")
-        DispatchQueue.main.asyncAfter(deadline: .now() + Double(min(30, 1 << retries))) {
-            if !self.stopping && self.server == nil { self.startServer() }
+    private func startupURL(from line: String) -> URL? {
+        guard let parts = URLComponents(string: line.trimmingCharacters(in: .newlines)),
+              parts.scheme == "http", parts.host == "127.0.0.1",
+              let port = parts.port, (1...65535).contains(port),
+              parts.percentEncodedPath == "/", parts.query == nil,
+              parts.user == nil, parts.password == nil, let capability = parts.fragment,
+              parts.percentEncodedFragment == capability, capability.utf8.count == 64,
+              capability.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+            return nil
         }
+        return parts.url
+    }
+
+    private func embedURL(from url: URL) -> URL? {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.queryItems = [URLQueryItem(name: "embed", value: "1")]
+        return parts?.url
+    }
+
+    private func clearStartup() {
+        startupDeadline?.cancel()
+        startupDeadline = nil
+        engineOutput?.readabilityHandler = nil
+        engineOutput = nil
+        startupBytes.removeAll()
+    }
+
+    private func closeEngineInput() {
+        try? input?.fileHandleForWriting.close()
+        input = nil
+    }
+
+    private func stopEngine(_ process: Process, message: String) {
+        engineProblem = message
+        baseURL = nil
+        clearStartup()
+        closeEngineInput()
+        showProblem(message)
+        guard process.isRunning else { return }
+        process.terminate()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self, weak process] in
+            guard let self, let process, self.server === process, process.isRunning else { return }
+            kill(process.processIdentifier, SIGKILL)
+        }
+    }
+
+    private func retry(_ reason: String) {
+        guard retries < retryLimit else {
+            showProblem(reason + " Usa «Refrescar ahora» para reintentar.")
+            return
+        }
+        retries += 1
+        showProblem(reason + " Reintentando.")
+        let task = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.retryWork = nil
+            self.startServer()
+        }
+        retryWork = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + Double(min(30, 1 << retries)), execute: task)
     }
 
     private func showProblem(_ message: String) {
@@ -169,20 +287,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// Muestra lo que menos te queda (el límite más ajustado) entre las cuentas conectadas.
     private func updateTitle(force: Bool = false) {
         manual = manual || force
-        guard let base = baseURL, !updatingTitle else { return }
+        guard let base = baseURL, let capability = base.fragment, !updatingTitle else { return }
         let requested = manual
         manual = false
         let path = "api/usage?bar=1" + (requested ? "&refresh=1" : "")
         var request = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 6)
-        request.setValue("1", forHTTPHeaderField: "X-ChosToken")
+        request.setValue(capability, forHTTPHeaderField: "X-ChosToken")
         updatingTitle = true
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, _ in
+        localSession.dataTask(with: request) { [weak self] data, response, _ in
             DispatchQueue.main.async {
                 guard let self, self.baseURL == base else { return }
                 self.updatingTitle = false
                 guard let response = response as? HTTPURLResponse else {
-                    self.showProblem("El motor no responde. Reconectando…")
-                    self.server?.terminate()
+                    if let process = self.server {
+                        self.stopEngine(process, message: "El motor no responde.")
+                    }
                     return
                 }
                 let pending = response.statusCode == 202 || response.value(forHTTPHeaderField: "X-ChosToken-Updating") == "1"
@@ -269,7 +388,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             popover.contentViewController = controller
             popover.contentSize = size
             webView = view
-            if let url = URL(string: "?embed=1", relativeTo: baseURL) {
+            if let url = embedURL(from: baseURL) {
                 view.load(URLRequest(url: url))
             }
         } else {
@@ -347,7 +466,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func refreshNow() {
-        updateTitle(force: true)
+        if server == nil {
+            retryWork?.cancel()
+            retryWork = nil
+            retries = 0
+            startServer()
+        } else {
+            updateTitle(force: true)
+        }
     }
 
     @objc private func openFolder() {
