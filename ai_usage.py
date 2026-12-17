@@ -3132,7 +3132,7 @@ def start_profile(provider, alias, mode="login"):
                 env["PATH"] = cli_dir + os.pathsep + env.get("PATH", "")
             comspec = os.environ.get("COMSPEC") or "cmd.exe"
             subprocess.Popen([comspec, "/d", "/k", *command.split()], env=env, cwd=HOME,
-                             creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
+                             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0), close_fds=True)
     except (OSError, subprocess.SubprocessError):
         if created:
             try:
@@ -3244,7 +3244,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
     def do_GET(self):
-        route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+        try:
+            route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+        except ValueError:
+            return self.error_message(400, "Solicitud no permitida.")
         if not self.allowed(route.startswith("/api/")):
             return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         if route == "/api/currency":
