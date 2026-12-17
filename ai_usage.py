@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+from contextlib import contextmanager
 import hashlib
 import signal
 import base64
@@ -48,7 +49,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA = Path(os.environ.get("CHOSTOKEN_DATA") or HERE)
-DATA.mkdir(parents=True, exist_ok=True)
 HOME = Path.home()
 CODEX_DIR = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
 GEMINI_DIR = HOME / ".gemini"
@@ -139,6 +139,34 @@ def private_copy(value):
     return private_text(value)
 
 
+def json_object(raw) -> dict | None:
+    """Ignora filas que no sean objetos JSON, sin invalidar las demás."""
+    try:
+        value = json.loads(raw)
+    except (ValueError, TypeError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
+def token_values(usage: dict, keys) -> dict | None:
+    """Los contadores ausentes son cero; un valor presente inválido invalida la fila."""
+    counts = {}
+    for key in keys:
+        value = usage.get(key)
+        if value is None:
+            value = 0
+        if isinstance(value, str) and len(value) <= 18 and re.fullmatch(r"[0-9]+", value):
+            value = int(value)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        counts[key] = value
+    return counts
+
+
+def safe_label(value):
+    return private_text(value) if isinstance(value, str) else None
+
+
 def family_of(model: str, fallback: str) -> str:
     """Empresa que hay detrás de un modelo: así se agrupa el gráfico."""
     m = (model or "").lower()
@@ -151,7 +179,7 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 8  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 9  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 CACHES: dict[str, "FileCache"] = {}
 
@@ -254,6 +282,7 @@ class FileCache:
         self.parser = parser
         self.entries: dict[str, tuple[tuple, object]] = {}
         self.lock = threading.Lock()
+        self.failures: set[str] = set()
         self.dirty = False
         CACHES[parser.__name__] = self
 
@@ -263,16 +292,27 @@ class FileCache:
             return None
         with self.lock:
             hit = self.entries.get(path)
-            if hit and hit[0] == key:
+            if hit and hit[0] == key and path not in self.failures:
                 return hit[1]
-        result = self.parser(path)
-        if result is None:
-            # Una base bloqueada no equivale a una conversación sin actividad.
-            return None
+        try:
+            result = self.parser(path)
+        except (OSError, ValueError, TypeError, UnicodeError):
+            result = None
         with self.lock:
+            if result is None:
+                # Conserva el valor conocido sin dar por leída esta versión.
+                self.failures.add(path)
+                return hit[1] if hit else None
+            self.failures.discard(path)
             self.entries[path] = (key, result)
             self.dirty = True
         return result
+
+    def has_failures(self, paths=None):
+        with self.lock:
+            if paths is not None:
+                self.failures.intersection_update(paths)
+            return bool(self.failures)
 
 
 class CacheReader(pickle.Unpickler):
@@ -744,40 +784,49 @@ def mark_log(handle, path, state):
 
 
 def parse_claude_file(path: str):
+    malformed = False
     try:
         with open(path, "rb") as handle:
             seen = (resume_log(handle, path) or {}).copy()
             for raw in handle:
                 if b'"usage"' not in raw:
                     continue
-                try:
-                    row = json.loads(raw.decode("utf-8", "replace"))
-                except json.JSONDecodeError:
+                row = json_object(raw)
+                if row is None:
+                    malformed = True
                     continue
-                message = row.get("message") or {}
+                message = row.get("message")
                 usage = message.get("usage") if isinstance(message, dict) else None
                 if not isinstance(usage, dict):
                     continue
                 moment = parse_time(row.get("timestamp"))
-                if not moment:
+                parts = token_values(usage, ("input_tokens", "output_tokens",
+                                             "cache_creation_input_tokens", "cache_read_input_tokens"))
+                if not moment or parts is None:
+                    malformed = True
                     continue
-                tokens = sum(int(usage.get(k) or 0) for k in (
-                    "input_tokens", "output_tokens",
-                    "cache_creation_input_tokens", "cache_read_input_tokens"))
-                model = private_text(message.get("model")) or "claude"
+                tokens = sum(parts.values())
+                model = safe_label(message.get("model")) or "claude"
                 if model == "<synthetic>" or tokens <= 0:
                     continue
-                key = (private_text(message.get("id") or row.get("uuid")), private_text(row.get("requestId")))
-                # La misma respuesta se guarda varias veces mientras se transmite:
-                # nos quedamos con la última (la más completa).
-                written = int(usage.get("cache_creation_input_tokens") or 0)
-                cache = usage.get("cache_creation") or {}
-                hour = max(0, min(written, int(cache.get("ephemeral_1h_input_tokens") or 0)))
-                breakdown = (int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
-                             int(usage.get("cache_read_input_tokens") or 0),
+                message_id = safe_label(message.get("id")) or safe_label(row.get("uuid"))
+                request_id = safe_label(row.get("requestId"))
+                if not message_id and not request_id:
+                    message_id = f"{profile_key(path)}:{len(seen)}"
+                key = (message_id, request_id)
+                # Descarta copias parciales si ya se vio una más completa.
+                if key in seen and seen[key][3] > tokens:
+                    continue
+                written = parts["cache_creation_input_tokens"]
+                cache = usage.get("cache_creation")
+                cache_parts = token_values(cache, ("ephemeral_1h_input_tokens",)) if isinstance(cache, dict) else None
+                hour = min(written, cache_parts["ephemeral_1h_input_tokens"]) if cache_parts else 0
+                breakdown = (parts["input_tokens"], parts["output_tokens"], parts["cache_read_input_tokens"],
                              written - hour, hour)
                 seen[key] = (local_day(moment), family_of(model, "anthropic"), model, tokens,
-                             private_text(row.get("sessionId")) or "", private_text(row.get("cwd")) or "", breakdown)
+                             safe_label(row.get("sessionId")) or "", safe_label(row.get("cwd")) or "", breakdown)
+            if malformed and not seen:
+                return None
             mark_log(handle, path, seen)
     except OSError:
         return None
@@ -799,20 +848,22 @@ def desktop_sessions() -> dict[str, str]:
     else:
         base = HOME / ".config" / "Claude"
     owners = {}
-    for path in glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json")):
+    paths = glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json"))
+    for path in paths:
         account = Path(path).parent.parent.name
         for session in desktop_files.get(path) or ():
             owners[session] = account
+    desktop_files.has_failures(paths)
     return owners
 
 
-def parse_desktop_session(path: str) -> tuple:
+def parse_desktop_session(path: str) -> tuple | None:
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json_object(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return ()
-    if not isinstance(data, dict):
-        return ()
+        return None
+    if data is None:
+        return None
     return tuple(private_text(data[k]) for k in ("cliSessionId", "lastAssistantCliSessionId") if isinstance(data.get(k), str))
 
 
@@ -889,7 +940,10 @@ def claude_records(profiles: list) -> tuple[list, list]:
             ACCOUNT_NAMES.setdefault(profile["account"], profile["email"])
     key = ([(p["account"], p["label"], paths) for p, paths in files],
            owners, ACCOUNT_NAMES.copy(), account_aliases())
-    return _claude_memo.get(key, lambda: claude_records_uncached(files, owners))
+    result = _claude_memo.get(key, lambda: claude_records_uncached(files, owners))
+    if claude_files.has_failures(path for _, paths in files for path, _ in paths):
+        _claude_memo.key = None
+    return result
 
 
 def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
@@ -902,6 +956,9 @@ def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
             path_owner = next((owners[part] for part in parts if part in owners), None) or owners.get(Path(path).stem)
             for key, (day, family, model, tokens, session, cwd, breakdown) in (claude_files.get(path, stamp) or {}).items():
                 owner = owners.get(session) or path_owner or default_owner
+                previous = merged.get(key)
+                if previous and (previous[3], previous[4] is not None) > (tokens, owner is not None):
+                    continue
                 merged[key] = (day, family, model, tokens, owner, cwd, breakdown)
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
@@ -1094,20 +1151,53 @@ def load_state():
 
 
 _state_lock = threading.Lock()
+_state_read_only = False
 
 
-def save_state(section, value):
-    """Las fuentes en paralelo actualizan su sección sin sobrescribir las demás."""
+@contextmanager
+def state_file_lock():
+    """El archivo centinela no se reemplaza: cada proceso bloquea el mismo inode."""
+    lock_path = STATE_FILE.with_suffix(".lock")
+    with os.fdopen(os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600), "r+b") as handle:
+        fd = handle.fileno()
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+def update_state(section, transform):
+    """Lee, modifica y guarda una sección con exclusión de hilos y procesos."""
+    if _state_read_only:
+        return True
     with _state_lock:
         try:
-            state = read_state()
-            if state.get(section) != value:
-                state[section] = private_copy(value)
-                atomic_write(STATE_FILE, lambda f: f.write(json.dumps(state).encode()))
+            STATE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            with state_file_lock():
+                state = read_state()
+                value = private_copy(transform(state.get(section)))
+                if state.get(section) != value:
+                    state[section] = value
+                    atomic_write(STATE_FILE, lambda f: f.write(json.dumps(state).encode()))
             return True
         except (OSError, ValueError):
             print("[ChosToken] No se pudo guardar el estado. Se conserva el original.", file=sys.stderr)
             return False
+
+
+def save_state(section, value):
+    return update_state(section, lambda _: value)
 
 
 _claude_tiles = {"at": 0.0, "key": None, "value": None}
@@ -1219,6 +1309,8 @@ def parse_codex_file(path: str):
     previous_total = 0
     previous = {}
     model, cwd, account, session_id = "gpt", "", None, private_text(Path(path).stem)
+    malformed = False
+    keys = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
     try:
         with open(path, "rb") as handle:
             prior = resume_log(handle, path)
@@ -1226,51 +1318,58 @@ def parse_codex_file(path: str):
                 records, last_limits, account, session_id, model, cwd, previous_total, previous = prior
                 records = records.copy()
             for raw in handle:
-                if b'"turn_context"' in raw or b'"session_meta"' in raw:
-                    line = raw.decode("utf-8", "replace")
-                    try:
-                        context = json.loads(line).get("payload", {})
-                        if '"turn_context"' in line:
-                            model = private_text(context.get("model")) or model
-                        else:
-                            # Cada sesión guarda qué cuenta de ChatGPT la creó.
-                            account = private_text(context.get("creator_account_id")) or account
-                            session_id = private_text(context.get("id")) or session_id
-                        cwd = private_text(context.get("cwd")) or cwd
-                    except (json.JSONDecodeError, AttributeError):
-                        pass
+                if not any(marker in raw for marker in (b'"turn_context"', b'"session_meta"', b'"token_count"')):
                     continue
-                if b'"token_count"' not in raw:
+                row = json_object(raw)
+                if row is None:
+                    malformed = True
                     continue
-                try:
-                    row = json.loads(raw.decode("utf-8", "replace"))
-                except json.JSONDecodeError:
+                payload = row.get("payload")
+                if not isinstance(payload, dict):
+                    malformed = True
                     continue
-                payload = row.get("payload") or {}
+                shape = row.get("type")
+                if shape in ("turn_context", "session_meta"):
+                    if shape == "turn_context":
+                        model = safe_label(payload.get("model")) or model
+                    else:
+                        account = safe_label(payload.get("creator_account_id")) or account
+                        session_id = safe_label(payload.get("id")) or session_id
+                    cwd = safe_label(payload.get("cwd")) or cwd
+                    continue
                 if payload.get("type") != "token_count":
                     continue
                 moment = parse_time(row.get("timestamp"))
-                info = payload.get("info") or {}
-                usage_now = info.get("total_token_usage") or {}
-                total = usage_now.get("total_tokens") or 0
-                # El total es acumulado y a veces se repite: contamos solo lo nuevo.
-                if moment and total > previous_total:
-                    delta = {k: max(0, int(usage_now.get(k) or 0) - int(previous.get(k) or 0))
-                             for k in ("input_tokens", "cached_input_tokens", "output_tokens",
-                                       "cache_write_input_tokens")}
-                    breakdown = (max(0, delta["input_tokens"] - delta["cached_input_tokens"]),
-                                 delta["output_tokens"], delta["cached_input_tokens"],
-                                 delta["cache_write_input_tokens"])
-                    records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
-                                    total - previous_total, cwd, breakdown))
-                    previous_total, previous = total, usage_now
-                if payload.get("rate_limits") and moment:
-                    limits = payload["rate_limits"]
-                    if isinstance(limits, dict):
-                        last_limits = (moment.timestamp(), {
-                            slot: {k: private_text(part.get(k)) for k in ("window_minutes", "resets_at", "used_percent")}
-                            for slot in ("primary", "secondary")
-                            if isinstance((part := limits.get(slot)), dict)})
+                info = payload.get("info")
+                usage = info.get("total_token_usage") if isinstance(info, dict) else None
+                if isinstance(usage, dict):
+                    counts = token_values(usage, (*keys, "total_tokens"))
+                    if counts is None:
+                        malformed = True
+                    elif moment and counts["total_tokens"] > previous_total:
+                        total = counts["total_tokens"] - previous_total
+                        delta = {key: counts[key] - previous.get(key, 0) for key in keys}
+                        breakdown = None
+                        if (all(delta[key] >= 0 for key in keys)
+                                and delta["cached_input_tokens"] <= delta["input_tokens"]
+                                and delta["input_tokens"] + delta["output_tokens"] == total):
+                            breakdown = (delta["input_tokens"] - delta["cached_input_tokens"],
+                                         delta["output_tokens"], delta["cached_input_tokens"],
+                                         delta["cache_write_input_tokens"])
+                        records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
+                                        total, cwd, breakdown))
+                        previous_total, previous = counts["total_tokens"], counts
+                limits = payload.get("rate_limits")
+                if isinstance(limits, dict) and moment:
+                    windows = {
+                        slot: {key: private_text(part.get(key)) for key in ("window_minutes", "resets_at", "used_percent")}
+                        for slot in ("primary", "secondary")
+                        if isinstance((part := limits.get(slot)), dict)
+                    }
+                    if windows and (last_limits is None or moment.timestamp() >= last_limits[0]):
+                        last_limits = (moment.timestamp(), windows)
+            if malformed and not records and not last_limits:
+                return None
             mark_log(handle, path, (records, last_limits, account, session_id, model, cwd,
                                     previous_total, previous))
     except OSError:
@@ -1393,22 +1492,35 @@ def codex_data(live=None):
     key = (profiles, sessions, images, account_aliases())
     records, accounts, labels, newest = _codex_memo.get(
         key, lambda: codex_history(profiles, sessions, images))
+    if codex_files.has_failures(path for _, paths in sessions for path, _ in paths):
+        _codex_memo.key = None
     tiles = codex_tiles(profiles, labels, newest, live.result() if hasattr(live, "result") else live)
     return records, tiles, accounts
 
 
 def codex_history(profiles, files, image_files):
     names = {p["account"]: p for p in profiles if p["account"]}
-    sessions, newest = {}, {}
+    sessions, newest, copies = {}, {}, {}
     for default_account, paths in files:
         for path, stamp in paths:
             parsed = codex_files.get(path, stamp)
             if not parsed:
                 continue
             records, limits, account, session_id = parsed
-            account = account or default_account
-            sessions[session_id] = (records, account)  # la misma sesión en dos perfiles cuenta una vez
-            if limits and (account not in newest or limits[0] > newest[account][0]):
+            # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
+            score = (sum(row[4] for row in records), sum(row[6] is not None for row in records),
+                     len(records), account is not None, stamp[0] if stamp else 0, str(path))
+            copies.setdefault(session_id, []).append((score, records, limits, account, default_account))
+
+    for session_id, variants in copies.items():
+        _, records, _, _, _ = max(variants, key=lambda variant: variant[0])
+        owners = {v[3] for v in variants if v[3]} or {v[4] for v in variants if v[4]}
+        # Si las copias discrepan en su propietario no atribuimos sus tokens a otro perfil.
+        account = next(iter(owners)) if len(owners) == 1 else None
+        sessions[session_id] = (records, account)
+        for _, _, limits, explicit, default in variants:
+            if limits and (explicit or default) == account and (
+                    account not in newest or limits[0] > newest[account][0]):
                 newest[account] = limits
     accounts = {a for _, a in sessions.values()} | set(names)
     several = len([a for a in accounts if a]) > 1
@@ -1581,7 +1693,6 @@ def read_antigravity_rows(connection, path):
                 found = re.search(rb"(gemini-[\d.]+(?:-[a-z]+)*-(?:image|video)(?:-preview)?|veo-[\d.]+(?:-[a-z]+)*|imagen-[\d.]+(?:-[a-z]+)*)", payload)
                 media.append((idx, local_day(moment) if moment else None, kind,
                               found.group(1).decode() if found else ""))
-    fallback = dt.datetime.fromtimestamp(os.path.getmtime(path), dt.timezone.utc)
     steps = {}
     meta = b"".join(row[0] or b"" for row in connection.execute("select data from trajectory_metadata_blob"))
     # Carpeta de trabajo de la conversación: el primer file:// que guarda Antigravity.
@@ -1605,23 +1716,22 @@ def read_antigravity_rows(connection, path):
             for pair in inner.get(20, []):
                 kv = pb_fields(pair)
                 if pb_first(kv, 1) == b"last_step_index":
-                    text = (pb_first(kv, 2) or b"").decode("utf-8", "replace")
-                    step_index = int(text) if text.isdigit() else None
-            moment = fallback
+                    text = pb_text(kv, 2)
+                    step_index = int(text) if text.isascii() and text.isdigit() and len(text) <= 12 else None
+            moment = None
             if step_index is not None and step_index not in steps:
                 row = connection.execute("select metadata from steps where idx=?", (step_index,)).fetchone()
                 steps[step_index] = row[0] if row else None
             if steps.get(step_index):
                 stamp = pb_first(pb_fields(pb_first(pb_fields(steps[step_index]), 1, b"")), 1)
                 if isinstance(stamp, int) and stamp > 1_500_000_000:
-                    moment = dt.datetime.fromtimestamp(stamp, dt.timezone.utc)
-            records.append((local_day(moment), family_of(model or display, "gemini"), model, display, tokens,
+                    moment = parse_time(stamp)
+            records.append((local_day(moment) if moment else None, family_of(model or display, "gemini"), model, display, tokens,
                             private_text(workspace), breakdown))
         except (ValueError, TypeError, IndexError):
             continue
-    fallback_day = local_day(fallback)
     keep_recent(_ag_steps, path, (inode, last, media), 256)
-    media = [(day or fallback_day, kind, model) for _, day, kind, model in media]
+    media = [(day, kind, model) for _, day, kind, model in media]
     return {"tokens": records, "media": media}
 
 
@@ -1634,7 +1744,7 @@ _antigravity_memo = LastResult()
 def antigravity_data():
     files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db"))
     result = _antigravity_memo.get(files, lambda: antigravity_summary(*antigravity_raw(files)))
-    if any(antigravity_files.entries.get(path, (None,))[0] != stamp for path, stamp in files):
+    if antigravity_files.has_failures(path for path, _ in files):
         _antigravity_memo.key = None  # reintentar las bases bloqueadas en la siguiente lectura
     return result
 
@@ -1658,13 +1768,16 @@ def media_summary(media: list) -> dict:
     for kind in ("image", "video"):
         items = [m for m in media if m[1] == kind]
         models, months = {}, {}
+        days = [day for day, _, _ in items if day]
         for day, _, model in items:
             name = pretty_model(model) if model else "Modelo sin nombre"
             models[name] = models.get(name, 0) + 1
-            months[day[:7]] = months.get(day[:7], 0) + 1
-        out[kind] = {"total": len(items), "today": sum(1 for m in items if m[0] == today),
-                     "days30": sum(1 for m in items if m[0] >= cutoff),
-                     "last": max((m[0] for m in items), default=None),
+            if day:
+                months[day[:7]] = months.get(day[:7], 0) + 1
+        out[kind] = {"total": len(items), "today": sum(day == today for day in days),
+                     "days30": sum(cutoff <= day <= today for day in days),
+                     "unknownDate": len(items) - len(days),
+                     "last": max(days, default=None),
                      "models": sorted(({"name": k, "count": v} for k, v in models.items()), key=lambda x: -x["count"]),
                      "months": months}
     return out
@@ -1680,7 +1793,12 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     """Registros locales con el nombre original del modelo, y el resumen histórico."""
     # Nombre visible más habitual de cada id, para los registros que no lo traen.
     seen: dict[str, dict[str, int]] = {}
-    # Solo modelos de Google: Claude y GPT se cuentan en sus propias herramientas.
+    # No hay un identificador común que permita conciliar Claude/GPT con sus propios historiales.
+    # Comunica ese uso por separado, sin sumar posiblemente dos veces los mismos eventos.
+    excluded = collections.Counter()
+    for row in raw:
+        if row[1] != "gemini":
+            excluded[row[1]] += row[4]
     raw = [r for r in raw if r[1] == "gemini"]
     for _, _, model, display, tokens, _, _ in raw:
         if model and display:
@@ -1704,18 +1822,22 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
                                          "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                          "first": day, "last": day})
         cost = cost_of(base, breakdown) if rates_for(base) else cost_of(model, breakdown)
-        add_cost(entry, day, cutoff, today, cost)
+        add_cost(entry, day or "", cutoff, today, cost)
         entry["ids"].add(model or "?")
         if effort:
             entry["efforts"][effort] = entry["efforts"].get(effort, 0) + tokens
         entry["total"] += tokens
-        entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
+        if not day:
+            entry["unknownDateTokens"] = entry.get("unknownDateTokens", 0) + tokens
+            continue
+        entry["first"] = min(entry["first"] or day, day)
+        entry["last"] = max(entry["last"] or day, day)
         month = months.setdefault(day[:7], {"month": day[:7], "total": 0, "cost": 0.0, "groups": {}})
         month["total"] += tokens
         month["cost"] += cost or 0.0
         month["groups"][group] = month["groups"].get(group, 0) + tokens
         first = min(first or day, day)
-        if day >= cutoff:
+        if cutoff <= day <= today:
             entry["days30"] += tokens
         records.append((day, family, "Antigravity", base, tokens, workspace, cost,
                         impact_of(family, model or base, breakdown, tokens)))
@@ -1724,6 +1846,8 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     summary = {
         "since": first,
         "total": sum(m["total"] for m in models.values()),
+        "unknownDateTokens": sum(m.get("unknownDateTokens", 0) for m in models.values()),
+        "excludedOtherFamilies": dict(excluded),
         "cost": sum(m["cost"] for m in models.values()),
         "models": [dict(m, ids=sorted(m["ids"]),
                         efforts=[e for e, _ in sorted(m["efforts"].items(), key=lambda kv: -kv[1])])
@@ -1832,7 +1956,7 @@ def log_time(line: str) -> str | None:
     return f"{line[0:4]}-{line[4:6]}-{line[6:8]}T{line[9:11]}:{line[11:13]}:{line[13:15]}"
 
 
-def parse_gemini_app_log(path: str) -> dict:
+def parse_gemini_app_log(path: str) -> dict | None:
     events: dict = {"video": [], "music": [], "quota": []}
     pending_quota = None
     try:
@@ -1860,7 +1984,7 @@ def parse_gemini_app_log(path: str) -> dict:
                     elif line.rstrip().endswith("CheckModeFeatureQuota:"):
                         pending_quota = {"when": when, "text": ""}
     except OSError:
-        pass
+        return None
     return events
 
 
@@ -1901,7 +2025,8 @@ def gemini_app_data() -> tuple[list, dict | None]:
     changed = False
     quota = []
     counts = collections.Counter()
-    for path in sorted(glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))):
+    paths = sorted(glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log")))
+    for path in paths:
         events = gemini_app_logs.get(path) or {}
         for kind in ("video", "music"):
             for when in events.get(kind, []):
@@ -1912,6 +2037,7 @@ def gemini_app_data() -> tuple[list, dict | None]:
                     memory[kind][key] = when[:10]
                     changed = True
         quota += events.get("quota", [])
+    gemini_app_logs.has_failures(paths)
     stamp = file_stamp(GEMINI_APP_CACHE / "Cache.db")
     images = safe("imágenes de la app de Gemini", {}, _gemini_images.get, stamp, gemini_app_images)
     for image_id, day in images.items():
@@ -1919,7 +2045,11 @@ def gemini_app_data() -> tuple[list, dict | None]:
             memory["image"][image_id] = day
             changed = True
     if changed:
-        save_state("geminiApp", memory)
+        def merge_history(previous):
+            previous = previous if isinstance(previous, dict) else {}
+            return {kind: {**(previous.get(kind) or {}), **events} for kind, events in memory.items()}
+        if update_state("geminiApp", merge_history) and not _state_read_only:
+            memory = load_state().get("geminiApp") or memory
 
     today = dt.date.today().isoformat()
     cutoff = period_start()
@@ -1946,30 +2076,31 @@ def gemini_app_data() -> tuple[list, dict | None]:
 # Gemini trae "tokens" y "model". Cuota: la misma consulta que usa TokenTracker
 # (loadCodeAssist + retrieveUserQuota) con la sesión de ~/.gemini/oauth_creds.json.
 
-def gemini_messages(path: str) -> list:
-    """Mensajes de una sesión de Gemini CLI, en formato .json o .jsonl."""
+def gemini_messages(path: str) -> list | None:
+    """Mensajes de una sesión; None indica que conviene volver a leer."""
     try:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return []
-    if path.endswith(".json"):
-        try:
-            return (json.loads(text) or {}).get("messages") or []
-        except (ValueError, AttributeError):
-            return []
+        return None
+    if str(path).lower().endswith(".json"):
+        row = json_object(text)
+        messages = row.get("messages") if row is not None else None
+        return messages if isinstance(messages, list) else None
     messages = []
+    malformed = False
     for line in text.splitlines():
-        try:
-            row = json.loads(line)
-        except ValueError:
+        if not line.strip():
             continue
-        if not isinstance(row, dict):
+        row = json_object(line)
+        if row is None:
+            malformed = True
             continue
-        if isinstance((row.get("$set") or {}).get("messages"), list):
-            messages += row["$set"]["messages"]
+        patch = row.get("$set")
+        if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
+            messages += patch["messages"]
         elif row.get("type") and row.get("id"):
             messages.append(row)
-    return messages
+    return None if malformed and not messages else messages
 
 
 def gemini_project(path: str) -> str:
@@ -1982,25 +2113,33 @@ def gemini_project(path: str) -> str:
 
 
 def parse_gemini_file(path: str):
+    messages = gemini_messages(path)
+    if messages is None:
+        return None
     seen = {}
-    project = private_text(gemini_project(path))
-    for message in gemini_messages(path):
+    malformed = False
+    project = safe_label(gemini_project(path))
+    for message in messages:
         if not isinstance(message, dict) or not isinstance(message.get("tokens"), dict):
             continue
-        tokens = message["tokens"]
-        parts = sum(int(tokens.get(k) or 0) for k in ("input", "output", "thoughts", "tool"))
-        total = max(int(tokens.get("total") or 0), parts)
+        counts = token_values(message["tokens"], ("input", "output", "thoughts", "tool", "total", "cached"))
         moment = parse_time(message.get("timestamp"))
-        if total <= 0 or not moment:
+        if counts is None or not moment:
+            malformed = True
             continue
-        model = private_text(message.get("model")) or "gemini"
-        cached = int(tokens.get("cached") or 0)
-        breakdown = (max(0, int(tokens.get("input") or 0) - cached),
-                     sum(int(tokens.get(k) or 0) for k in ("output", "thoughts", "tool")), cached, 0)
-        seen[private_text(message.get("id")) or f"{profile_key(path)}:{len(seen)}"] = (
-            local_day(moment), family_of(model, "gemini"), "Gemini CLI", model, total, project,
-            breakdown)
-    return seen
+        output = counts["output"] + counts["thoughts"] + counts["tool"]
+        total = max(counts["total"], counts["input"] + output)
+        if total <= 0:
+            continue
+        model = safe_label(message.get("model")) or "gemini"
+        breakdown = None
+        if total == counts["input"] + output and counts["cached"] <= counts["input"]:
+            breakdown = (counts["input"] - counts["cached"], output, counts["cached"], 0)
+        identifier = safe_label(message.get("id")) or f"{profile_key(path)}:{len(seen)}"
+        if identifier not in seen or seen[identifier][4] <= total:
+            seen[identifier] = (local_day(moment), family_of(model, "gemini"), "Gemini CLI", model,
+                                total, project, breakdown)
+    return None if malformed and not seen else seen
 
 
 gemini_files = FileCache(parse_gemini_file)
@@ -2027,18 +2166,24 @@ def gemini_cli_records(force=False) -> list:
             paths = [str(p) for p in (root / "tmp").glob("*/chats/session-*.json*")
                      if p.suffix in (".json", ".jsonl")]
             _gemini_paths[root] = (now, paths)
-        files.extend((name, path, file_stamp(path)) for path in paths)
+        files.extend((name, path, file_stamp(path), file_stamp(Path(path).parent.parent / ".project_root"))
+                     for path in paths)
 
     def build():
         merged = {}
-        for name, path, stamp in files:
+        for name, path, stamp, project_stamp in files:
             if stamp:
-                for key, record in (gemini_files.get(path, stamp) or {}).items():
-                    merged[name, key] = record
+                for key, record in (gemini_files.get(path, (stamp, project_stamp)) or {}).items():
+                    identity = (name, key)
+                    if identity not in merged or merged[identity][4] <= record[4]:
+                        merged[identity] = record
         return [(day, family, name, model, total, project, cost_of(model, breakdown),
                  impact_of(family, model, breakdown, total))
                 for (name, _), (day, family, _, model, total, project, breakdown) in merged.items()]
-    return _gemini_memo.get(files, build)
+    result = _gemini_memo.get(files, build)
+    if gemini_files.has_failures(path for _, path, stamp, _ in files if stamp):
+        _gemini_memo.key = None
+    return result
 
 
 def gemini_cli_installed() -> str | None:
@@ -2345,11 +2490,25 @@ def safe(label: str, default, function, *args):
         return default
 
 
+_last_ingestion: dict = {}
+_FAILED_INGESTION = object()
+
+
 def collect(force: bool = False) -> dict:
     if not PRICES["table"]:
         load_prices()
     with _lock:
         check_zone()
+        data_warnings = []
+
+        def read_source(source, default, reader, *args):
+            value = safe(source, _FAILED_INGESTION, reader, *args)
+            if value is _FAILED_INGESTION:
+                data_warnings.append({"source": source, "message": "Lectura incompleta. Se conservan los datos disponibles."})
+                return _last_ingestion.get(source, default)
+            _last_ingestion[source] = value
+            return value
+
         profiles = safe("perfiles de Claude", [], claude_profiles)
         # Las consultas por red y a `agy` van en paralelo mientras se leen los registros.
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -2358,17 +2517,28 @@ def collect(force: bool = False) -> dict:
             agy_job = pool.submit(safe, "límites de Antigravity", [], antigravity_limits, force)
             gemini_job = pool.submit(safe, "límites de Gemini CLI", [], gemini_cli_limits, force)
             codex_live_job = pool.submit(safe, "límites de Codex en vivo", {}, codex_live_limits, force)
-            gemini_app_tiles, gemini_app = safe("app de Gemini", ([], None), gemini_app_data)
-            antigravity_records, antigravity = safe(
+            gemini_app_tiles, gemini_app = read_source("Gemini", ([], None), gemini_app_data)
+            antigravity_records, antigravity = read_source(
                 "Antigravity", ([], {"models": [], "months": [], "total": 0, "cost": 0, "media": {}}),
                 antigravity_data)
-            gemini_records = safe("tokens de Gemini CLI", [], gemini_cli_records, force)
-            codex_records, codex_tiles, codex_accounts = safe(
+            gemini_records = read_source("Gemini CLI", [], gemini_cli_records, force)
+            codex_records, codex_tiles, codex_accounts = read_source(
                 "Codex", ([], [], []), codex_data, codex_live_job)
             # Los límites de Claude traen el email de cada cuenta: hacen falta para nombrar sus tokens.
             claude_tiles = claude_job.result() if claude_job else []
             agy_tiles, gemini_tiles = agy_job.result(), gemini_job.result()
-        records, claude_accounts = safe("tokens de Claude", ([], []), claude_records, profiles)
+        records, claude_accounts = read_source("Claude Code", ([], []), claude_records, profiles)
+        for source, caches in (
+            ("Claude Code", (claude_files, desktop_files)), ("Codex", (codex_files,)),
+            ("Antigravity", (antigravity_files,)), ("Gemini CLI", (gemini_files,)),
+            ("Gemini", (gemini_app_logs,)),
+        ):
+            if any(cache.has_failures() for cache in caches) and not any(w["source"] == source for w in data_warnings):
+                data_warnings.append({"source": source, "message": "Algunos archivos no se pudieron leer. Se conserva la última lectura disponible."})
+        if antigravity.get("unknownDateTokens"):
+            data_warnings.append({"source": "Antigravity", "message": "El consumo sin fecha se conserva en el histórico, fuera de Hoy y 30 días."})
+        if antigravity.get("excludedOtherFamilies"):
+            data_warnings.append({"source": "Antigravity", "message": "El uso de Claude y GPT en Antigravity se indica aparte para no sumar duplicados sin verificar."})
         tiles = list(claude_tiles) + codex_tiles + agy_tiles + gemini_tiles
         providers = safe("historial de cuotas", tiles, remember_tiles, tiles) + gemini_app_tiles
         sources = (records, codex_records, antigravity_records, gemini_records)
@@ -2380,6 +2550,7 @@ def collect(force: bool = False) -> dict:
             **summary,
             "antigravity": antigravity,
             "geminiApp": gemini_app,
+            "dataWarnings": data_warnings,
             "platform": SYSTEM,
             "claudeAccounts": [dict(a, service="Claude", account=bool(a["account"])) for a in claude_accounts],
             "codexAccounts": [dict(a, account=bool(a["account"])) for a in codex_accounts],
@@ -2901,6 +3072,7 @@ def is_our_panel(url: str) -> bool:
 
 
 def main():
+    global _state_read_only
     parser = argparse.ArgumentParser(description="Panel local de uso de IA")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--no-open", action="store_true", help="no abrir la ventana")
@@ -2910,6 +3082,7 @@ def main():
     args = parser.parse_args()
 
     if args.connect:
+        DATA.mkdir(parents=True, exist_ok=True)
         alias = input("Nombre corto para el perfil nuevo: ").strip().lower()
         try:
             print(start_profile(args.connect, alias))
@@ -2919,13 +3092,16 @@ def main():
             print("No se pudo abrir la terminal. Usa la configuración manual de Cuentas.")
         return
     if args.json:
-        load_disk_cache()
-        load_prices()
-        refresh_prices_if_old()
-        print(json.dumps(collect(force=True), indent=2))
-        save_disk_cache()
+        _state_read_only = True
+        try:
+            load_disk_cache()
+            load_prices()
+            print(json.dumps(collect(force=True), indent=2))
+        finally:
+            _state_read_only = False
         return
 
+    DATA.mkdir(parents=True, exist_ok=True)
     server = None
     for port in range(args.port, args.port + 10):
         url = f"http://127.0.0.1:{port}/"

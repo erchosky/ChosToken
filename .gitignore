@@ -2,6 +2,7 @@
 .cache/
 .window-profile/
 .ai-usage-state.json
+.ai-usage-state.lock
 __pycache__/
 .build-icon/
 
