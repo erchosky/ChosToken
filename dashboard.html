@@ -172,9 +172,12 @@
   .axis.y { right: calc(100% + 10px); transform: translateY(-50%); }
   .axis.x { top: calc(100% + 8px); transform: translateX(-50%); }
   #cursor { position: absolute; top: 0; bottom: 0; border-left: 1px dashed #c3c6d9; pointer-events: none; }
-  #tooltip { position: absolute; pointer-events: none; top: -15px; background: #242836; color: var(--text); border-radius: 10px; border: 1px solid #42465b; box-shadow: 0 5px 24px #0005; padding: 11px 13px; font-size: 12px; width: max-content; z-index: 1; }
+  #tooltip { position: absolute; pointer-events: none; top: -15px; background: #242836; color: var(--text); border-radius: 10px; border: 1px solid #42465b; box-shadow: 0 5px 24px #0005; padding: 11px 13px; font-size: 12px; width: max-content; max-width: 100%; overflow-wrap: anywhere; z-index: 1; }
   #tooltip div { display: flex; justify-content: space-between; gap: 15px; margin-top: 5px; }
   .legend { gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--dim); }
+  .graph-details { margin-top: 12px; }
+  .graph-details summary { color: var(--dim); cursor: pointer; }
+  .table-scroll { overflow: auto; }
   .legend span, .part span, #tooltip span, .tool { display: inline-flex; align-items: center; gap: 7px; }
   .today { display: flex; flex-direction: column; }
   .today h2 { min-height: 35px; }
@@ -220,7 +223,8 @@
   .acct .meta + .meta { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
   .ag { align-items: start; }
   .agm td { white-space: normal; }
-  .months { display: flex; gap: 6px; height: 190px; overflow: auto; margin: 12px 0; }
+  .months { display: flex; gap: 6px; height: 210px; overflow: auto; margin: 12px 0; }
+  .months .money { text-align: center; white-space: normal; }
   .months .col { flex: 1 0 42px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 4px; color: var(--dim); font-size: 11px; }
   .months .bar { width: 65%; max-width: 36px; border-radius: 5px 5px 2px 2px; flex-direction: column-reverse; min-height: 2px; }
   .media { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 18px; }
@@ -365,6 +369,7 @@
 <main class="wrap">
   <p id="error" role="alert" hidden></p>
   <p id="loading" class="empty" role="status">Cargando datos de uso…</p>
+  <ul id="dataWarnings" class="warning" aria-label="Avisos sobre los datos" hidden></ul>
   <div id="content" hidden>
     <section data-view="resumen">
       <div class="head page-head">
@@ -393,10 +398,16 @@
           <div class="plot" id="plot" tabindex="0" role="slider" aria-label="Consumo por día" aria-valuemin="1">
             <svg id="chart" viewBox="0 0 1000 150" preserveAspectRatio="none" aria-hidden="true"></svg>
             <div id="axes" aria-hidden="true"></div>
-            <div id="cursor" hidden></div><div id="tooltip" hidden></div>
+            <div id="cursor" aria-hidden="true" hidden></div><div id="tooltip" aria-hidden="true" hidden></div>
           </div>
           <div class="empty" id="noTokens" hidden></div>
           <div class="legend" id="legend"></div>
+          <details class="graph-details" id="graphDetails" hidden>
+            <summary>Ver datos diarios en tabla</summary>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de consumo diario">
+              <table><thead><tr><th scope="col">Fecha</th><th scope="col">Tokens</th><th scope="col">Valor API</th><th scope="col">Electricidad estimada</th><th scope="col" id="graphWaterLabel">Agua total estimada</th></tr></thead><tbody id="graphRows"></tbody></table>
+            </div>
+          </details>
         </section>
         <section class="box today">
           <h2><i data-icon="calendar"></i>Actividad de hoy</h2>
@@ -458,6 +469,7 @@
     <section data-view="antigravity" hidden>
       <div class="head page-head"><h1>Antigravity</h1><span class="muted" id="agSince"></span></div>
       <p class="empty" id="noAg" hidden>Sin actividad registrada en Antigravity.</p>
+      <p class="warning" id="agCoverage" hidden></p>
       <div class="ag" id="agBox">
         <section class="box">
           <h2><i data-icon="layers"></i>Modelos de Google</h2>
@@ -799,11 +811,11 @@ function renderExtras() {
     <td>${esc(m.model)}<small>${esc(m.tool)}</small>
       <div class="track"><div style="width:${Math.max(1.5, 100 * m.tokens / top)}%;background:${familyColor(m.family)}"></div></div></td>
     <td>${compact(m.tokens)}</td><td>${m.today ? compact(m.today) : "—"}</td>
-    <td>${moneySpan(m.unpriced && !m.cost30 ? null : m.cost30)}</td></tr>`).join("") ||
+    <td>${moneySpan(m, "30")}</td></tr>`).join("") ||
     '<tr><td colspan="4">Sin datos de modelos</td></tr>';
   byId("tools").innerHTML = (data.tools || []).map(t => `<tr>
     <td><span class="tool">${dot(toolColor(t.tool))}${esc(t.tool)}</span></td>
-    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t.cost30)}</td>
+    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t, "30")}</td>
     </tr>`).join("") || '<tr><td colspan="5">Sin datos de herramientas</td></tr>';
   const streak = data.streak || 0;
   byId("streak").innerHTML = `<b>${streak} ${streak === 1 ? "día" : "días"}</b> de actividad consecutiva`;
@@ -833,7 +845,8 @@ function renderProjects() {
   const sort = byId("sort").value;
   const list = projects.filter(p => [p.name, ...p.models, ...p.tools.map(t => t.tool)]
     .some(value => value.toLocaleLowerCase("es").includes(query)));
-  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") : b[sort] - a[sort]);
+  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") :
+    ((b[sort] ?? -Infinity) - (a[sort] ?? -Infinity)) || b.tokens - a.tokens);
   byId("projectCount").textContent = !projects.length ? "Sin proyectos en los últimos 30 días." :
     !list.length ? "Sin coincidencias. Prueba con otro nombre." :
     `${list.length} de ${projects.length} proyectos con más uso · Últimos 30 días`;
@@ -844,7 +857,7 @@ function renderProjects() {
       <div class="seg" style="width:${Math.max(3, 100 * p.tokens / top)}%">${p.tools.map(t =>
         `<div style="flex:${t.tokens};background:${toolColor(t.tool)}"></div>`).join("")}</div></td>
     <td data-label="Hoy">${p.today ? compact(p.today) : "—"}</td>
-    <td data-label="30 días"><b>${compact(p.tokens)}</b></td><td data-label="Valor API">${moneySpan(p.cost30)}</td>
+    <td data-label="30 días"><b>${compact(p.tokens)}</b></td><td data-label="Valor API">${moneySpan(p, "30")}</td>
     <td class="t">${p.tools.map(t => `${dot(toolColor(t.tool))}${esc(t.tool)} ${compact(t.tokens)}`).join("<br>")}</td>
   </tr>`).join("");
 }
@@ -872,11 +885,11 @@ function renderAccounts() {
     "Añade una cuenta secundaria sin salir de tu perfil principal." :
     "Selecciona un perfil para abrirlo en su propia terminal.";
   byId("accts").innerHTML = list.map(a => {
-    const stat = (period,tokens,cost) => `<div>${period}<b>${compact(tokens)}</b>${moneySpan(cost)}</div>`;
+    const stat = (period,tokens,suffix) => `<div>${period}<b>${compact(tokens)}</b>${moneySpan(a, suffix)}</div>`;
     return `<article class="box acct" style="--brand:${colorOf(a.service)}">
       <h2 class="name who">${brandIcon(a.service)}${esc(a.service)} · ${esc(a.account ? a.name : "Sin identificar")}</h2>
       <div class="sub">${a.account ? (a.plan ? "Plan " + esc(a.plan) : "Tokens y valor de API") : "Sesiones sin cuenta registrada"}</div>
-      <div class="nums">${stat("Hoy",a.today,a.costToday)}${stat("30 días",a.days30,a.cost30)}${stat("Histórico",a.total,a.cost)}</div>
+      <div class="nums">${stat("Hoy",a.today,"Today")}${stat("30 días",a.days30,"30")}${stat("Histórico",a.total,"")}</div>
       ${a.images ? `<div class="meta">Imágenes generadas · <b>${a.images.total}</b> en total · ${a.images.days30} en 30 días</div>` : ""}
       <div class="meta">Desde ${shortDate(a.first)} · Último uso ${shortDate(a.last)}<br>
         ${a.models.map(m => `${esc(m.model)} <b>${compact(m.tokens)}</b>`).join(" · ")}</div>
@@ -887,6 +900,12 @@ function renderAccounts() {
 function renderAntigravity() {
   const ag = data.antigravity;
   const empty = !ag?.models?.length;
+  const caveats = [];
+  if (ag?.unknownDateTokens > 0) caveats.push(`${compact(ag.unknownDateTokens)} tokens sin fecha; no se atribuyen a ningún periodo.`);
+  const excluded = Object.values(ag?.excludedOtherFamilies || {}).filter(Number.isFinite).reduce((a,b) => a+b, 0);
+  if (excluded > 0) caveats.push(`${compact(excluded)} tokens de otras familias excluidos de estos totales.`);
+  byId("agCoverage").hidden = !caveats.length;
+  updateText(byId("agCoverage"), caveats.join(" "));
   byId("agBox").hidden = empty;
   byId("noAg").hidden = !empty;
   if (empty) { byId("agSince").textContent = ""; return; }
@@ -896,14 +915,14 @@ function renderAntigravity() {
   byId("agRows").innerHTML = ag.models.map(m => `<tr>
       <td class="m">${esc(m.name)}${m.efforts.length ? `<small>${m.efforts.map(esc).join(" · ")}</small>` : ""}
         <div class="track"><div style="width:${Math.max(1.5, 100 * m.total / top)}%;background:${GROUP_COLORS[m.group] || COLORS.gemini}"></div></div></td>
-      ${cell(m.today,"Hoy")}${cell(m.days30,"30 días")}<td data-label="Histórico"><b>${compact(m.total)}</b></td><td data-label="Valor API">${moneySpan(m.unpriced && !m.cost ? null : m.cost)}</td><td data-label="Último uso">${shortDate(m.last)}</td></tr>`).join("");
+      ${cell(m.today,"Hoy")}${cell(m.days30,"30 días")}<td data-label="Histórico"><b>${compact(m.total)}</b></td><td data-label="Valor API">${moneySpan(m)}</td><td data-label="Último uso">${shortDate(m.last)}</td></tr>`).join("");
   const peak = Math.max(...ag.months.map(m => m.total), 1);
   byId("agMonths").innerHTML = ag.months.map(m => {
     const segs = Object.entries(m.groups).map(([g, v]) =>
       `<div style="flex:${v};background:${GROUP_COLORS[g] || "#888"}"></div>`).join("");
     const label = new Date(m.month + "-15T12:00:00").toLocaleDateString("es", { month: "short", year: "2-digit" });
-    return `<div class="col" title="${compact(m.total)} tokens · ${money(m.cost)}"><span class="v">${compact(m.total)}</span>
-      <div class="bar" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span></div>`;
+    return `<div class="col"><span class="v">${compact(m.total)} tokens</span>
+      <div class="bar" aria-hidden="true" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span>${moneySpan(m)}</div>`;
   }).join("");
   const best = ag.months.reduce((a, b) => (!a || b.total > a.total ? b : a), null);
   const media = ag.media || {};
@@ -914,7 +933,7 @@ function renderAntigravity() {
   };
   byId("agMedia").innerHTML = stat("IMÁGENES", media.image, "Ninguna generada") + stat("VÍDEOS", media.video, "Ninguno generado");
   const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString("es", {month:"long",year:"numeric"}) : "";
-  byId("agTotal").innerHTML = `Valor estimado de API · <b>${money(ag.cost)}</b><br>` +
+  byId("agTotal").innerHTML = `Valor estimado de API · <b>${rowCost(ag)}</b><br>` +
     (best ? `Mes con más uso · <b>${bestMonth}</b> (${compact(best.total)})<br>` : "") +
     (ag.total ? `Modelo más usado · <b>${esc(ag.models[0].name)}</b> (${Math.round(100 * ag.models[0].total / ag.total)} %)` : "");
 }
@@ -953,7 +972,40 @@ function money(usd) {
   }
   return prices.get(key).format(v);
 }
-const moneySpan = usd => `<span class="money">${money(usd)}</span>`;
+function costText(usd, unpriced = 0, priced) {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || (unpriced > 0 && priced === 0)) return "Sin precio";
+  return money(usd) + (unpriced > 0 ? " (parcial)" : "");
+}
+function rowCost(row, suffix = "") {
+  const unknown = row["unpricedTokens" + suffix] ?? row.unpriced;
+  const amount = row["cost" + suffix];
+  return costText(amount, unknown, row["pricedTokens" + suffix] ?? (row.unpriced && !amount ? 0 : undefined));
+}
+const moneySpan = (row, suffix) => `<span class="money">${rowCost(row, suffix)}</span>`;
+function dayCost(costs, day) {
+  if (!day.total) return costText(0);
+  const coverage = costs.coverageByDay?.[day.key] || {};
+  const estimate = costs.byDay?.[day.key];
+  if (!costs.coverageByDay && costs.unpricedTokens > 0) {
+    return estimate > 0 ? costText(estimate, costs.unpricedTokens) : "Sin precio confirmado";
+  }
+  return costText(estimate, coverage.unpricedTokens, coverage.pricedTokens);
+}
+function rangeCost(costs, days) {
+  if (!days.some(day => day.total > 0)) return costText(0);
+  if (days.length === 30) return costText(costs.cost30, costs.unpricedTokens, costs.pricedTokens);
+  let total = 0, known = false, priced = 0, unpriced = 0;
+  for (const {key} of days) {
+    const value = costs.byDay?.[key];
+    if (typeof value === "number") { total += value; known = true; }
+    priced += costs.coverageByDay?.[key]?.pricedTokens || 0;
+    unpriced += costs.coverageByDay?.[key]?.unpricedTokens || 0;
+  }
+  if (!costs.coverageByDay && costs.unpricedTokens > 0) {
+    return total > 0 ? costText(total, costs.unpricedTokens) : "Sin precio confirmado";
+  }
+  return costText(known ? total : null, unpriced, costs.coverageByDay ? priced : undefined);
+}
 const dateKey = d => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
 
 function chartData(spend) {
@@ -1019,7 +1071,8 @@ function formatEquivWater(ml) {
   if (ml >= 1500) return `≈ ${decimal.format(ml / 1000)} botellas de 1 L`;
   const glasses = ml / 250; // 250 mL por vaso
   if (glasses >= 0.2) return `≈ ${decimal.format(glasses)} vasos de agua (250 mL)`;
-  return `≈ ${integer.format(Math.max(1, Math.round(ml / 5)))} cucharaditas (5 mL)`;
+  if (ml < 5) return "Menos de una cucharadita (5 mL)";
+  return `≈ ${decimal.format(ml / 5)} cucharaditas (5 mL)`;
 }
 function renderImpact() {
   const imp = data.impact;
@@ -1060,13 +1113,13 @@ function renderImpact() {
     <div class="impact-card">
       <div class="label"><span>${icon("bolt")}Electricidad estimada</span><span class="muted">Hoy: ${formatWh(whToday)}</span></div>
       <div class="big energy">${formatWh(whTotal)}</div>
-      <div class="rate">${whPerM !== null ? `Media real: <b>${formatWh(whPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="rate">${whPerM !== null ? `Media estimada: <b>${formatWh(whPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
       <div class="equiv">${formatEquivEnergy(whTotal)}</div>
     </div>
     <div class="impact-card">
-      <div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua (solo refrigeración)" : "Agua total (con red)"}</span><span class="muted">Hoy: ${formatWater(waterToday)}</span></div>
+      <div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua estimada (solo refrigeración)" : "Agua total estimada (con red)"}</span><span class="muted">Hoy: ${formatWater(waterToday)}</span></div>
       <div class="big water">${formatWater(waterTotal)}</div>
-      <div class="rate">${waterPerM !== null ? `Media real: <b>${formatWater(waterPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
+      <div class="rate">${waterPerM !== null ? `Media estimada: <b>${formatWater(waterPerM)}</b> por 1M de tokens` : "Sin tokens en este periodo"}</div>
       <div class="equiv">${formatEquivWater(waterTotal)}</div>
     </div>
     <div class="impact-card">
@@ -1088,19 +1141,30 @@ let chart;
 let selectedDay = null;
 const plot = byId("plot");
 
+function renderChartTable(c, costs) {
+  byId("graphDetails").hidden = !c.peak;
+  updateText(byId("graphWaterLabel"), waterScope === "direct" ? "Agua estimada de refrigeración" : "Agua total estimada");
+  byId("graphRows").innerHTML = c.days.map(d => {
+    const impact = data.impact?.byDay?.[d.key];
+    const water = waterScope === "direct" ? impact?.waterDirectMl : impact?.waterTotalMl;
+    const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES");
+    return `<tr><th scope="row">${date}</th><td>${integer.format(d.total)}</td><td>${dayCost(costs, d)}</td>
+      <td>${impact ? formatWh(impact.wh) : "—"}</td><td>${impact ? formatWater(water) : "—"}</td></tr>`;
+  }).join("");
+}
 function renderChart() {
   const c = chart = chartData(data.spend || {providers: [], days: []});
   const costs = data.cost || {};
-  const estimate = costs.byDay ? c.days.reduce((sum,d) => sum + (costs.byDay[d.key] || 0), 0)
-    : period === 30 ? costs.cost30 : null;
+  const estimate = rangeCost(costs, c.days);
+  renderChartTable(c, costs);
   byId("total").textContent = compact(c.total);
   byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
-  byId("value").textContent = money(estimate);
+  byId("value").textContent = estimate;
   byId("legend").innerHTML = c.series.map(s => `<span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>`).join("");
   const today = c.days[c.days.length-1];
   byId("todayBig").textContent = compact(today.total);
   byId("todayBig").title = today.total.toLocaleString("es-ES") + " tokens";
-  byId("todayCost").textContent = money(costs.today);
+  byId("todayCost").textContent = costText(costs.today ?? (!today.total ? 0 : null), costs.unpricedTokensToday, costs.pricedTokensToday);
   byId("todayBar").innerHTML = c.series.map((s,i) => today.values[i] ?
     `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
   byId("todayParts").innerHTML = c.series.map((s,i) => `<div class="part">
@@ -1151,22 +1215,27 @@ function showDay(index, visible = true) {
   const i = Math.max(0, Math.min(period-1, index));
   const d = chart.days[i];
   const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES", {weekday:"long",day:"numeric",month:"short"});
-  const value = money(data.cost?.byDay?.[d.key] ?? (d.total ? null : 0));
+  const value = dayCost(data.cost || {}, d);
   const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString("es-ES")}));
+  const dayImp = data.impact?.byDay?.[d.key];
+  const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
+  const impactLabel = dayImp ? [
+    "Electricidad estimada: " + formatWh(dayImp.wh),
+    (waterScope === "direct" ? "Agua estimada de refrigeración: " : "Agua total estimada: ") + formatWater(dayWater),
+  ] : [];
   plot.setAttribute("aria-valuenow", i+1);
-  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", value, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
+  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", "Valor API: " + value,
+    ...impactLabel, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
   if (!visible) return;
   selectedDay = i;
   const tip = byId("tooltip");
-  const dayImp = data.impact?.byDay?.[d.key];
-  const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
   tip.hidden = byId("cursor").hidden = false;
   tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString("es-ES")} tokens <span class="money">${value}</span></div>` +
     parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
-    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>Electricidad · agua</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
+    (dayImp ? `<div class="tip-eco"><span>Electricidad y agua estimadas</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
   const x = i * plot.clientWidth / (period-1);
   byId("cursor").style.left = x + "px";
-  tip.style.left = Math.max(-35, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
+  tip.style.left = Math.max(0, Math.min(x+10+tip.offsetWidth <= plot.clientWidth ? x+10 : x-tip.offsetWidth-10,
     plot.clientWidth-tip.offsetWidth)) + "px";
 }
 function hideDay() {
@@ -1217,7 +1286,7 @@ function renderView() {
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (view === "resumen") {
     changed(renderTiles, providers, data.hiddenTiles, Math.floor(now / 30000));
-    changed(renderChart, spend, cost, currency, period, dateKey(new Date(data.refreshedAt)));
+    changed(renderChart, spend, cost, impact?.byDay, currency, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderImpact, impact, spend, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderExtras, models, tools, streak, accounts, currency, rate);
   } else if (view === "proyectos") {
@@ -1229,9 +1298,15 @@ function renderView() {
   }
 }
 
+function renderDataWarnings() {
+  const warnings = Array.isArray(data.dataWarnings) ? data.dataWarnings : [];
+  byId("dataWarnings").hidden = !warnings.length;
+  byId("dataWarnings").innerHTML = warnings.map(w => `<li>${esc(w.source)}: ${esc(w.message)}</li>`).join("");
+}
 function render() {
   if (!data) return;
   renderPrices(data.cost || {});
+  changed(renderDataWarnings, data.dataWarnings);
   renderView();
   const time = new Date(data.refreshedAt);
   const stamp = byId("stamp");
