@@ -511,6 +511,29 @@
 "use strict";
 if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embed");
 const byId = id => document.getElementById(id);
+const CAP_STORAGE_KEY = "chostoken.localAccess";
+const CAP_PATTERN = /^[a-f0-9]{64}$/;
+function localAccess() {
+  const fragment = location.hash.slice(1);
+  if (CAP_PATTERN.test(fragment)) {
+    history.replaceState(null, "", location.pathname + location.search);
+    try { sessionStorage.setItem(CAP_STORAGE_KEY, fragment); } catch { /* Solo en memoria. */ }
+    return fragment;
+  }
+  if (fragment && !["resumen", "proyectos", "cuentas", "antigravity", "contenido"].includes(fragment)) {
+    history.replaceState(null, "", location.pathname + location.search);
+  }
+  try {
+    const saved = sessionStorage.getItem(CAP_STORAGE_KEY);
+    if (CAP_PATTERN.test(saved || "")) return saved;
+  } catch { /* El contenedor puede denegar el almacenamiento. */ }
+  return null;
+}
+const localCapability = localAccess();
+function apiRequest(path, {headers, ...options} = {}) {
+  if (!localCapability) return Promise.reject(new Error("Abre ChosToken desde la aplicación."));
+  return fetch(path, {...options, headers: {...headers, "X-ChosToken": localCapability}});
+}
 const palette = new Map();
 function css(name) {
   if (!palette.has(name)) palette.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
@@ -699,9 +722,9 @@ function renderHiddenDialog() {
 }
 async function changeHiddenTile(action, name) {
   try {
-    const res = await fetch("/api/tiles", {
+    const res = await apiRequest("/api/tiles", {
       method: "POST",
-      headers: {"X-ChosToken": "1", "Content-Type": "application/json"},
+      headers: {"Content-Type": "application/json"},
       body: JSON.stringify(name ? {action, name} : {action}),
     });
     if (!res.ok) throw new Error();
@@ -1288,7 +1311,7 @@ byId("launch").onclick = async () => {
   if (!valid) return;
   byId("launch").disabled = true;
   try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
+    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:known ? "use" : "login"})});
     if (!result.ok) throw new Error();
     const message = (await result.json()).message;
     setFeedback(message, /No se encontró|ya existe/i.test(message));
@@ -1304,7 +1327,7 @@ byId("discard").onclick = async () => {
   if (!pending) return;
   byId("discard").disabled = true;
   try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"delete"})});
+    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"delete"})});
     if (!result.ok) throw new Error();
     const message = (await result.json()).message;
     await load(true);
@@ -1327,7 +1350,7 @@ byId("removeProfile").onclick = async () => {
   }
   byId("removeProfile").disabled = true;
   try {
-    const result = await fetch("/api/profiles", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"remove"})});
+    const result = await apiRequest("/api/profiles", {method:"POST", headers:{"Content-Type":"application/json"},body:JSON.stringify({provider,alias,mode:"remove"})});
     if (!result.ok) throw new Error();
     const message = (await result.json()).message;
     await load(true);
@@ -1384,7 +1407,7 @@ async function readUsage(force, wait) {
   button.setAttribute("aria-busy","true");
   try {
     const query = force ? "?refresh=1" : wait ? "?wait=1" : "";
-    const request = q => fetch("/api/usage" + q, {cache:"no-store",headers:{"X-ChosToken":"1"}});
+    const request = q => apiRequest("/api/usage" + q, {cache:"no-store"});
     let res = await request(query);
     while (res.status === 202) {
       byId("loading").textContent = "Leyendo tus registros y consultando cuotas…";
@@ -1438,7 +1461,7 @@ byId("sort").addEventListener("change", renderView);
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
   currencyChosen = true;
   currency = b.dataset.currency;
-  fetch("/api/currency", {method:"POST", headers:{"X-ChosToken":"1","Content-Type":"application/json"},
+  apiRequest("/api/currency", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({currency}),keepalive:true}).catch(() => {});
   try { localStorage.setItem("aiusage.currency", currency); } catch { /* Preferencia solo para esta ventana. */ }
   markButtons("currency", currency);
@@ -1474,10 +1497,11 @@ function setPanelOpen(open) {
   panelOpen = open;
   clearInterval(pollTimer);
   clearInterval(clockTimer);
+  if (!localCapability) return;
   if (!open || document.hidden) {
     // Solo la ventana independiente mantiene vivo el servidor con cierre automático.
     if (!document.documentElement.classList.contains("embed")) {
-      pollTimer = setInterval(() => fetch("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
+      pollTimer = setInterval(() => apiRequest("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
     }
     return;
   }
@@ -1494,15 +1518,22 @@ document.addEventListener("visibilitychange", () => setPanelOpen(panelOpen));
 navigate();
 markButtons("currency",currency);
 markButtons("water",waterScope);
-setPanelOpen(true);
-// Los contenedores nativos usan un puerto nuevo en cada arranque.
-fetch("/api/currency", {cache:"no-store"}).then(r => r.json()).then(saved => {
-  if (!currencyChosen && ["USD","EUR"].includes(saved) && saved !== currency) {
-    currency = saved;
-    markButtons("currency", currency);
-    render();
-  }
-}).catch(() => {});
+if (!localCapability) {
+  byId("loading").hidden = true;
+  byId("currency").hidden = byId("refresh").hidden = true;
+  byId("error").textContent = "Abre ChosToken desde la aplicación.";
+  byId("error").hidden = false;
+} else {
+  setPanelOpen(true);
+  // Los contenedores nativos usan un puerto nuevo en cada arranque.
+  apiRequest("/api/currency", {cache:"no-store"}).then(r => r.ok ? r.json() : null).then(saved => {
+    if (!currencyChosen && ["USD","EUR"].includes(saved) && saved !== currency) {
+      currency = saved;
+      markButtons("currency", currency);
+      render();
+    }
+  }).catch(() => {});
+}
 </script>
 </body>
 </html>
