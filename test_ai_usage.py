@@ -306,6 +306,24 @@ class Rendimiento(unittest.TestCase):
             self.assertEqual(opener.call_count, 1)
         self.assertIsNone(app.NoProviderRedirect().redirect_request(request, None, 302, "", {}, "https://otro.invalid/"))
 
+    def test_lectura_local_no_atraviesa_referencias(self):
+        base = self.root / "fuente"
+        base.mkdir()
+        (base / "local.jsonl").touch()
+        other = self.root / "otra"
+        other.mkdir()
+        (other / "externo.jsonl").touch()
+        self.assertFalse(app.local_source(other / "externo.jsonl", root=base))
+        # Un punto de reanálisis de Windows también es una referencia aunque tenga modo DIR.
+        self.assertTrue(app.is_reference(SimpleNamespace(st_mode=app.stat.S_IFDIR, st_file_attributes=0x400)))
+        try:
+            (base / "enlace").symlink_to(other, target_is_directory=True)
+            (base / "enlace.jsonl").symlink_to(other / "externo.jsonl")
+        except OSError:
+            self.skipTest("El sistema no permite crear enlaces simbólicos en esta cuenta.")
+        self.assertFalse(app.local_source(base / "enlace" / "externo.jsonl", root=base))
+        self.assertEqual([Path(path).name for path, _ in app.tree_files(base)], ["local.jsonl"])
+
     def test_perfiles_pendientes_y_windows(self):
         with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
                 patch.object(app.subprocess, "Popen") as popen:

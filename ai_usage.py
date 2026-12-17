@@ -36,6 +36,7 @@ import secrets
 import shutil
 import sys
 import sqlite3
+import stat
 import subprocess
 import tempfile
 import threading
@@ -199,11 +200,43 @@ def file_stamp(path):
     return key
 
 
-def tree_files(root: Path, endings=(".jsonl",)):
-    """Una pasada por directorio. Evita seguir enlaces circulares y abrir carpetas ocultas."""
-    files = []
+def is_reference(info):
+    """Los puntos de reanálisis de Windows incluyen las uniones de directorios."""
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
-    def visit(folder, links):
+
+def local_source(path, *, root=None):
+    """Rechaza enlaces y puntos de reanálisis dentro de la raíz de una fuente."""
+    path = Path(os.path.abspath(path))
+    root = Path(os.path.abspath(root)) if root is not None else path
+    home = Path(os.path.abspath(HOME))
+    if root.is_relative_to(home):
+        root = home
+    if not path.is_relative_to(root):
+        return False
+    current = root
+    try:
+        # HOME y raíces de entorno explícitas pueden tener ancestros gestionados por el SO.
+        if is_reference(current.lstat()):
+            return False
+        for part in path.relative_to(root).parts:
+            current /= part
+            if is_reference(current.lstat()):
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def tree_files(root: Path, endings=(".jsonl",)):
+    """Una pasada por directorio, sin atravesar enlaces ni carpetas ocultas."""
+    files = []
+    if not local_source(root):
+        return files
+    pending = [str(root)]
+    while pending:
+        folder = pending.pop()
         children = []
         try:
             with os.scandir(folder) as entries:
@@ -211,30 +244,32 @@ def tree_files(root: Path, endings=(".jsonl",)):
                     if entry.name.startswith("."):
                         continue
                     try:
-                        if entry.is_dir():
-                            if entry.is_symlink():
-                                target = os.path.realpath(entry.path)
-                                if target not in links:
-                                    children.append((entry.path, links | {target}))
-                            else:
-                                children.append((entry.path, links))
-                        elif entry.name.lower().endswith(endings) and entry.is_file():
-                            stat = entry.stat()
-                            files.append((entry.path, (stat.st_mtime, stat.st_size)))
+                        info = entry.stat(follow_symlinks=False)
+                        if is_reference(info):
+                            continue
+                        if stat.S_ISDIR(info.st_mode):
+                            children.append(entry.path)
+                        elif stat.S_ISREG(info.st_mode) and entry.name.lower().endswith(endings):
+                            files.append((entry.path, (info.st_mtime, info.st_size)))
                     except OSError:
                         continue
         except OSError:
-            return
-        for child, seen in children:
-            visit(child, seen)
-
-    visit(str(root), {os.path.realpath(root)})
+            continue
+        pending.extend(reversed(children))
     return files
 
 
 def inventory(pattern: Path):
     """Conserva el orden de lectura, incluyendo altas y bajas entre consultas."""
-    return tuple((path, file_stamp(path)) for path in glob.iglob(str(pattern), recursive=True))
+    return tuple((path, file_stamp(path)) for path in glob.iglob(str(pattern))
+                 if local_source(path, root=pattern.parent))
+
+
+def safe_sqlite_source(path, *, root=None):
+    if not local_source(path, root=root):
+        return False
+    files = (Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
+    return all(not os.path.lexists(file) or local_source(file, root=root) for file in files)
 
 
 def zone_key():
@@ -730,14 +765,16 @@ def claude_profiles() -> list[dict]:
         extra.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
     detached = unlinked_profiles()
     for folder in extra:
-        if not profile_linked("claude", folder, detached):
+        if not local_source(folder) or not profile_linked("claude", folder, detached):
             continue
         if folder.resolve() != (HOME / ".claude").resolve() and any((folder / f).exists() for f in (".claude.json", ".credentials.json", "projects")):
             if all(p["dir"].resolve() != folder.resolve() for p in profiles):
                 profiles.append({"dir": folder, "config": folder / ".claude.json"})
     for profile in profiles:
         try:
-            config = json.loads(profile["config"].read_text(encoding="utf-8"))
+            file = profile["config"]
+            root = file.parent
+            config = json.loads(file.read_text(encoding="utf-8")) if local_source(file, root=root) else {}
         except (OSError, ValueError):
             config = {}
         account = config.get("oauthAccount") or {}
@@ -852,7 +889,8 @@ def desktop_sessions() -> dict[str, str]:
     else:
         base = HOME / ".config" / "Claude"
     owners = {}
-    paths = glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json"))
+    paths = [path for path in glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json"))
+             if local_source(path, root=base)]
     for path in paths:
         account = Path(path).parent.parent.name
         for session in desktop_files.get(path) or ():
@@ -1036,7 +1074,7 @@ def claude_credentials(profiles: list) -> list[dict]:
                 raws.append((raw, service, None))
     for profile in profiles:
         file = profile["dir"] / ".credentials.json"
-        if file.exists():
+        if local_source(file, root=profile["dir"]):
             try:
                 raws.append((file.read_text(encoding="utf-8", errors="replace"), str(file), profile["account"]))
             except OSError:
@@ -1422,7 +1460,7 @@ def codex_profiles() -> list[dict]:
     profiles, seen = [], set()
     detached = unlinked_profiles()
     for folder in folders:
-        if not profile_linked("codex", folder, detached):
+        if not local_source(folder) or not profile_linked("codex", folder, detached):
             continue
         if folder.resolve() in seen or not folder.exists():
             continue
@@ -1432,7 +1470,9 @@ def codex_profiles() -> list[dict]:
         info = {"dir": folder, "account": None, "email": None, "plan": None,
                 "label": profile_label(folder, "codex")}
         try:
-            tokens = json.loads((folder / "auth.json").read_text(encoding="utf-8")).get("tokens") or {}
+            file = folder / "auth.json"
+            tokens = (json.loads(file.read_text(encoding="utf-8")).get("tokens") or {}
+                      if local_source(file, root=folder) else {})
             claims = jwt_claims(tokens.get("id_token") or "")
             auth = claims.get("https://api.openai.com/auth") or {}
             info.update(account=tokens.get("account_id") or auth.get("chatgpt_account_id"),
@@ -1471,7 +1511,10 @@ def codex_live_limits(force: bool) -> dict:
         return _codex_live_cache["value"]
     def query(profile):
         try:
-            tokens = json.loads((profile["dir"] / "auth.json").read_text(encoding="utf-8")).get("tokens") or {}
+            file = profile["dir"] / "auth.json"
+            if not local_source(file, root=profile["dir"]):
+                return None
+            tokens = json.loads(file.read_text(encoding="utf-8")).get("tokens") or {}
         except (OSError, ValueError):
             return None
         token, account = tokens.get("access_token"), tokens.get("account_id") or profile["account"]
@@ -1773,7 +1816,8 @@ _antigravity_memo = LastResult()
 
 
 def antigravity_data():
-    files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db"))
+    files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db")
+                  if safe_sqlite_source(item[0], root=base))
     result = _antigravity_memo.get(files, lambda: antigravity_summary(*antigravity_raw(files)))
     if antigravity_files.has_failures(path for path, _ in files):
         _antigravity_memo.key = None  # reintentar las bases bloqueadas en la siguiente lectura
@@ -2026,7 +2070,7 @@ def gemini_app_images() -> dict[str, str]:
     """Imágenes generadas que la app ha descargado: id → día (de su caché de red)."""
     found: dict[str, str] = {}
     database = GEMINI_APP_CACHE / "Cache.db"
-    if not database.exists():
+    if not safe_sqlite_source(database, root=GEMINI_APP_CACHE):
         return found
     connection = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     try:
@@ -2056,7 +2100,8 @@ def gemini_app_data() -> tuple[list, dict | None]:
     changed = False
     quota = []
     counts = collections.Counter()
-    paths = sorted(glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log")))
+    paths = sorted(path for path in glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))
+                   if local_source(path, root=GEMINI_APP_CACHE))
     for path in paths:
         events = gemini_app_logs.get(path) or {}
         for kind in ("video", "music"):
@@ -2138,7 +2183,9 @@ def gemini_project(path: str) -> str:
     """~/.gemini/tmp/<proyecto>/.project_root guarda la carpeta real del proyecto."""
     root = Path(path).parent.parent
     try:
-        return (root / ".project_root").read_text(encoding="utf-8").strip() or root.name
+        file = root / ".project_root"
+        safe = local_source(file, root=root)
+        return (file.read_text(encoding="utf-8").strip() or root.name) if safe else root.name
     except OSError:
         return root.name
 
@@ -2181,7 +2228,7 @@ def gemini_profiles():
     detached = unlinked_profiles()
     for folder in sorted(HOME.glob(".chostoken-*")):
         label = profile_label(folder, "chostoken")
-        if label and profile_linked("gemini", folder, detached) and (folder / ".gemini").is_dir():
+        if label and local_source(folder / ".gemini") and profile_linked("gemini", folder, detached) and (folder / ".gemini").is_dir():
             yield folder / ".gemini", "Gemini CLI · " + label.capitalize()
 
 
@@ -2196,10 +2243,14 @@ def gemini_cli_records(force=False) -> list:
         stamp, paths = _gemini_paths.get(root, (-301, []))
         if force or now - stamp >= 300:
             paths = [str(p) for p in (root / "tmp").glob("*/chats/session-*.json*")
-                     if p.suffix in (".json", ".jsonl")]
+                     if p.suffix in (".json", ".jsonl") and local_source(p, root=root)]
             _gemini_paths[root] = (now, paths)
-        files.extend((name, path, file_stamp(path), file_stamp(Path(path).parent.parent / ".project_root"))
-                     for path in paths)
+        for path in paths:
+            if not local_source(path, root=root):
+                continue
+            project = Path(path).parent.parent / ".project_root"
+            project_stamp = file_stamp(project) if local_source(project, root=root) else None
+            files.append((name, path, file_stamp(path), project_stamp))
 
     def build():
         merged = {}
@@ -2305,6 +2356,8 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
     tile = {"name": name, "status": "error", "windows": [], "layout": "models"}
     login_hint = "Abre «gemini» en la terminal e inicia sesión con Google"
     try:
+        if not local_source(creds_file, root=creds_file.parent):
+            return [dict(tile, error=login_hint)]
         creds = json.loads(creds_file.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return [dict(tile, error=login_hint)]
@@ -2860,13 +2913,14 @@ def find_profile_cli(provider: str) -> str | None:
 def _profile_ready(provider: str, folder: Path) -> bool:
     _, _, _, config = PROFILE_TYPES[provider]
     try:
-        content = json.loads((folder / config).read_text(encoding="utf-8"))
+        file = folder / config
+        content = json.loads(file.read_text(encoding="utf-8")) if local_source(file, root=folder) else {}
         key = {"claude": "oauthAccount", "codex": "tokens", "gemini": "access_token"}[provider]
         if bool(content.get(key)):
             return True
     except (OSError, ValueError, AttributeError):
         pass
-    if provider == "claude" and (folder / ".credentials.json").exists():
+    if provider == "claude" and local_source(folder / ".credentials.json", root=folder):
         return True
     return False
 
@@ -2877,7 +2931,7 @@ def _scan_profiles():
     for provider, (_, prefix, _, _) in PROFILE_TYPES.items():
         for folder in sorted(HOME.glob(prefix + "*")):
             alias = folder.name[len(prefix):]
-            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink() or not profile_linked(provider, folder, detached):
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or not local_source(folder) or not profile_linked(provider, folder, detached):
                 continue
             item = {"provider": provider, "alias": alias}
             if _profile_ready(provider, folder):
@@ -2941,7 +2995,7 @@ def start_profile(provider, alias, mode="login"):
     variable, prefix, command, _ = PROFILE_TYPES[provider]
     folder = HOME / (prefix + alias)
     mode = {"unlink": "remove", "discard": "delete"}.get(mode, mode) if isinstance(mode, str) else mode
-    if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
+    if mode not in ("login", "use", "delete", "remove") or (os.path.lexists(folder) and not local_source(folder)):
         raise ValueError
     detached = not profile_linked(provider, folder, unlinked_profiles())
     if mode in ("remove", "delete"):
