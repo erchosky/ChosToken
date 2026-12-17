@@ -2715,6 +2715,14 @@ _inflight = None
 _pending_force = False
 _forcing = False
 _stopping = threading.Event()
+_last_refresh_failed = False
+_FAILED_REFRESH = object()
+
+
+def refresh_failed():
+    """Hay una lectura anterior visible, pero el último intento terminado falló."""
+    with _refresh_lock:
+        return bool(_last_refresh_failed and _inflight is None and SNAPSHOT["body"] is not None)
 
 
 def refresh(force: bool = False):
@@ -2732,9 +2740,11 @@ def refresh(force: bool = False):
                         "stale": bool(provider.get("stale") or provider.get("cachedAt")),
                         "cachedAt": provider.get("cachedAt"),
                         "remaining": max(0, min(100, 100 - max(used)))})
-    body = json.dumps(data, separators=(",", ":")).encode()
-    SNAPSHOT.update(body=body, bar=json.dumps(bar, separators=(",", ":")).encode(), at=time.monotonic())
-    save_disk_cache(defer=True)
+    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
+    with _refresh_lock:
+        SNAPSHOT.update(body=body, bar=bar_body, at=time.monotonic())
+    safe("caché de historial", None, lambda: save_disk_cache(defer=True))
 
 
 def refresh_in_background(force=False):
@@ -2751,13 +2761,14 @@ def refresh_in_background(force=False):
         _inflight, _forcing = done, force
 
     def run():
-        global _inflight, _forcing, _pending_force
+        global _inflight, _forcing, _pending_force, _last_refresh_failed
         while True:
-            safe("refresco", None, refresh, _forcing)
+            result = safe("refresco", _FAILED_REFRESH, refresh, _forcing)
             with _refresh_lock:
                 if _pending_force:
                     _pending_force, _forcing = False, True
                     continue
+                _last_refresh_failed = result is _FAILED_REFRESH
                 _inflight, _forcing = None, False
                 done.set()
                 return

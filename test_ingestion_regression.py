@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -151,3 +152,17 @@ class IngestionRegression(unittest.TestCase):
             prices.assert_not_called()
             cache.assert_not_called()
         self.assertFalse(app.STATE_FILE.exists())
+
+
+    def test_refresco_fallido_conserva_instantanea_y_el_siguiente_restaura_estado(self):
+        previous = {"body": b'{"providers":[]}', "bar": b'[]', "at": 1.0}
+        with patch.multiple(app, SNAPSHOT=previous, _inflight=None, _forcing=False,
+                            _pending_force=False, _last_refresh_failed=False, _stopping=threading.Event()):
+            with patch.object(app, "collect", side_effect=[ValueError(), {"providers": [], "ok": True}]), \
+                    patch.object(app, "save_disk_cache"), patch.object(sys, "stderr", io.StringIO()):
+                self.assertTrue(app.refresh_in_background(force=True).wait(5))
+                self.assertEqual(app.SNAPSHOT["body"], b'{"providers":[]}')
+                self.assertTrue(app.refresh_failed())
+                self.assertTrue(app.refresh_in_background(force=True).wait(5))
+                self.assertFalse(app.refresh_failed())
+                self.assertTrue(json.loads(app.SNAPSHOT["body"])["ok"])
