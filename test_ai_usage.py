@@ -78,6 +78,40 @@ class Rendimiento(unittest.TestCase):
         self.assertFalse(cache.dirty)
         self.assertNotEqual(initial, app.CACHE_FILE.read_bytes())
 
+    def test_cache_local_invalida_se_ignora(self):
+        cache = app.FileCache(lambda _: "válido")
+        app.CACHE_FILE.parent.mkdir()
+        source = self.root / "ejemplo.jsonl"
+        source.touch()
+        stamp = app.file_stamp(source)
+        base = {"version": app.CACHE_VERSION, "zone": app._zone}
+        for payload in [
+            {"caches": ["formato inesperado"]},
+            {"caches": {"<lambda>": {str(source): (stamp,)}}},
+        ]:
+            app.CACHE_FILE.write_bytes(app.pickle.dumps({**base, **payload}))
+            app.load_disk_cache()
+            self.assertEqual(cache.entries, {})
+        data = {"caches": {"<lambda>": {str(source): (stamp, "contadores")}}}
+        app.CACHE_FILE.write_bytes(app.pickle.dumps({**base, **data}))
+        with patch.object(app, "MAX_PARSED_CACHE", 8):
+            app.load_disk_cache()
+        self.assertEqual(cache.entries, {})
+        app.load_disk_cache()
+        self.assertEqual(cache.entries[str(source)], (stamp, "contadores"))
+
+    def test_referencia_de_imagen_se_migra_sin_duplicar(self):
+        image_id = "identificador-de-prueba"
+        day = "2026-12-12"
+        app.save_state("geminiApp", {"image": {image_id: day}})
+        with patch.multiple(app, SYSTEM="Darwin", GEMINI_APP_CACHE=self.root, _gemini_images=app.LastResult()), \
+                patch.object(app, "gemini_app_images", return_value={image_id: day}):
+            _, summary = app.gemini_app_data()
+        self.assertEqual(summary["image"]["total"], 1)
+        keys = app.load_state()["geminiApp"]["image"]
+        self.assertNotIn(image_id, keys)
+        self.assertIn(app.gemini_image_reference(image_id), keys)
+
     def test_estado_en_paralelo(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda i: app.save_state(str(i), i), range(12)))
@@ -407,6 +441,8 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(summary["impact"]["byFamily"][0]["family"], "openai")
         self.assertTrue(summary["impact"]["reference"])
         self.assertNotIn("@", json.dumps(summary["impact"]))
+        self.assertNotIn("/tmp/demo", json.dumps(summary["projects"]))
+        self.assertEqual(summary["projects"][0]["name"], "demo")
 
     def test_ocultar_tarjetas_y_desvincular_perfil_secundario(self):
         # Perfil secundario configurado + tarjeta recordada en lastTiles.
