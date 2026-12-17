@@ -1087,13 +1087,37 @@ def claude_cached_copy(profile: dict | None) -> dict | None:
     return {"windows": windows, "cachedAt": iso(parse_time(fetched))}
 
 
+class NoProviderRedirect(urllib.request.HTTPRedirectHandler):
+    """Una redirección no puede reenviar credenciales a otro servidor."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_PROVIDER_HTTP = urllib.request.build_opener(NoProviderRedirect())
+_PROVIDER_ENDPOINTS = frozenset({
+    "https://api.anthropic.com/api/oauth/profile",
+    "https://api.anthropic.com/api/oauth/usage",
+    "https://chatgpt.com/backend-api/wham/usage",
+    "https://oauth2.googleapis.com/token",
+    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
+    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
+})
+
+
+def open_provider_request(request):
+    if request.full_url not in _PROVIDER_ENDPOINTS:
+        raise ValueError("Destino de cuota no permitido")
+    return _PROVIDER_HTTP.open(request, timeout=5)
+
+
 def fetch_claude_usage(token: str) -> tuple[list | None, str | None]:
     request = urllib.request.Request(
         "https://api.anthropic.com/api/oauth/usage",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": "ChosToken/1.2", "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_provider_request(request) as response:
             return claude_windows(json.loads(response.read().decode("utf-8"))), None
     except urllib.error.HTTPError as error:
         try:
@@ -1123,7 +1147,7 @@ def claude_profile_info(token: str) -> dict:
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": "ChosToken/1.3", "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_provider_request(request) as response:
             data = json.loads(response.read().decode("utf-8"))
     except (urllib.error.URLError, TimeoutError, ValueError):
         return {}
@@ -1459,7 +1483,7 @@ def codex_live_limits(force: bool) -> dict:
             "Authorization": f"Bearer {token}", "ChatGPT-Account-Id": account,
             "Accept": "application/json", "User-Agent": "ChosToken/1.5"})
         try:
-            with urllib.request.urlopen(request, timeout=5) as response:
+            with open_provider_request(request) as response:
                 body = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, TimeoutError, ValueError):
             return None
@@ -2241,7 +2265,7 @@ def gemini_oauth_client(package: str) -> tuple[str, str] | None:
 def google_post(url: str, body: bytes, headers: dict) -> tuple[int, dict]:
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with open_provider_request(request) as response:
             return response.status, json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as error:
         try:
@@ -2916,6 +2940,7 @@ def start_profile(provider, alias, mode="login"):
         raise ValueError
     variable, prefix, command, _ = PROFILE_TYPES[provider]
     folder = HOME / (prefix + alias)
+    mode = {"unlink": "remove", "discard": "delete"}.get(mode, mode) if isinstance(mode, str) else mode
     if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
         raise ValueError
     detached = not profile_linked(provider, folder, unlinked_profiles())

@@ -295,6 +295,17 @@ class Rendimiento(unittest.TestCase):
                         {"X-ChosToken": "d" * 64}, {"X-ChosToken": "á" * 64}):
             self.assertFalse(self.make_request("/api/usage", {"X-ChosToken": "c" * 64, **headers}).allowed(private=True))
 
+    def test_red_de_cuotas_restringe_destino_y_redirecciones(self):
+        request = app.urllib.request.Request(
+            "https://chatgpt.com/backend-api/wham/usage", headers={"Authorization": "Bearer ficticio"})
+        with patch.object(app._PROVIDER_HTTP, "open") as opener:
+            app.open_provider_request(request)
+            opener.assert_called_once_with(request, timeout=5)
+            with self.assertRaises(ValueError):
+                app.open_provider_request(app.urllib.request.Request("https://otro.invalid/"))
+            self.assertEqual(opener.call_count, 1)
+        self.assertIsNone(app.NoProviderRedirect().redirect_request(request, None, 302, "", {}, "https://otro.invalid/"))
+
     def test_perfiles_pendientes_y_windows(self):
         with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
                 patch.object(app.subprocess, "Popen") as popen:
@@ -315,7 +326,7 @@ class Rendimiento(unittest.TestCase):
             self.assertIn("Reintentando", msg)
             self.assertEqual(popen.call_count, 1)
 
-        msg = app.start_profile("gemini", "trabajo", mode="delete")
+        msg = app.start_profile("gemini", "trabajo", mode="discard")
         self.assertIn("desvinculado", msg)
         self.assertTrue(incomplete.exists())
         self.assertEqual(app.pending_profiles(), [])
@@ -412,7 +423,7 @@ class Rendimiento(unittest.TestCase):
         # Desvincular conserva datos y evita volver a leerlos en la detección automática.
         history = sec.parent / "historial-ficticio.jsonl"
         history.write_bytes(b"registro local")
-        msg = app.start_profile("codex", "extra", mode="remove")
+        msg = app.start_profile("codex", "extra", mode="unlink")
         self.assertIn("desvinculado", msg)
         self.assertEqual(history.read_bytes(), b"registro local")
         self.assertTrue(sec.exists())
