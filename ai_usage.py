@@ -728,7 +728,10 @@ def claude_profiles() -> list[dict]:
     extra = [Path(p) for p in glob.glob(str(HOME / ".claude[-_.]*")) if os.path.isdir(p)]
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         extra.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
+    detached = unlinked_profiles()
     for folder in extra:
+        if not profile_linked("claude", folder, detached):
+            continue
         if folder.resolve() != (HOME / ".claude").resolve() and any((folder / f).exists() for f in (".claude.json", ".credentials.json", "projects")):
             if all(p["dir"].resolve() != folder.resolve() for p in profiles):
                 profiles.append({"dir": folder, "config": folder / ".claude.json"})
@@ -1393,7 +1396,10 @@ def codex_profiles() -> list[dict]:
     """Perfiles de Codex: ~/.codex y ~/.codex-<nombre> (CODEX_HOME), uno por cuenta."""
     folders = [CODEX_DIR, HOME / ".codex"] + [Path(p) for p in sorted(glob.glob(str(HOME / ".codex[-_.]*"))) if os.path.isdir(p)]
     profiles, seen = [], set()
+    detached = unlinked_profiles()
     for folder in folders:
+        if not profile_linked("codex", folder, detached):
+            continue
         if folder.resolve() in seen or not folder.exists():
             continue
         seen.add(folder.resolve())
@@ -2148,9 +2154,10 @@ gemini_files = FileCache(parse_gemini_file)
 
 def gemini_profiles():
     yield GEMINI_DIR, "Gemini CLI"
+    detached = unlinked_profiles()
     for folder in sorted(HOME.glob(".chostoken-*")):
         label = profile_label(folder, "chostoken")
-        if label and (folder / ".gemini").is_dir():
+        if label and profile_linked("gemini", folder, detached) and (folder / ".gemini").is_dir():
             yield folder / ".gemini", "Gemini CLI · " + label.capitalize()
 
 
@@ -2842,10 +2849,11 @@ def _profile_ready(provider: str, folder: Path) -> bool:
 
 def _scan_profiles():
     ready_list, pending_list = [], []
+    detached = unlinked_profiles()
     for provider, (_, prefix, _, _) in PROFILE_TYPES.items():
         for folder in sorted(HOME.glob(prefix + "*")):
             alias = folder.name[len(prefix):]
-            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink():
+            if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) or not folder.is_dir() or folder.is_symlink() or not profile_linked(provider, folder, detached):
                 continue
             item = {"provider": provider, "alias": alias}
             if _profile_ready(provider, folder):
@@ -2863,8 +2871,46 @@ def pending_profiles():
     return _scan_profiles()[1]
 
 
+class ProfileActionError(Exception):
+    """Fallo esperado del asistente, sin incluir rutas ni texto externo."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+_profile_lock = threading.Lock()
+
+
+def unlinked_profiles():
+    items = load_state().get("unlinkedProfiles")
+    return set(i for i in items if isinstance(i, str)) if isinstance(items, list) else set()
+
+
+def profile_linked(provider, folder, detached):
+    _, prefix, _, _ = PROFILE_TYPES[provider]
+    # También excluye la misma carpeta si el proveedor la abre por otra ruta.
+    for path in (folder.absolute(), folder.resolve()):
+        if path.parent == HOME.resolve() and path.name.lower().startswith(prefix):
+            if f"{provider}/{path.name[len(prefix):].lower()}" in detached:
+                return False
+    return True
+
+
+def set_profile_linked(provider, alias, linked):
+    with _profile_lock:
+        current = unlinked_profiles()
+        key = f"{provider}/{alias}"
+        if linked:
+            current.discard(key)
+        else:
+            current.add(key)
+        if not save_state("unlinkedProfiles", sorted(current)):
+            raise ProfileActionError(503, "No se pudo guardar el cambio. El perfil no se ha modificado.")
+
+
 def start_profile(provider, alias, mode="login"):
-    """Solo acepta las tres herramientas conocidas y un nombre de carpeta sin metacaracteres."""
+    """Gestiona solo perfiles secundarios, sin borrar archivos o historiales del proveedor."""
     if not isinstance(provider, str) or provider not in PROFILE_TYPES or not isinstance(alias, str) or not re.fullmatch(
             "[a-z0-9][a-z0-9_-]{0,23}", alias):
         raise ValueError
@@ -2872,37 +2918,38 @@ def start_profile(provider, alias, mode="login"):
     folder = HOME / (prefix + alias)
     if mode not in ("login", "use", "delete", "remove") or folder.is_symlink():
         raise ValueError
-    if mode == "delete":
-        if not folder.exists():
-            return "No había ningún perfil pendiente con ese nombre."
-        if _profile_ready(provider, folder):
-            return "Solo se pueden descartar perfiles sin sesión iniciada."
-        shutil.rmtree(folder)
-        return "Perfil pendiente descartado. Ya puedes volver a intentarlo."
-    if mode == "remove":
-        if folder.exists():
-            shutil.rmtree(folder)
-        (DATA / f"conectar-{provider}-{alias}.command").unlink(missing_ok=True)
+    detached = not profile_linked(provider, folder, unlinked_profiles())
+    if mode in ("remove", "delete"):
+        if detached:
+            return "El perfil ya estaba desvinculado. Sus archivos siguen intactos."
+        if not folder.is_dir():
+            raise ProfileActionError(404, "No se encontró ese perfil secundario.")
+        if mode == "delete" and _profile_ready(provider, folder):
+            raise ProfileActionError(409, "Ese perfil ya tiene sesión. Usa «Desvincular».")
+        set_profile_linked(provider, alias, False)
         forget_profile_tiles(provider, alias)
-        return "Perfil secundario eliminado. Ya no aparecerá en Inicio."
+        return "Perfil desvinculado de ChosToken. No se ha borrado ningún archivo ni historial."
+    if detached and mode == "login" and _profile_ready(provider, folder):
+        set_profile_linked(provider, alias, True)
+        return "Perfil vuelto a vincular. ChosToken usará la sesión existente."
     if SYSTEM not in ("Windows", "Darwin"):
-        return "Copia el comando y ejecútalo en tu terminal."
+        raise ProfileActionError(501, "El asistente no abre la terminal en este sistema. Usa el comando manual.")
     created = False
     retrying = False
     cli = find_profile_cli(provider) if SYSTEM == "Windows" else None
     if mode == "use":
         if {"alias": alias, "provider": provider} not in configured_profiles():
-            raise ValueError
+            raise ProfileActionError(409, "El perfil no está vinculado o todavía no tiene una sesión.")
         if SYSTEM == "Windows" and not cli:
-            return PROFILE_INSTALL_HINTS[provider]
+            raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
         command = command.split()[0]
     else:
         if folder.exists():
             if _profile_ready(provider, folder):
-                return "Ese perfil ya existe. Comprueba la conexión o elige otro nombre."
+                raise ProfileActionError(409, "Ese perfil ya existe. Comprueba la conexión o elige otro nombre.")
             retrying = True
         if SYSTEM == "Windows" and not cli:
-            return PROFILE_INSTALL_HINTS[provider]
+            raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
         if not folder.exists():
             folder.mkdir(mode=0o700)
             created = True
@@ -2925,8 +2972,13 @@ def start_profile(provider, alias, mode="login"):
                              creationflags=subprocess.CREATE_NEW_CONSOLE, close_fds=True)
     except (OSError, subprocess.SubprocessError):
         if created:
-            shutil.rmtree(folder, ignore_errors=True)
+            try:
+                folder.rmdir()  # Solo si sigue vacía; jamás eliminar datos recién creados.
+            except OSError:
+                pass
         raise
+    if detached and mode == "login":
+        set_profile_linked(provider, alias, True)
     if mode == "use":
         return "Perfil abierto en la terminal."
     if retrying:
@@ -3013,13 +3065,19 @@ class Handler(BaseHTTPRequestHandler):
                 hidden = update_hidden_tiles(payload.get("action", ""), payload.get("name"))
                 refresh_in_background()
                 return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
-            message = start_profile(payload["provider"], payload["alias"], payload.get("mode", "login"))
+            mode = payload.get("mode", "login")
+            with _lock:  # No mezclar una lectura de perfiles con un cambio de vínculo.
+                message = start_profile(payload["provider"], payload["alias"], mode)
+            if mode != "use":
+                refresh_in_background(force=True)
+        except ProfileActionError as error:
+            return self.error_message(error.status, str(error))
         except (ValueError, KeyError, TypeError):
-            return self.send(400, b"Solicitud no permitida", "text/plain")
+            return self.error_message(400, "Solicitud no permitida.")
         except (OSError, subprocess.SubprocessError):
             if self.path == "/api/tiles":
-                return self.send(503, b"Sin acceso al estado", "text/plain")
-            message = "No se pudo abrir la terminal. Copia el comando y ejecútalo manualmente."
+                return self.error_message(503, "Sin acceso al estado.")
+            return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
     def do_GET(self):
@@ -3109,6 +3167,9 @@ def main():
         alias = input("Nombre corto para el perfil nuevo: ").strip().lower()
         try:
             print(start_profile(args.connect, alias))
+        except ProfileActionError as error:
+            print(error, file=sys.stderr)
+            return 1
         except ValueError:
             print("Usa de 1 a 24 letras sin acentos, números, guiones o guiones bajos.")
         except (OSError, subprocess.SubprocessError):
@@ -3182,4 +3243,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

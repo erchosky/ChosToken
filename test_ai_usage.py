@@ -208,7 +208,8 @@ class Rendimiento(unittest.TestCase):
             for alias in ("../otra", "ejemplo@dominio", "a;salir", "-d", "a" * 25):
                 with self.assertRaises(ValueError):
                     app.start_profile("codex", alias)
-            self.assertIn("ya existe", app.start_profile("codex", "pro"))
+            with self.assertRaisesRegex(app.ProfileActionError, "ya existe"):
+                app.start_profile("codex", "pro")
             proc.assert_not_called()
             app.start_profile("codex", "nuevo")
             self.assertEqual(proc.call_count, 1)
@@ -297,8 +298,8 @@ class Rendimiento(unittest.TestCase):
     def test_perfiles_pendientes_y_windows(self):
         with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \
                 patch.object(app.subprocess, "Popen") as popen:
-            msg = app.start_profile("gemini", "trabajo")
-            self.assertIn("No se encontró Gemini CLI", msg)
+            with self.assertRaisesRegex(app.ProfileActionError, "No se encontró Gemini CLI"):
+                app.start_profile("gemini", "trabajo")
             self.assertFalse((self.root / ".chostoken-trabajo").exists())
             popen.assert_not_called()
 
@@ -315,15 +316,16 @@ class Rendimiento(unittest.TestCase):
             self.assertEqual(popen.call_count, 1)
 
         msg = app.start_profile("gemini", "trabajo", mode="delete")
-        self.assertIn("descartado", msg)
-        self.assertFalse(incomplete.exists())
+        self.assertIn("desvinculado", msg)
+        self.assertTrue(incomplete.exists())
+        self.assertEqual(app.pending_profiles(), [])
 
         # Un perfil ya autenticado nunca se borra con mode="delete".
         ready = self.root / ".chostoken-bueno" / ".gemini" / "oauth_creds.json"
         ready.parent.mkdir(parents=True)
         ready.write_text(json.dumps({"access_token": "tok"}), encoding="utf-8")
-        msg = app.start_profile("gemini", "bueno", mode="delete")
-        self.assertIn("sin sesión", msg)
+        with self.assertRaisesRegex(app.ProfileActionError, "ya tiene sesión"):
+            app.start_profile("gemini", "bueno", mode="delete")
         self.assertTrue(ready.exists())
 
         # Si falla al abrir la terminal en un perfil recién creado, no deja carpeta vacía.
@@ -377,7 +379,7 @@ class Rendimiento(unittest.TestCase):
         self.assertTrue(summary["impact"]["reference"])
         self.assertNotIn("@", json.dumps(summary["impact"]))
 
-    def test_ocultar_tarjetas_y_eliminar_perfil_secundario(self):
+    def test_ocultar_tarjetas_y_desvincular_perfil_secundario(self):
         # Perfil secundario configurado + tarjeta recordada en lastTiles.
         main_codex = self.root / ".codex" / "auth.json"
         main_codex.parent.mkdir(parents=True)
@@ -407,12 +409,28 @@ class Rendimiento(unittest.TestCase):
         # Restaurar todas deja hiddenTiles vacío.
         self.assertEqual(app.update_hidden_tiles("show_all"), [])
 
-        # Eliminar el perfil secundario borra su carpeta y su tarjeta recordada, sin tocar el principal.
+        # Desvincular conserva datos y evita volver a leerlos en la detección automática.
+        history = sec.parent / "historial-ficticio.jsonl"
+        history.write_bytes(b"registro local")
         msg = app.start_profile("codex", "extra", mode="remove")
-        self.assertIn("eliminado", msg)
-        self.assertFalse(sec.parent.exists())
+        self.assertIn("desvinculado", msg)
+        self.assertEqual(history.read_bytes(), b"registro local")
+        self.assertTrue(sec.exists())
         self.assertTrue(main_codex.exists())
+        self.assertNotIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
         self.assertNotIn("Codex · Extra", app.load_state().get("lastTiles") or {})
+        with patch.object(app, "CODEX_DIR", sec.parent):
+            self.assertNotIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
+        self.assertIn("vuelto a vincular", app.start_profile("codex", "extra", mode="login"))
+        self.assertIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
+
+    def test_no_anuncia_desvinculacion_si_no_se_guarda(self):
+        path = self.root / ".codex-reserva"
+        path.mkdir()
+        with patch.object(app, "save_state", return_value=False), self.assertRaises(app.ProfileActionError):
+            app.start_profile("codex", "reserva", mode="remove")
+        self.assertTrue(path.is_dir())
+        self.assertEqual(app.pending_profiles(), [{"provider": "codex", "alias": "reserva"}])
 
 
 if __name__ == "__main__":
