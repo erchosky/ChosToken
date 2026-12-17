@@ -54,13 +54,15 @@ La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicacion
 
 El motor funciona con Python 3.9 o posterior y su biblioteca estándar. El panel HTML no usa frameworks ni CDN. Desde Proyecto puedes ejecutar en macOS, Windows o Linux los siguientes comandos. En Windows sustituye python3 por py -3 si lo necesitas.
 
-    python3 -m unittest -q
+    python3 -B probar_offline.py
     python3 ai_usage.py --no-open
 
-Abre http://127.0.0.1:8787/ o la dirección que indique el programa. Para compilar los paquetes utiliza macOS con las herramientas de Xcode, Swift 5.7 o posterior y el SDK de .NET para la versión de Windows. La compilación descarga CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. Verifica los hashes SHA-256 antes de extraerlos. No instala paquetes de pip. Puedes indicar un directorio de compilación privado y de confianza con CHOSTOKEN_SDK para reutilizar esas descargas.
+La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Para abrir el panel, ve a http://127.0.0.1:8787/ o a la dirección que indique el programa.
+
+Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y Swift 5.7 o posterior; para el destino Windows puedes usar macOS con SDK de .NET o Windows con un compilador C# compatible. La compilación obtiene CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. No instala paquetes de pip. CHOSTOKEN_SDK permite guardar únicamente las descargas en un directorio privado: cada compilación vuelve a verificar el archivo y lo extrae en una etapa nueva.
 
     python3 distribuir.py mac
     python3 distribuir.py windows
     python3 distribuir.py todo
 
-Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0.zip, respectivamente. El ZIP se construye con una lista explícita de archivos. Se incluye el logo original en assets/original.png y su adaptación para los iconos. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
+Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
