@@ -92,6 +92,16 @@ class Distribucion(unittest.TestCase):
             pack.publish_directory(new, old, "ChosToken.exe")
         self.assertEqual((old / "datos.txt").read_bytes(), b"datos de prueba")
 
+    def test_el_lanzador_windows_conserva_la_huella_al_convertir_a_crlf(self):
+        launcher = self.root / "Abrir ChosToken.bat"
+        launcher.write_bytes(b"@echo off\nexit /b 0\n")
+        target = self.root / "entrega"
+        with patch.object(pack, "ROOT", self.root), patch.object(pack, "PROJECT_FILES", (launcher.name,)):
+            before = pack.source_fingerprint()
+            pack.copy_files(target, pack.PROJECT_FILES)
+            self.assertEqual((target / launcher.name).read_bytes(), b"@echo off\r\nexit /b 0\r\n")
+            self.assertEqual(pack.source_fingerprint(target), before)
+
     def test_huella_cambia_con_las_fuentes_y_se_escribe_en_json(self):
         source = self.root / "fuente.py"
         source.write_bytes(b"pass\n")
