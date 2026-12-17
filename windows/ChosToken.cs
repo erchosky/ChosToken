@@ -5,6 +5,8 @@ using System.Text;
 using System.Drawing;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using System.Threading.Tasks;
 using System.Net.Http;
@@ -22,20 +24,24 @@ sealed class ChosToken : Form
     const string RunRegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
     const string RunValueName = "ChosToken";
     const long MaxLogBytes = 256 * 1024;
+    const int WebRecoveryWindowSeconds = 60;
 
     readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
     readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChosToken");
     readonly object logLock = new object();
     readonly NotifyIcon tray = new NotifyIcon();
     readonly Timer timer = new Timer { Interval = 125000 };
-    readonly HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(15) };
+    readonly HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
     readonly Label message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Abriendo ChosToken…" };
+    readonly Button openBrowser = new Button { Dock = DockStyle.Bottom, Height = 42, Text = "Abrir en el navegador", Visible = false };
     readonly IntPtr jobHandle;
+    readonly string buildLabel;
     WebView2 web;
     Process engine;
     Uri address;
     bool exiting, refreshing, pending, pendingPoll, browser;
     int failures, pollFailures;
+    long lastWebRecovery;
 
     [STAThread]
     static void Main()
@@ -53,7 +59,8 @@ sealed class ChosToken : Form
     ChosToken()
     {
         jobHandle = CreateKillOnCloseJob();
-        Text = "ChosToken";
+        buildLabel = ReadBuildLabel(folder);
+        Text = "ChosToken · " + buildLabel;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         var bounds = Screen.PrimaryScreen.WorkingArea;
@@ -61,10 +68,14 @@ sealed class ChosToken : Form
         BackColor = Color.FromArgb(13, 15, 21);
         ForeColor = Color.White;
         Controls.Add(message);
+        Controls.Add(openBrowser);
+        openBrowser.Click += (s, e) => OpenFallbackBrowser();
         var menu = new ContextMenuStrip();
         menu.Items.Add("Abrir ChosToken", null, (s, e) => OpenPanel());
         menu.Items.Add("Actualizar ahora", null, (s, e) => RefreshUsage(true));
         menu.Items.Add("Abrir datos locales", null, (s, e) => OpenDataFolder());
+        menu.Items.Add("Acerca de ChosToken", null, (s, e) =>
+            MessageBox.Show(this, buildLabel, "Acerca de ChosToken", MessageBoxButtons.OK, MessageBoxIcon.Information));
         menu.Items.Add(new ToolStripSeparator());
         var autostart = new ToolStripMenuItem("Abrir al iniciar sesión");
         autostart.CheckOnClick = false;
@@ -93,13 +104,63 @@ sealed class ChosToken : Form
         } catch { }
     }
 
-    void OpenExternal(Uri url)
+    static string ReadBuildLabel(string appFolder)
     {
         try {
-            Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+            var manifest = new FileInfo(Path.Combine(appFolder, "build-info.json"));
+            if (manifest.Exists && manifest.Length <= 4096) {
+                var info = new JavaScriptSerializer().Deserialize<BuildInfo>(File.ReadAllText(manifest.FullName, Encoding.UTF8));
+                if (info != null && Regex.IsMatch(info.version ?? "", @"\A[0-9][A-Za-z0-9.+-]{0,23}\z")) {
+                    var revision = Regex.IsMatch(info.revision ?? "", @"\A[0-9a-f]{7,64}\z")
+                        ? " · revisión " + info.revision.Substring(0, Math.Min(12, info.revision.Length)) : "";
+                    var source = Regex.IsMatch(info.sourceHash ?? "", @"\A[0-9a-f]{64}\z")
+                        ? " · fuentes SHA-256 " + info.sourceHash.Substring(0, 12) : "";
+                    if (revision.Length != 0 || source.Length != 0)
+                        return "v" + info.version + revision + source;
+                }
+            }
+        } catch { }
+        try {
+            using (var stream = File.OpenRead(Path.Combine(appFolder, "ai_usage.py")))
+            using (var sha = SHA256.Create()) {
+                var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                return "compilación sin revisión · motor SHA-256 " + hash.Substring(0, 12);
+            }
+        } catch { return "compilación sin identificar"; }
+    }
+
+    public sealed class BuildInfo
+    {
+        public string version { get; set; }
+        public string revision { get; set; }
+        public string sourceHash { get; set; }
+    }
+
+    bool TryOpenExternal(Uri url)
+    {
+        try {
+            using (var opened = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })) { }
+            return true;
         } catch {
-            message.Text = "Abre esta dirección en tu navegador: " + url.AbsoluteUri;
+            return false;
         }
+    }
+
+    void OpenFallbackBrowser()
+    {
+        var url = address;
+        if (!browser || url == null || exiting) return;
+        if (TryOpenExternal(url)) {
+            Hide();
+            return;
+        }
+        // La dirección lleva una capacidad temporal: no mostrarla, copiarla ni registrarla.
+        message.Text = "No se pudo abrir el navegador predeterminado. Comprueba su configuración y vuelve a intentarlo.";
+        Show();
+        WindowState = FormWindowState.Normal;
+        Activate();
+        message.BringToFront();
+        openBrowser.BringToFront();
     }
 
     bool IsAutoStartEnabled()
@@ -152,7 +213,7 @@ sealed class ChosToken : Form
 
     void OpenPanel()
     {
-        if (browser && address != null) { OpenExternal(address); return; }
+        if (browser && address != null) { OpenFallbackBrowser(); return; }
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -168,6 +229,15 @@ sealed class ChosToken : Form
         var gui = Path.Combine(folder, "motor", "pythonw.exe");
         if (File.Exists(gui)) return gui;
         return Path.Combine(folder, "motor", "python.exe");
+    }
+
+    static bool TryReadEngineAddress(string line, out Uri url)
+    {
+        url = null;
+        if (string.IsNullOrWhiteSpace(line)) return false;
+        var addressLine = line.Trim();
+        return Regex.IsMatch(addressLine, @"\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}/#[0-9a-f]{64}\z")
+            && Uri.TryCreate(addressLine, UriKind.Absolute, out url) && url.Port > 0;
     }
 
     async void StartEngine()
@@ -197,15 +267,14 @@ sealed class ChosToken : Form
             AttachToJob(jobHandle, child);
             child.EnableRaisingEvents = true;
             child.Exited += (s, e) => { if (!exiting && IsHandleCreated) BeginInvoke(new Action(() => Recover(child))); };
-            // Drenar stderr de forma continua para evitar bloqueos y diagnosticar fallos.
+            // Consumir stderr sin persistir contenido que pueda incluir datos sensibles.
             Forget(DrainReader(child.StandardError, true));
             var read = child.StandardOutput.ReadLineAsync();
             if (await Task.WhenAny(read, Task.Delay(15000)) != read) throw new TimeoutException();
             if (engine != child || exiting) return;
             var line = await read;
-            if (string.IsNullOrWhiteSpace(line)) throw new InvalidDataException();
-            var url = new Uri(line.Trim());
-            if (url.Scheme != "http" || url.Host != "127.0.0.1") throw new InvalidDataException();
+            Uri url;
+            if (!TryReadEngineAddress(line, out url)) throw new InvalidDataException();
             // Seguir drenando stdout por si algún aviso futuro intenta escribir en el pipe.
             Forget(DrainReader(child.StandardOutput, false));
             address = url;
@@ -221,38 +290,93 @@ sealed class ChosToken : Form
     async Task DrainReader(StreamReader reader, bool logToFile)
     {
         try {
-            string line;
-            while ((line = await reader.ReadLineAsync().ConfigureAwait(false)) != null) {
-                if (logToFile) LogErrorLine(line);
+            bool reported = false;
+            while (await reader.ReadLineAsync().ConfigureAwait(false) != null) {
+                if (logToFile && !reported) {
+                    reported = true;
+                    LogErrorLine("El motor emitió un aviso (detalle reservado).");
+                }
             }
         } catch { }
     }
 
-    async Task Display(Uri url)
+    void DisposeWebView()
     {
+        var old = web;
+        web = null;
+        if (old == null) return;
+        Controls.Remove(old);
+        try { old.Dispose(); } catch (Exception ex) { LogErrorLine("Error al liberar el panel integrado: " + ex.GetType().Name); }
+    }
+
+    void UseBrowserFallback(Uri url, bool launchWhenVisible)
+    {
+        if (exiting || !ReferenceEquals(address, url)) return;
+        browser = true;
+        message.Text = "El panel integrado no está disponible. Puedes abrirlo en el navegador.";
+        openBrowser.Visible = true;
+        message.BringToFront();
+        openBrowser.BringToFront();
+        if (launchWhenVisible && Visible) OpenFallbackBrowser();
+    }
+
+    void OnWebProcessFailed(WebView2 stopped, CoreWebView2ProcessFailedKind kind)
+    {
+        if (kind != CoreWebView2ProcessFailedKind.BrowserProcessExited &&
+            kind != CoreWebView2ProcessFailedKind.RenderProcessExited &&
+            kind != CoreWebView2ProcessFailedKind.RenderProcessUnresponsive) return;
+        if (exiting || !IsHandleCreated) return;
         try {
-            if (web == null) {
-                web = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
-                Controls.Add(web);
+            BeginInvoke(new Action(() => {
+                if (exiting || web != stopped || address == null) return;
+                var url = address;
+                var now = Stopwatch.GetTimestamp();
+                var repeated = lastWebRecovery != 0 &&
+                    now - lastWebRecovery < Stopwatch.Frequency * WebRecoveryWindowSeconds;
+                DisposeWebView();
+                LogErrorLine("Fallo del panel integrado: " + kind);
+                if (repeated) {
+                    UseBrowserFallback(url, false);
+                } else {
+                    lastWebRecovery = now;
+                    message.Text = "Recuperando el panel integrado.";
+                    message.BringToFront();
+                    Forget(Display(url, false));
+                }
+            }));
+        } catch (InvalidOperationException) { }
+    }
+
+    async Task Display(Uri url, bool launchBrowserOnFailure = true)
+    {
+        var current = web;
+        try {
+            if (current == null) {
+                current = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
+                web = current;
+                Controls.Add(current);
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView"));
-                await web.EnsureCoreWebView2Async(env);
-                web.CoreWebView2.NavigationStarting += (s, e) => {
+                if (exiting || !ReferenceEquals(address, url) || web != current) return;
+                await current.EnsureCoreWebView2Async(env);
+                if (exiting || !ReferenceEquals(address, url) || web != current) return;
+                current.CoreWebView2.NavigationStarting += (s, e) => {
                     Uri dest;
                     e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) || address == null ||
                                dest.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority);
                 };
-                web.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; };
+                current.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; };
+                current.CoreWebView2.ProcessFailed += (s, e) => OnWebProcessFailed(current, e.ProcessFailedKind);
             }
-            if (address != url || exiting) return;
-            web.Source = url;
-            web.BringToFront();
-        } catch {
-            if (exiting) return;
-            browser = true;
-            message.Text = "WebView2 no está disponible. Se abrirá el navegador predeterminado.";
-            message.BringToFront();
-            OpenExternal(url);
-            Hide();
+            if (exiting || !ReferenceEquals(address, url) || web != current) return;
+            browser = false;
+            openBrowser.Visible = false;
+            current.Source = url;
+            current.BringToFront();
+        } catch (Exception ex) {
+            if (exiting || !ReferenceEquals(address, url) || web != current) return;
+            LogErrorLine("Error al abrir el panel integrado: " + ex.GetType().Name);
+            DisposeWebView();
+            UseBrowserFallback(url, launchBrowserOnFailure);
         }
     }
 
@@ -273,6 +397,10 @@ sealed class ChosToken : Form
         if (exiting || child != engine) return;
         address = null;
         engine = null;
+        browser = false;
+        lastWebRecovery = 0;
+        openBrowser.Visible = false;
+        DisposeWebView();
         await Task.Run(() => StopChild(child, 1500));
         if (exiting) return;
         tray.Text = "ChosToken · Reconectando";
@@ -293,9 +421,9 @@ sealed class ChosToken : Form
             var path = "api/usage?bar=1" + (pending ? "&refresh=1" : "");
             pending = false;
             using (var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, path))) {
-                request.Headers.Add("X-ChosToken", "1");
+                request.Headers.Add("X-ChosToken", url.Fragment.Substring(1));
                 using (var reply = await http.SendAsync(request)) {
-                    if (url != address || exiting) return;
+                    if (!ReferenceEquals(address, url) || exiting) return;
                     reply.EnsureSuccessStatusCode();
                     bool loading = reply.StatusCode == System.Net.HttpStatusCode.Accepted;
                     if (!loading) {
@@ -355,6 +483,7 @@ sealed class ChosToken : Form
         timer.Dispose();
         tray.Dispose();
         http.Dispose();
+        DisposeWebView();
         var child = engine;
         engine = null;
         StopChild(child, 2000);
