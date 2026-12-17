@@ -118,11 +118,20 @@ def source_file(name, source=None):
     return candidate
 
 
+def batch_bytes(path):
+    """Normaliza los lanzadores de Windows igual al copiar y al calcular la huella."""
+    return path.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
+
+
 def copy_files(dest, names, source=None):
     for name in names:
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(source_file(name, source), target)
+        original = source_file(name, source)
+        if target.suffix == ".bat":
+            target.write_bytes(batch_bytes(original))
+        else:
+            shutil.copy(original, target)
         if target.suffix in (".command", ".sh"):
             target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
@@ -131,7 +140,11 @@ def source_fingerprint(source=None):
     digest = hashlib.sha256()
     for name in sorted(PROJECT_FILES):
         digest.update(name.encode("utf-8") + b"\0")
-        digest.update(bytes.fromhex(file_sha256(source_file(name, source))))
+        path = source_file(name, source)
+        if path.suffix == ".bat":
+            digest.update(hashlib.sha256(batch_bytes(path)).digest())
+        else:
+            digest.update(bytes.fromhex(file_sha256(path)))
     return digest.hexdigest()
 
 
@@ -378,11 +391,6 @@ def windows(work, out, info, sdk_cache=None, source=None):
 
 def project(out, info, source=None):
     copy_files(out, PROJECT_FILES, source)
-    for name in LAUNCHERS:
-        if name.endswith(".bat"):
-            launcher = out / name
-            text = launcher.read_bytes().replace(b"\r\n", b"\n")
-            launcher.write_bytes(text.replace(b"\n", b"\r\n"))
     write_build_info(out, info)
     (out / "nombres.json").write_text("{}\n", encoding="utf-8")
 
