@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -153,6 +154,19 @@ class IngestionRegression(unittest.TestCase):
             cache.assert_not_called()
         self.assertFalse(app.STATE_FILE.exists())
 
+
+    def test_cabecera_de_lectura_anterior_en_respuesta_de_uso(self):
+        headers = {}
+        handler = SimpleNamespace(
+            path="/api/usage?bar=1", send_response=lambda status: None,
+            send_header=lambda key, value: headers.update({key: value}),
+            end_headers=lambda: None, wfile=io.BytesIO(),
+        )
+        with patch.object(app, "_inflight", None), patch.object(app, "refresh_failed", return_value=True):
+            app.Handler.send(handler, 200, b"[]", "application/json")
+        self.assertEqual(headers["X-ChosToken-Refresh-Failed"], "1")
+        self.assertNotIn("X-ChosToken-Updating", headers)
+        self.assertEqual(handler.wfile.getvalue(), b"[]")
 
     def test_refresco_fallido_conserva_instantanea_y_el_siguiente_restaura_estado(self):
         previous = {"body": b'{"providers":[]}', "bar": b'[]', "at": 1.0}

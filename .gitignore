@@ -11,6 +11,9 @@ AI Usage.app/
 
 .DS_Store
 *.zip
+*.zip.sha256
+.chostoken-build-*/
+.ChosToken-anterior-*/
 ChosToken.app/
 dist/
 nombres.json
