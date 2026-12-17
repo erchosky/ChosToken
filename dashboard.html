@@ -81,7 +81,8 @@
   .actions { margin-left: auto; gap: 12px; }
   .status { font-size: 12px; color: var(--faint); gap: 6px; margin-right: 7px; }
   .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--codex); box-shadow: 0 0 0 4px #52d9b311; }
-  .status.problem::before { background: var(--warn); }
+  .status.problem::before, .status.updating::before { background: var(--warn); }
+  #refresh[aria-disabled="true"] { opacity: .6; cursor: wait; }
   .switch { display: inline-flex; border-radius: 9px; background: #10121a; border: 1px solid var(--border); padding: 3px; gap: 2px; }
   .switch button { background: transparent; color: var(--faint); border: 0; border-radius: 6px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
   .switch button:hover { color: white; }
@@ -255,7 +256,7 @@
     .actions { gap: 8px; }
     .activity, .extras { gap: 13px; margin-top: 13px; }
     .impact-box { margin-top: 13px; }
-    .status span:first-child { display: none; }
+    .status[data-state="fresh"] #stampLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .ag { grid-template-columns: 1fr; }
   }
   .embed main { padding-top: 17px; }
@@ -353,7 +354,7 @@
       <a href="#antigravity"><i data-icon="orbit"></i>Antigravity</a>
     </nav>
     <div class="actions">
-      <div class="status" id="status" role="status"><span>Actualizado</span><span id="stamp">—</span></div>
+      <div class="status" id="status"><span id="stampLabel">Sin datos</span><time id="stamp"></time></div>
       <div class="switch" id="currency" role="group" aria-label="Moneda">
         <button data-currency="EUR" aria-label="Euros">€</button><button data-currency="USD" aria-label="Dólares">$</button>
       </div>
@@ -1233,8 +1234,12 @@ function render() {
   renderPrices(data.cost || {});
   renderView();
   const time = new Date(data.refreshedAt);
-  byId("stamp").textContent = isFinite(time) ? time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}) : "—";
-  byId("status").title = "Última actualización · " + time.toLocaleString("es-ES");
+  const stamp = byId("stamp");
+  const full = time.toLocaleString("es-ES");
+  updateText(stamp, time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}));
+  stamp.dateTime = data.refreshedAt;
+  stamp.setAttribute("aria-label", "Datos del " + full);
+  byId("status").title = "Datos del " + full;
 }
 
 const tools = {
@@ -1403,51 +1408,111 @@ byId("check").onclick = () => {
   const profile = selectedProfile();
   if (profile.valid) profileOperation("check", profile);
 };
-let currentLoad;
-async function load(force, wait = Boolean(data)) {
-  if (currentLoad) {
-    if (!force) return currentLoad;
-    await currentLoad;
-  }
-  currentLoad = readUsage(force, wait);
-  try { return await currentLoad; } finally { currentLoad = null; }
+const REFRESH_DEADLINE_MS = 20000;
+const SNAPSHOT_MAX_AGE_MS = 60000;
+let currentLoad, queuedForce;
+function beginLoad(force, wait) {
+  const job = {force, controller: new AbortController(), paused: false};
+  currentLoad = job;
+  job.promise = readUsage(job, wait).finally(() => {
+    if (currentLoad === job) currentLoad = null;
+  });
+  return job.promise;
 }
-async function readUsage(force, wait) {
+function load(force = false, wait = false) {
+  if (!localCapability) return Promise.resolve(false);
+  if (!currentLoad || currentLoad.controller.signal.aborted) return beginLoad(force, wait);
+  if (!force || currentLoad.force) return currentLoad.promise;
+  if (!queuedForce) {
+    queuedForce = currentLoad.promise.then(() => {
+      queuedForce = null;
+      return load(true);
+    });
+  }
+  return queuedForce;
+}
+function updateText(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
+function refreshState(state, message = "") {
+  const status = byId("status");
+  const error = byId("error");
+  status.classList.toggle("problem", state === "failed" || state === "old");
+  status.classList.toggle("updating", state === "updating");
+  status.dataset.state = state;
+  updateText(byId("stampLabel"), {
+    fresh: "Actualizado", updating: "Actualizando…",
+    old: "Datos anteriores", failed: "No actualizado",
+  }[state]);
+  if (message) updateText(error, message);
+  error.hidden = !message;
+}
+function applySnapshot(snapshot) {
+  if (!Number.isFinite(Date.parse(snapshot?.refreshedAt))) throw new Error("Datos incompletos");
+  if (data && Date.parse(snapshot.refreshedAt) < Date.parse(data.refreshedAt)) return;
+  data = snapshot;
+  now = Date.now();
+  byId("content").hidden = false;
+  byId("loading").hidden = true;
+  if (panelOpen && !document.hidden) render();
+}
+async function readUsage(job, wait) {
   const button = byId("refresh");
-  button.disabled = force;
-  button.setAttribute("aria-busy","true");
+  if (job.force) button.setAttribute("aria-disabled", "true");
+  button.setAttribute("aria-busy", "true");
+  if (!data) byId("loading").hidden = false;
+  if (job.force || !data || byId("status").dataset.state === "old") refreshState("updating");
+  const deadline = setTimeout(() => job.controller.abort(), REFRESH_DEADLINE_MS);
+  let query = job.force ? "?refresh=1" : wait ? "?wait=1" : "";
   try {
-    const query = force ? "?refresh=1" : wait ? "?wait=1" : "";
-    const request = q => apiRequest("/api/usage" + q, {cache:"no-store"});
-    let res = await request(query);
-    while (res.status === 202) {
-      byId("loading").textContent = "Leyendo tus registros y consultando cuotas…";
-      await new Promise(resolve => setTimeout(resolve, 600));
-      res = await request("?wait=1");
+    for (;;) {
+      const res = await apiRequest("/api/usage" + query, {
+        cache: "no-store", signal: job.controller.signal,
+      });
+      if (job.paused) return false;
+      const updating = res.status === 202 || res.headers.get("X-ChosToken-Updating") === "1";
+      if (res.status === 403) {
+        refreshState("failed", "La sesión local ya no es válida. Abre ChosToken desde la aplicación.");
+        return false;
+      }
+      if (!res.ok) throw new Error("No se pudieron leer los datos");
+      if (res.status !== 202) {
+        const snapshot = await res.json();
+        if (job.paused) return false;
+        applySnapshot(snapshot);
+      }
+      if (updating) {
+        refreshState("updating");
+        if (!data) updateText(byId("loading"), "Leyendo tus registros y consultando cuotas.");
+        await new Promise(resolve => setTimeout(resolve, 600));
+        query = "?wait=1";
+        continue;
+      }
+      if (res.headers.get("X-ChosToken-Refresh-Failed") === "1") {
+        refreshState("failed", "Falló la actualización. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar.");
+        return false;
+      }
+      if (Date.now() - Date.parse(data.refreshedAt) > SNAPSHOT_MAX_AGE_MS) {
+        refreshState("old");
+        if (query === "") { query = "?wait=1"; continue; }
+        return false;
+      }
+      refreshState("fresh");
+      return true;
     }
-    if (!res.ok) throw new Error("No se pudieron leer los datos");
-    const fresh = await res.json();
-    if (!fresh.refreshedAt) throw new Error("Datos incompletos");
-    data = fresh;
-    now = Date.now();
-    byId("content").hidden = false;
-    if (panelOpen && !document.hidden) render();
-    byId("error").hidden = true;
-    byId("status").classList.remove("problem");
-    // Al abrir se ve primero la copia inmediata y, si es antigua, se espera al cálculo en curso.
-    if (!wait && !force && panelOpen && !document.hidden && now - Date.parse(data.refreshedAt) > 45000) {
-      setTimeout(() => load(false, true), 0);
-    }
-    return true;
   } catch {
-    byId("error").textContent = data ? "No se pudo actualizar. Se conservan los últimos datos. Vuelve a pulsar Actualizar." :
-      "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.";
-    byId("error").hidden = false;
-    byId("status").classList.add("problem");
+    if (job.paused) return false;
+    refreshState("failed", data ?
+      "No se pudo actualizar. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar." :
+      "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.");
+    return false;
   } finally {
-    byId("loading").hidden = true;
-    button.disabled = false;
-    button.removeAttribute("aria-busy");
+    clearTimeout(deadline);
+    if (currentLoad === job) {
+      byId("loading").hidden = true;
+      button.removeAttribute("aria-disabled");
+      button.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -1466,7 +1531,9 @@ function markButtons(key,value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute("aria-pressed",b.dataset[key] === String(value)));
 }
 window.addEventListener("hashchange", navigate);
-byId("refresh").addEventListener("click", () => load(true));
+byId("refresh").addEventListener("click", () => {
+  if (byId("refresh").getAttribute("aria-disabled") !== "true") load(true);
+});
 byId("query").addEventListener("input", renderView);
 byId("sort").addEventListener("change", renderView);
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
@@ -1507,6 +1574,10 @@ function setPanelOpen(open) {
   clearInterval(clockTimer);
   if (!localCapability) return;
   if (!open || document.hidden) {
+    if (currentLoad && !currentLoad.force) {
+      currentLoad.paused = true;
+      currentLoad.controller.abort();
+    }
     // Solo la ventana independiente mantiene vivo el servidor con cierre automático.
     if (!document.documentElement.classList.contains("embed")) {
       pollTimer = setInterval(() => apiRequest("/api/ping?keep=1", {cache:"no-store"}).catch(() => {}), 60000);
