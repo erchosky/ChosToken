@@ -103,32 +103,39 @@ PROJECT_FILES = PANEL + LAUNCHERS + (
     ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
     "LEEME.md", "AGENTS.md", "AUDITORIA.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest",
-    "test_ai_usage.py", "test_distribuir.py", "probar_offline.py",
+    "test_ai_usage.py", "test_cost_impact.py", "test_distribuir.py",
+    "test_ingestion_regression.py", "probar_offline.py",
 )
 
 
-def source_file(name):
-    candidate = ROOT / name
+def source_file(name, source=None):
+    source = ROOT if source is None else source
+    candidate = source / name
     if (candidate.is_symlink() or not candidate.is_file()
-            or not candidate.resolve().is_relative_to(ROOT.resolve())):
+            or not candidate.resolve().is_relative_to(source.resolve())):
         raise ValueError(f"El archivo de entrega no es una fuente local: {name}")
     return candidate
 
 
-def copy_files(dest, names):
+def copy_files(dest, names, source=None):
     for name in names:
         target = dest / name
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy(source_file(name), target)
+        shutil.copy(source_file(name, source), target)
         if target.suffix in (".command", ".sh"):
             target.chmod(target.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
 
 
-def build_info():
+def source_fingerprint(source=None):
     digest = hashlib.sha256()
     for name in sorted(PROJECT_FILES):
         digest.update(name.encode("utf-8") + b"\0")
-        digest.update(bytes.fromhex(file_sha256(source_file(name))))
+        digest.update(bytes.fromhex(file_sha256(source_file(name, source))))
+    return digest.hexdigest()
+
+
+def build_info():
+    fingerprint = source_fingerprint()
     revision = "local"
     if shutil.which("git"):
         def git(*args):
@@ -144,7 +151,7 @@ def build_info():
                     revision = head
         except (OSError, subprocess.SubprocessError):
             pass
-    return {"version": VERSION, "revision": revision, "sourceHash": digest.hexdigest()}
+    return {"version": VERSION, "revision": revision, "sourceHash": fingerprint}
 
 
 def write_build_info(out, info):
@@ -187,19 +194,19 @@ def motor_mac(work, dest, sdk_cache=None):
         env={"PYTHONHOME": str(dest), "PATH": "/usr/bin:/bin", "SSL_CERT_FILE": "/etc/ssl/cert.pem"})
 
 
-def mac(work, out, info, sdk_cache=None):
+def mac(work, out, info, sdk_cache=None, source=None):
     app = out / "ChosToken.app"
     contents = app / "Contents"
     resources = contents / "Resources"
     binaries = contents / "MacOS"
     binaries.mkdir(parents=True)
-    copy_files(resources, PANEL)
+    copy_files(resources, PANEL, source)
     write_build_info(resources, info)
     iconset = work / "AppIcon.iconset"
     iconset.mkdir(exist_ok=True)
     for size in (16, 32, 128, 256, 512):
         for factor, suffix in ((1, ""), (2, "@2x")):
-            run("sips", "-Z", str(size * factor), source_file("assets/icon.png"), "--out",
+            run("sips", "-Z", str(size * factor), source_file("assets/icon.png", source), "--out",
                 iconset / f"icon_{size}x{size}{suffix}.png", stdout=subprocess.DEVNULL)
     run("iconutil", "-c", "icns", iconset, "-o", resources / "AppIcon.icns")
     plist = dict(CFBundleName="ChosToken", CFBundleDisplayName="ChosToken",
@@ -212,7 +219,7 @@ def mac(work, out, info, sdk_cache=None):
     motor_mac(work, resources / "motor", sdk_cache)
     for arch in ("arm64", "x86_64"):
         run("swiftc", "-O", "-target", arch + "-apple-macosx12.0", "-o", work / arch,
-            source_file("macos/AIUsageBar.swift"))
+            source_file("macos/AIUsageBar.swift", source))
     run("lipo", "-create", work / "arm64", work / "x86_64", "-output", binaries / "ChosToken")
     run("codesign", "--force", "--sign", "-", app)
     run("codesign", "--verify", "--deep", "--strict", app)
@@ -258,12 +265,12 @@ def windows_compiler():
     raise RuntimeError("No se encontró el compilador de C# (.NET SDK o .NET Framework 4.8 csc.exe).")
 
 
-def windows(work, out, info, sdk_cache=None):
+def windows(work, out, info, sdk_cache=None, source=None):
     out.mkdir(parents=True)
     net = unpack("net.zip", work, sdk_cache) / "build/.NETFramework/v4.8"
     wv = unpack("wv.zip", work, sdk_cache)
     shutil.copytree(unpack("win.zip", work, sdk_cache), out / "motor")
-    copy_files(out, PANEL)
+    copy_files(out, PANEL, source)
     write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))
@@ -279,7 +286,7 @@ def windows(work, out, info, sdk_cache=None):
     data = b""
     for size in sizes:
         png = work / f"{size}.png"
-        resize_png(ROOT / "assets/icon.png", png, size)
+        resize_png(source_file("assets/icon.png", source), png, size)
         image = png.read_bytes()
         header += struct.pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(image),
                               6 + 16 * len(sizes) + len(data))
@@ -290,12 +297,12 @@ def windows(work, out, info, sdk_cache=None):
     if deterministic:
         flags.append("-deterministic")
     run(*cmd, *flags, "-win32icon:" + str(work / "app.ico"),
-        "-win32manifest:" + str(ROOT / "windows" / "app.manifest"), "-out:" + str(out / "ChosToken.exe"),
-        *["-r:" + str(path) for path in refs], str(ROOT / "windows" / "ChosToken.cs"))
+        "-win32manifest:" + str(source_file("windows/app.manifest", source)), "-out:" + str(out / "ChosToken.exe"),
+        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)))
 
 
-def project(out, info):
-    copy_files(out, PROJECT_FILES)
+def project(out, info, source=None):
+    copy_files(out, PROJECT_FILES, source)
     write_build_info(out, info)
     (out / "nombres.json").write_text("{}\n", encoding="utf-8")
 
@@ -356,7 +363,10 @@ def create_archive(stage, archive_path):
         ):
             raise ValueError(f"Entrada no permitida en la entrega: {relative}")
         if path.is_file() and path.name != ".DS_Store":
-            files.append((path, relative.as_posix()))
+            name = relative.as_posix()
+            if name == "SHA256SUMS" or any(char in name for char in "\n\r\\"):
+                raise ValueError(f"No se puede identificar de forma inequívoca: {relative}")
+            files.append((path, name))
     expected = {"ChosToken/" + relative: file_sha256(path) for path, relative in files}
     manifest = "".join(
         f"{expected['ChosToken/' + relative]}  {relative}\n" for _, relative in files
@@ -391,17 +401,21 @@ def main():
         work = Path(tmp) / "work"
         work.mkdir()
         stage = Path(tmp) / "ChosToken"
+        sources = Path(tmp) / "sources"
+        copy_files(sources, PROJECT_FILES)
+        if source_fingerprint(sources) != info["sourceHash"]:
+            raise ValueError("Las fuentes cambiaron mientras se preparaba la compilación")
         if target == "mac":
-            mac(work, stage, info, cache)
+            mac(work, stage, info, cache, sources)
             publish_directory(stage / "ChosToken.app", destination, "Contents/MacOS/ChosToken")
         elif target == "windows":
-            windows(work, stage, info, cache)
+            windows(work, stage, info, cache, sources)
             publish_directory(stage, destination, "ChosToken.exe")
         else:
-            mac(work, stage / "macOS", info, cache)
-            windows(work, stage / "Windows", info, cache)
-            project(stage / "Proyecto", info)
-            shutil.copy(source_file("LEEME.md"), stage / "LEEME.txt")
+            mac(work, stage / "macOS", info, cache, sources)
+            windows(work, stage / "Windows", info, cache, sources)
+            project(stage / "Proyecto", info, sources)
+            shutil.copy(source_file("LEEME.md", sources), stage / "LEEME.txt")
             staged_zip = Path(tmp) / "portable.zip"
             digest = create_archive(stage, staged_zip)
             fingerprint = (

@@ -92,6 +92,27 @@ class CosteYHuella(unittest.TestCase):
         self.assertEqual(app.usage_summary([[]])["cost"]["today"], 0)
         self.assertEqual(app.usage_summary([[rows[0]]])["cost"]["cost30"], None)
 
+    def test_antigravity_conserva_cobertura_y_no_confunde_cero_con_sin_precio(self):
+        day = dt.date.today().isoformat()
+        app.PRICES["table"] = {"gemini-gratis": (0, 0, None, None, None)}
+        rows = [
+            (day, "gemini", "gemini-gratis", "", 10, "", (10, 0, 0, 0)),
+            (day, "gemini", "gemini-desconocido", "", 20, "", (20, 0, 0, 0)),
+            (None, "gemini", "gemini-desconocido", "", 30, "", (30, 0, 0, 0)),
+            (day, "openai", "gpt-prueba", "", 40, "", (40, 0, 0, 0)),
+        ]
+        records, summary = app.antigravity_summary(rows, [])
+        self.assertEqual(len(records), 2)
+        self.assertEqual(summary["unknownDateTokens"], 30)
+        self.assertEqual(summary["excludedOtherFamilies"], {"openai": 40})
+        self.assertEqual((summary["cost"], summary["pricedTokens"], summary["unpricedTokens"]), (0.0, 10, 50))
+        self.assertEqual(summary["unpricedTokens30"], 20)
+        month = summary["months"][0]
+        self.assertEqual((month["cost"], month["pricedTokens"], month["unpricedTokens"]), (0.0, 10, 20))
+        unpriced = next(model for model in summary["models"] if model["unpricedTokens"])
+        self.assertIsNone(unpriced["cost"])
+        self.assertIsNone(app.antigravity_summary(rows[1:2], [])[1]["cost"])
+
     def test_la_huella_no_pierde_valores_pequenos_al_agregar(self):
         today = dt.date.today()
         rows = [((today - dt.timedelta(days=i)).isoformat(), "openai", "Codex", "gpt-prueba", 1,

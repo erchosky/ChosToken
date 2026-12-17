@@ -1917,6 +1917,7 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
     records, models, months = [], {}, {}
+    cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
     first = None
     for day, family, model, display, tokens, workspace, breakdown in raw:
         match = re.match(r"^(.*?)\s*\((.*)\)$", display)
@@ -1931,7 +1932,8 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
                                          "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                          "first": day, "last": day})
         cost = cost_of(base, breakdown) if rates_for(base) else cost_of(model, breakdown)
-        add_cost(entry, day or "", cutoff, today, cost)
+        add_cost(entry, day or "", cutoff, today, cost, tokens)
+        add_cost(cost_total, day or "", cutoff, today, cost, tokens)
         entry["ids"].add(model or "?")
         if effort:
             entry["efforts"][effort] = entry["efforts"].get(effort, 0) + tokens
@@ -1943,7 +1945,7 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         entry["last"] = max(entry["last"] or day, day)
         month = months.setdefault(day[:7], {"month": day[:7], "total": 0, "cost": 0.0, "groups": {}})
         month["total"] += tokens
-        month["cost"] += cost or 0.0
+        add_cost(month, day, cutoff, today, cost, tokens)
         month["groups"][group] = month["groups"].get(group, 0) + tokens
         first = min(first or day, day)
         if cutoff <= day <= today:
@@ -1957,11 +1959,12 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         "total": sum(m["total"] for m in models.values()),
         "unknownDateTokens": sum(m.get("unknownDateTokens", 0) for m in models.values()),
         "excludedOtherFamilies": dict(excluded),
-        "cost": sum(m["cost"] for m in models.values()),
-        "models": [dict(m, ids=sorted(m["ids"]),
-                        efforts=[e for e, _ in sorted(m["efforts"].items(), key=lambda kv: -kv[1])])
-                   for m in sorted(models.values(), key=lambda m: -m["total"])],
-        "months": [months[k] for k in sorted(months)],
+        **finalize_cost(cost_total),
+        "models": [finalize_cost(dict(
+            m, ids=sorted(m["ids"]),
+            efforts=[e for e, _ in sorted(m["efforts"].items(), key=lambda kv: -kv[1])],
+        )) for m in sorted(models.values(), key=lambda m: -m["total"])],
+        "months": [finalize_cost(months[k]) for k in sorted(months)],
         "media": media_summary(media),
     }
     return records, summary
@@ -3054,14 +3057,18 @@ def unlinked_cache_path(path, detached):
 
 
 def set_profile_linked(provider, alias, linked):
-    with _profile_lock:
-        current = unlinked_profiles()
-        key = f"{provider}/{alias}"
+    key = f"{provider}/{alias}"
+
+    def transform(previous):
+        current = set(item for item in previous if isinstance(item, str)) if isinstance(previous, list) else set()
         if linked:
             current.discard(key)
         else:
             current.add(key)
-        if not save_state("unlinkedProfiles", sorted(current)):
+        return sorted(current)
+
+    with _profile_lock:
+        if not update_state("unlinkedProfiles", transform):
             raise ProfileActionError(503, "No se pudo guardar el cambio. El perfil no se ha modificado.")
 
 
@@ -3188,6 +3195,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         if _inflight is not None:
             self.send_header("X-ChosToken-Updating", "1")
+        if status == 200 and self.path.partition("?")[0] == "/api/usage" and refresh_failed():
+            self.send_header("X-ChosToken-Refresh-Failed", "1")
         self.end_headers()
         self.wfile.write(body)
 
