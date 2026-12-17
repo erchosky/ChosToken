@@ -7,7 +7,8 @@ import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import call, patch
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 import ai_usage as app
 
@@ -255,27 +256,43 @@ class Rendimiento(unittest.TestCase):
                 app.gemini_cli_limits_uncached(None, path, cache, "Prueba")
             self.assertEqual(post.call_count, 3)
 
-    def test_servidor_sin_esperas_y_sin_refresco_externo(self):
-        server = app.ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        url = f"http://127.0.0.1:{server.server_port}/api/usage"
+    def make_request(self, path, headers=None):
+        # Handler sin socket ni conexión: todas las dependencias son sintéticas.
+        handler = object.__new__(app.Handler)
+        handler.server = SimpleNamespace(server_port=8787, capability="c" * 64)
+        handler.path = path
+        handler.headers = {"Host": "127.0.0.1:8787", **(headers or {})}
+        handler.send = Mock()
+        return handler
+
+    def test_capacidad_local_y_refresco_asincrono(self):
         gate = threading.Event()
         with patch.object(app, "_inflight", gate), patch.object(app, "refresh_in_background", return_value=gate) as refresh:
-            for headers in ({}, {"Origin": "https://otro.invalid", "X-ChosToken": "1"}):
-                with self.assertRaises(app.urllib.error.HTTPError) as response:
-                    app.urllib.request.urlopen(app.urllib.request.Request(url + "?refresh=1", headers=headers))
-                self.assertEqual(response.exception.code, 403)
-                response.exception.close()
-            refresh.assert_not_called()
-            with app.urllib.request.urlopen(url) as res:
-                self.assertEqual(res.status, 202)
+            handler = self.make_request("/api/usage", {"X-ChosToken": "c" * 64})
+            handler.do_GET()
+            self.assertEqual(handler.send.call_args.args[0], 202)
             app.SNAPSHOT.update(body=b"{}", bar=b"[]")
-            request = app.urllib.request.Request(url + "?bar=1&refresh=1", headers={"X-ChosToken": "1"})
-            with app.urllib.request.urlopen(request, timeout=1) as res:
-                self.assertEqual(res.read(), b"[]")
+            handler.path += "?bar=1&refresh=1"
+            handler.do_GET()
+            handler.send.assert_called_with(200, b"[]", "application/json")
             refresh.assert_called_with(True)
+
+    def test_autorizacion_de_rutas_privadas_precede_trabajo(self):
+        with patch.object(app, "refresh_in_background") as refresh, patch.object(app, "start_profile") as profile:
+            for path in ("/api/ping?keep=1", "/api/currency", "/api/usage", "/api/usage?bar=1"):
+                handler = self.make_request(path)
+                handler.do_GET()
+                self.assertEqual(handler.send.call_args.args[0], 403)
+            protected = self.make_request("/api/profiles")
+            protected.do_POST()
+            self.assertEqual(protected.send.call_args.args[0], 403)
+            refresh.assert_not_called()
+            profile.assert_not_called()
+        allowed = self.make_request("/api/usage", {"X-ChosToken": "c" * 64})
+        self.assertTrue(allowed.allowed(private=True))
+        for headers in ({"Origin": "https://otro.invalid"}, {"Sec-Fetch-Site": "cross-site"},
+                        {"X-ChosToken": "d" * 64}, {"X-ChosToken": "á" * 64}):
+            self.assertFalse(self.make_request("/api/usage", {"X-ChosToken": "c" * 64, **headers}).allowed(private=True))
 
     def test_perfiles_pendientes_y_windows(self):
         with patch.object(app, "SYSTEM", "Windows"), patch.object(app, "find_profile_cli", return_value=None), \

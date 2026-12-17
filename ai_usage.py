@@ -32,6 +32,7 @@ import os
 import pickle
 import platform
 import re
+import secrets
 import shutil
 import sys
 import sqlite3
@@ -2945,6 +2946,18 @@ def exit_when_idle(server):
             return
 
 
+class LocalHTTPServer(ThreadingHTTPServer):
+    """Capacidad de vida corta e independiente del puerto y de las credenciales de proveedores."""
+
+    def __init__(self, address, handler):
+        self.capability = secrets.token_hex(32)
+        super().__init__(address, handler)
+
+    @property
+    def launch_url(self):
+        return f"http://127.0.0.1:{self.server_port}/#{self.capability}"
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -2957,22 +2970,31 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
         if _inflight is not None:
             self.send_header("X-ChosToken-Updating", "1")
         self.end_headers()
         self.wfile.write(body)
 
-    def allowed(self, action=False):
+    def allowed(self, private=False):
         host = self.headers.get("Host")
         port = self.server.server_port
-        return (host in (f"127.0.0.1:{port}", f"localhost:{port}")
+        if not (host in (f"127.0.0.1:{port}", f"localhost:{port}")
                 and self.headers.get("Origin") in (None, "http://" + host)
-                and self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin")
-                and (not action or self.headers.get("X-ChosToken") == "1"))
+                and self.headers.get("Sec-Fetch-Site") in (None, "none", "same-origin")):
+            return False
+        if not private:
+            return True
+        cap = self.headers.get("X-ChosToken", "")
+        return (len(cap) == 64 and cap.isascii()
+                and secrets.compare_digest(cap, self.server.capability))
+
+    def error_message(self, status, message):
+        self.send(status, json.dumps({"message": message}).encode(), "application/json")
 
     def do_POST(self):
         if self.path not in ("/api/profiles", "/api/currency", "/api/tiles") or not self.allowed(True):
-            return self.send(403, b"Acceso denegado", "text/plain")
+            return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= 512:
@@ -3001,9 +3023,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
     def do_GET(self):
-        if not self.allowed():
-            return self.send(403, b"Acceso denegado", "text/plain")
         route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+        if not self.allowed(route.startswith("/api/")):
+            return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         if route == "/api/currency":
             currency = load_state().get("currency")
             return self.send(200, json.dumps(currency if currency in ("EUR", "USD") else None).encode(),
@@ -3021,8 +3043,6 @@ class Handler(BaseHTTPRequestHandler):
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
             force = query.get("refresh") == ["1"]
             bar = query.get("bar") == ["1"]
-            if force and not self.allowed(True):
-                return self.send(403, b"Acceso denegado", "text/plain")
             first = SNAPSHOT["body"] is None
             done = _inflight
             if force or first or time.monotonic() - SNAPSHOT["at"] > 45:
@@ -3074,14 +3094,6 @@ def open_window(url: str):
     webbrowser.open(url)
 
 
-def is_our_panel(url: str) -> bool:
-    try:
-        with urllib.request.urlopen(url + "api/ping", timeout=2) as response:
-            return response.read(64).strip() == b"chostoken"
-    except (OSError, ValueError):
-        return False
-
-
 def main():
     global _state_read_only
     parser = argparse.ArgumentParser(description="Panel local de uso de IA")
@@ -3115,18 +3127,12 @@ def main():
     DATA.mkdir(parents=True, exist_ok=True)
     server = None
     for port in range(args.port, args.port + 10):
-        url = f"http://127.0.0.1:{port}/"
         try:
-            server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-            url = f"http://127.0.0.1:{server.server_port}/"
+            server = LocalHTTPServer(("127.0.0.1", port), Handler)
             break
         except OSError:
-            if is_our_panel(url):  # ya está abierto: solo mostramos la ventana
-                print(f"ChosToken ya está en marcha: {url}", flush=True)
-                if not args.no_open:
-                    open_window(url)
-                return
-            # el puerto lo usa otro programa: probamos el siguiente
+            # No confiar en un servidor desconocido aunque ocupe el puerto del panel.
+            continue
     if server is None:
         print("No hay ningún puerto libre entre", args.port, "y", args.port + 9)
         return
@@ -3142,7 +3148,15 @@ def main():
     signal.signal(signal.SIGTERM, shutdown)
     if args.parent_stdin:
         threading.Thread(target=watch_parent, daemon=True).start()
-    print(url if args.parent_stdin else f"ChosToken en {url}  (Ctrl+C para salir)", flush=True)
+    url = server.launch_url
+    if args.parent_stdin:
+        # Canal privado al lanzador nativo. Nunca enviar la capacidad a stderr.
+        print(url, flush=True)
+    elif args.no_open:
+        # Modo manual explícito: se entrega el acceso temporal solo en su terminal.
+        print(f"Acceso local temporal (no compartir): {url}  (Ctrl+C para salir)", flush=True)
+    else:
+        print(f"ChosToken en 127.0.0.1:{server.server_port}  (Ctrl+C para salir)", flush=True)
     load_disk_cache()
     load_prices()
     refresh_in_background()
