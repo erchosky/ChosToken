@@ -23,11 +23,13 @@ import signal
 import base64
 import datetime as dt
 import glob
+import io
 from functools import lru_cache
 from itertools import chain
 import json
 import math
 import mmap
+import math
 import os
 import pickle
 import platform
@@ -183,6 +185,7 @@ def family_of(model: str, fallback: str) -> str:
 
 CACHE_VERSION = 9  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
+MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
 
 
@@ -218,13 +221,15 @@ def local_source(path, *, root=None):
     current = root
     try:
         # HOME y raíces de entorno explícitas pueden tener ancestros gestionados por el SO.
-        if is_reference(current.lstat()):
+        info = current.lstat()
+        if is_reference(info):
             return False
         for part in path.relative_to(root).parts:
             current /= part
-            if is_reference(current.lstat()):
+            info = current.lstat()
+            if is_reference(info):
                 return False
-        return True
+        return stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
     except OSError:
         return False
 
@@ -357,18 +362,38 @@ class CacheReader(pickle.Unpickler):
         raise pickle.UnpicklingError("Tipo de dato inesperado en la caché")
 
 
+def cache_entry_valid(path, entry, detached):
+    return (isinstance(path, str) and 0 < len(path) <= 32768 and "@" not in path
+            and not unlinked_cache_path(path, detached)
+            and isinstance(entry, tuple) and len(entry) == 2
+            and isinstance(entry[0], tuple) and len(entry[0]) in (2, 4)
+            and all((type(part) is int or (type(part) is float and math.isfinite(part))) for part in entry[0]))
+
+
 def load_disk_cache():
-    """Arranque rápido: recupera lo ya leído en la última sesión."""
+    """Una caché alterada, excesiva o antigua se ignora y se vuelve a leer la fuente."""
+    if not local_source(CACHE_FILE, root=DATA):
+        return
     try:
         with open(CACHE_FILE, "rb") as handle:
-            saved = CacheReader(handle).load()
-    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError):
+            if os.fstat(handle.fileno()).st_size > MAX_PARSED_CACHE:
+                return
+            raw = handle.read(MAX_PARSED_CACHE + 1)
+        if len(raw) > MAX_PARSED_CACHE:
+            return
+        saved = CacheReader(io.BytesIO(raw)).load()
+    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError, RecursionError, OverflowError):
         return
     if not isinstance(saved, dict) or saved.get("version") != CACHE_VERSION or saved.get("zone") != _zone:
         return
-    for name, entries in (saved.get("caches") or {}).items():
-        if name in CACHES and isinstance(entries, dict):
-            CACHES[name].entries.update(entries)
+    caches = saved.get("caches")
+    if not isinstance(caches, dict):
+        return
+    detached = unlinked_profiles()
+    for name, entries in caches.items():
+        if isinstance(name, str) and name in CACHES and isinstance(entries, dict):
+            CACHES[name].entries.update({path: entry for path, entry in entries.items()
+                                         if cache_entry_valid(path, entry, detached)})
 
 
 def atomic_write(path, write):
@@ -393,12 +418,14 @@ def save_disk_cache(*, defer=False):
     if not any(cache.dirty for cache in CACHES.values()):
         return
     payload = {"version": CACHE_VERSION, "zone": _zone, "caches": {}}
+    detached = unlinked_profiles()
     for name, cache in CACHES.items():
         with cache.lock:
             for path in list(cache.entries):
-                if not os.path.exists(path):
+                if unlinked_cache_path(path, detached) or not os.path.exists(path):
                     del cache.entries[path]
-            payload["caches"][name] = {k: v for k, v in cache.entries.items() if "@" not in str(k)}
+            payload["caches"][name] = {k: v for k, v in cache.entries.items()
+                                       if cache_entry_valid(k, v, detached)}
             cache.dirty = False
     try:
         CACHE_FILE.parent.mkdir(exist_ok=True)
@@ -1064,7 +1091,10 @@ def claude_credentials(profiles: list) -> list[dict]:
     cerrar la sesión de Claude Code."""
     raws = []
     if SYSTEM == "Darwin":
-        for service in keychain_services():
+        detached = any(key.startswith("claude/") for key in unlinked_profiles())
+        # Un servicio secundario no identifica de forma fiable la carpeta que lo creó.
+        services = ["Claude Code-credentials"] if detached else keychain_services()
+        for service in services:
             try:
                 raw = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
                                      capture_output=True, text=True, timeout=5).stdout.strip()
@@ -2089,6 +2119,13 @@ def gemini_app_images() -> dict[str, str]:
 _gemini_images = LastResult()
 
 
+def gemini_image_reference(image_id):
+    """Deduplica sin almacenar el identificador original de una imagen."""
+    if re.fullmatch(r"h1:[0-9a-f]{64}", image_id):
+        return image_id
+    return "h1:" + hashlib.sha256(image_id.encode()).hexdigest()
+
+
 def gemini_app_data() -> tuple[list, dict | None]:
     """Tarjeta y resumen de la app de Gemini: imágenes, vídeos, música y límites."""
     if SYSTEM != "Darwin" or not GEMINI_APP_CACHE.exists():
@@ -2097,7 +2134,13 @@ def gemini_app_data() -> tuple[list, dict | None]:
     memory = state.setdefault("geminiApp", {})
     for kind in ("image", "video", "music"):
         memory.setdefault(kind, {})
+    image_keys = {}
     changed = False
+    for image_id, day in memory["image"].items():
+        key = gemini_image_reference(image_id)
+        image_keys[key] = day
+        changed |= key != image_id
+    memory["image"] = image_keys
     quota = []
     counts = collections.Counter()
     paths = sorted(path for path in glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))
@@ -2117,8 +2160,9 @@ def gemini_app_data() -> tuple[list, dict | None]:
     stamp = file_stamp(GEMINI_APP_CACHE / "Cache.db")
     images = safe("imágenes de la app de Gemini", {}, _gemini_images.get, stamp, gemini_app_images)
     for image_id, day in images.items():
-        if image_id not in memory["image"]:
-            memory["image"][image_id] = day
+        key = gemini_image_reference(image_id)
+        if key not in memory["image"]:
+            memory["image"][key] = day
             changed = True
     if changed:
         def merge_history(previous):
@@ -2785,7 +2829,7 @@ def usage_summary(sources):
             "reference": IMPACT_REFERENCE,
         },
         "streak": streak,
-        "projects": [dict(p, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
+        "projects": [dict({k: v for k, v in p.items() if k != "path"}, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
                                           key=lambda x: -x["tokens"]),
                           models=[m for m, _ in sorted(p["models"].items(), key=lambda kv: -kv[1])[:3]])
                      for p in sorted(projects.values(), key=lambda p: -p["tokens"])[:12]],
@@ -2975,6 +3019,21 @@ def profile_linked(provider, folder, detached):
     return True
 
 
+def unlinked_cache_path(path, detached):
+    if not detached:
+        return False
+    path = Path(path)
+    try:
+        relative = path.absolute().relative_to(HOME.absolute())
+    except ValueError:
+        return False
+    if not relative.parts:
+        return False
+    folder = relative.parts[0].lower()
+    return any(folder.startswith(prefix) and f"{provider}/{folder[len(prefix):]}" in detached
+               for provider, (_, prefix, _, _) in PROFILE_TYPES.items())
+
+
 def set_profile_linked(provider, alias, linked):
     with _profile_lock:
         current = unlinked_profiles()
@@ -3007,6 +3066,12 @@ def start_profile(provider, alias, mode="login"):
             raise ProfileActionError(409, "Ese perfil ya tiene sesión. Usa «Desvincular».")
         set_profile_linked(provider, alias, False)
         forget_profile_tiles(provider, alias)
+        for cache in CACHES.values():
+            with cache.lock:
+                for path in list(cache.entries):
+                    if unlinked_cache_path(path, {f"{provider}/{alias}"}):
+                        del cache.entries[path]
+                        cache.dirty = True
         return "Perfil desvinculado de ChosToken. No se ha borrado ningún archivo ni historial."
     if detached and mode == "login" and _profile_ready(provider, folder):
         set_profile_linked(provider, alias, True)
