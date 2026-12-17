@@ -43,6 +43,8 @@
   header { background: #13151d; border-bottom: 1px solid var(--border); }
   .top, nav, nav a, .identity, .actions, .head, .hint, .status, .summary, .legend, .streak, .filters { display: flex; align-items: center; }
   .top { gap: clamp(22px, 4vw, 65px); }
+  .skip-link { position: absolute; z-index: 3; left: 12px; top: 8px; padding: 10px 12px; border-radius: 6px; color: var(--text); background: var(--bg); transform: translateY(-200%); }
+  .skip-link:focus { transform: none; }
   .identity { gap: 10px; font-size: 21px; font-weight: 740; letter-spacing: -.7px; white-space: nowrap; }
   .logo { width: 40px; height: 40px; }
   .identity b { background: linear-gradient(105deg,#c59cff,#8cb8ff,#63e3c9); -webkit-background-clip: text; background-clip: text; color: transparent; }
@@ -285,7 +287,8 @@
   @media (max-width: 910px) {
     .wrap { width: 94%; }
     .top { flex-wrap: wrap; gap: 4px; padding-top: 12px; }
-    nav { order: 3; width: 100%; justify-content: space-between; gap: 6px; }
+    nav { width: 100%; justify-content: space-between; gap: 6px; }
+    .actions { margin: 0 0 8px auto; }
     nav a, .embed nav a { height: 46px; }
     .activity { grid-template-columns: 1fr; }
     .impact-grid { grid-template-columns: 1fr; }
@@ -322,14 +325,8 @@
     th, td small { font-size: 11px; }
     .agm { margin-top: 12px; }
     #projectCount { margin-bottom: 12px; }
-    .proj, .agm, .proj tbody, .agm tbody { display: block; }
-    .proj thead, .agm thead { display: none; }
-    .proj tr, .agm tr { display: grid; grid-template-columns: repeat(3,1fr); padding: 13px 0; border-top: 1px solid var(--border); gap: 10px; }
-    .proj tr:first-child, .agm tr:first-child { border: none; padding-top: 0; }
-    .proj td, .agm td, .proj td.t { padding: 0; text-align: left; border: 0; font-size: 13px; }
-    .proj .p, .agm td:first-child, .proj td.t, .agm td:last-child { grid-column: 1 / -1; width: 100%; }
-    td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--faint); }
-    .agm td:last-child { grid-column: 2 / -1; }
+    .proj, .agm { min-width: 490px; }
+    .graph-details table { min-width: 410px; }
   }
   @media (max-width: 400px) {
     .status { font-size: 11px; margin-right: 2px; }
@@ -346,6 +343,7 @@
 </style>
 </head>
 <body>
+<a class="skip-link" href="#contenido" id="skipLink">Saltar al contenido</a>
 <header>
   <div class="wrap top">
     <a class="identity" href="#resumen">
@@ -366,7 +364,7 @@
     </div>
   </div>
 </header>
-<main class="wrap">
+<main class="wrap" id="contenido" tabindex="-1">
   <p id="error" role="alert" hidden></p>
   <p id="loading" class="empty" role="status">Cargando datos de uso…</p>
   <ul id="dataWarnings" class="warning" aria-label="Avisos sobre los datos" hidden></ul>
@@ -376,13 +374,14 @@
         <h1>Límites de uso</h1>
         <div class="hint"><i class="pace"></i> Ritmo uniforme <button class="info" data-dialog="help" aria-label="Cómo leer los límites"><i data-icon="info"></i></button></div>
         <button id="hiddenBtn" data-dialog="hiddenTilesDialog" hidden></button>
-        <button class="add" data-dialog="connect">Añadir cuenta</button>
+        <button class="add" id="addFirst" data-dialog="connect">Añadir cuenta</button>
       </div>
       <div class="box" id="welcome" hidden>
         <h2>Tu primera cuenta</h2>
         <p>ChosToken detecta las sesiones de este equipo. Inicia sesión en tu herramienta habitual o añade un perfil independiente.</p>
         <button class="primary" data-dialog="connect">Conectar una cuenta</button>
       </div>
+      <p class="warning" id="tileError" role="alert" hidden></p>
       <div class="tiles" id="tiles"></div>
       <div class="activity">
         <section class="box graph">
@@ -455,11 +454,13 @@
       </div>
       <div class="box">
         <p id="projectCount" class="muted" role="status"></p>
-        <table class="proj" id="projectTable"><thead><tr><th>Proyecto</th><th>Hoy</th><th>30 días</th><th>Valor API</th><th>Herramientas</th></tr></thead><tbody id="projRows"></tbody></table>
+        <div class="table-scroll" id="projectTable" tabindex="0" role="region" aria-label="Tabla de proyectos">
+          <table class="proj"><thead><tr><th scope="col">Proyecto</th><th scope="col">Hoy</th><th scope="col">30 días</th><th scope="col">Valor API</th><th scope="col">Herramientas</th></tr></thead><tbody id="projRows"></tbody></table>
+        </div>
       </div>
     </section>
     <section data-view="cuentas" hidden>
-      <div class="head page-head"><h1>Cuentas</h1><button class="primary add" data-dialog="connect">Añadir cuenta</button></div>
+      <div class="head page-head"><h1>Cuentas</h1><button class="primary add" id="addAccounts" data-dialog="connect">Añadir cuenta</button></div>
       <p class="intro">Tus perfiles se detectan en este equipo. Selecciona uno para ver cómo usarlo desde la terminal.</p>
       <div id="profiles" class="profiles"></div>
       <h2>Historial por cuenta</h2>
@@ -473,7 +474,9 @@
       <div class="ag" id="agBox">
         <section class="box">
           <h2><i data-icon="layers"></i>Modelos de Google</h2>
-          <table class="agm"><thead><tr><th>Modelo</th><th>Hoy</th><th>30 días</th><th>Histórico</th><th>Valor API</th><th>Último uso</th></tr></thead><tbody id="agRows"></tbody></table>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de modelos de Google">
+            <table class="agm"><thead><tr><th scope="col">Modelo</th><th scope="col">Hoy</th><th scope="col">30 días</th><th scope="col">Histórico</th><th scope="col">Valor API</th><th scope="col">Último uso</th></tr></thead><tbody id="agRows"></tbody></table>
+          </div>
         </section>
         <section class="box"><h2><i data-icon="chart"></i>Histórico por mes</h2><div class="months" id="agMonths"></div><div class="agtotal" id="agTotal"></div><div class="media" id="agMedia"></div></section>
       </div>
@@ -499,6 +502,7 @@
 <dialog id="hiddenTilesDialog" aria-labelledby="hiddenTilesTitle">
   <div class="head"><h2 id="hiddenTilesTitle">Tarjetas ocultas en Inicio</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p>Estas tarjetas siguen existiendo en tu equipo, pero las has ocultado de la pantalla de Inicio y de la bandeja.</p>
+  <p class="warning" id="hiddenTilesError" role="alert" hidden></p>
   <div class="hidden-list" id="hiddenList"></div>
   <div class="steps" style="margin-top:16px"><button class="primary" id="showAllTiles">Mostrar todas</button></div>
 </dialog>
@@ -672,13 +676,14 @@ function tone(rem) {
 }
 
 // ---- anillos SVG
-function arc(cx, r, th, remaining, pace, color) {
+function arc(cx, r, th, remaining, windowInfo, color) {
+  const pace = paceOf(windowInfo);
   const c = 2 * Math.PI * r;
   const len = remaining === null ? 0 : c * remaining / 100;
   const cap = remaining !== null && (remaining >= 99.9 || remaining < 2) ? "butt" : "round";
   let out = `<circle cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="rgba(255,255,255,0.09)" stroke-width="${th}"/>`;
   if (len > 0) out += `<circle class="arc" cx="${cx}" cy="${cx}" r="${r}" fill="none" stroke="${color}" stroke-width="${th}" stroke-linecap="${cap}" stroke-dasharray="${len} ${c}" transform="rotate(-90 ${cx} ${cx})"/>`;
-  if (pace !== null) out += `<rect x="${cx - 1.5}" y="${cx - r - (th + 5) / 2}" width="3" height="${th + 5}" rx="1.5" fill="${css("--critical")}" transform="rotate(${3.6 * pace} ${cx} ${cx})"/>`;
+  if (windowInfo?.resetsAt) out += `<rect x="${cx - 1.5}" y="${cx - r - (th + 5) / 2}" width="3" height="${th + 5}" rx="1.5" fill="${css("--critical")}" transform="rotate(${3.6 * pace} ${cx} ${cx})" data-pace-at="${esc(windowInfo.resetsAt)}" data-pace-seconds="${Number(windowInfo.windowSeconds) || 0}" data-pace-center="${cx}"${pace === null ? ' style="display:none"' : ""}/>`;
   return out;
 }
 
@@ -690,13 +695,13 @@ function keyRow(w, i, color) {
   const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString("es-ES") : "Sin fecha de reinicio";
   return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
     <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
-    <span class="reset" title="${esc(time)}">${icon("clock")}${compactReset(w)}</span>`;
+    <span class="reset" title="${esc(time)}">${icon("clock")}<span data-reset-at="${esc(w.resetsAt || "")}">${compactReset(w)}</span></span>`;
 }
 
 function tileHeading(p, subtitle, warning = false) {
   return `<button class="tile-hide" data-hide-tile="${esc(p.name)}" aria-label="Ocultar ${esc(p.name)} de Inicio" title="Ocultar de Inicio">${icon("close")}</button>
     <h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
-    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}</div>`;
+    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}${p.cachedAt ? ` · <span data-cached-at="${esc(p.cachedAt)}">${ago(p.cachedAt)}</span>` : ""}</div>`;
 }
 
 // La app cuenta creaciones. Los segmentos suman el total de los últimos 30 días.
@@ -721,19 +726,43 @@ function appTile(p) {
     </div></article>`;
 }
 
-function renderHiddenDialog() {
-  const names = [...(data?.providers || [])].map(p => p.name);
-  const hidden = (data?.hiddenTiles || []).filter(n => names.includes(n));
-  const btn = byId("hiddenBtn");
-  btn.hidden = !hidden.length;
-  btn.textContent = `Ocultas (${hidden.length})`;
-  byId("hiddenList").innerHTML = hidden.map(name => `<div class="hidden-row">
-    <span>${esc(name)}</span>
-    <button data-show-tile="${esc(name)}">Mostrar</button>
-  </div>`).join("") || '<p class="muted">No hay tarjetas ocultas.</p>';
-  byId("showAllTiles").hidden = !hidden.length;
+const lastMarkup = new WeakMap();
+function renderFocusedMarkup(root, markup, keyAttr, fallback) {
+  if (lastMarkup.get(root) === markup) return;
+  const previous = document.activeElement;
+  const key = root.contains(previous) ? previous.getAttribute(keyAttr) : null;
+  root.innerHTML = markup;
+  lastMarkup.set(root, markup);
+  if (key !== null) {
+    const replacement = [...root.querySelectorAll(`[${keyAttr}]`)].find(el => el.getAttribute(keyAttr) === key);
+    (replacement || fallback)?.focus({preventScroll: true});
+  }
 }
+function renderHiddenDialog() {
+  const names = new Set((data?.providers || []).map(p => p.name));
+  const hidden = (data?.hiddenTiles || []).filter(n => names.has(n));
+  const btn = byId("hiddenBtn");
+  const showAll = byId("showAllTiles");
+  const dialog = byId("hiddenTilesDialog");
+  const close = dialog.querySelector(".head button");
+  if (!hidden.length && document.activeElement === btn && !dialog.open) byId("addFirst").focus();
+  if (!hidden.length && document.activeElement === showAll) close.focus();
+  btn.hidden = !hidden.length;
+  updateText(btn, `Ocultas (${hidden.length})`);
+  showAll.hidden = !hidden.length;
+  const markup = hidden.map(name => `<div class="hidden-row">
+    <span>${esc(name)}</span>
+    <button data-show-tile="${esc(name)}" aria-label="Mostrar ${esc(name)}">Mostrar</button>
+  </div>`).join("") || '<p class="muted">No hay tarjetas ocultas.</p>';
+  renderFocusedMarkup(byId("hiddenList"), markup, "data-show-tile", hidden.length ? showAll : close);
+}
+let tileMutation = false;
 async function changeHiddenTile(action, name) {
+  if (tileMutation) return;
+  tileMutation = true;
+  const dialog = byId("hiddenTilesDialog");
+  const focusedError = dialog.open ? byId("hiddenTilesError") : byId("tileError");
+  focusedError.hidden = true;
   try {
     const res = await apiRequest("/api/tiles", {
       method: "POST",
@@ -744,11 +773,13 @@ async function changeHiddenTile(action, name) {
     const out = await res.json();
     if (data) data.hiddenTiles = out.hiddenTiles || [];
     renderTiles();
-    renderHiddenDialog();
-    if (action === "show_all" || byId("hiddenBtn").hidden) byId("hiddenTilesDialog").close();
+    if (dialog.open && (action === "show_all" || byId("hiddenBtn").hidden)) dialog.close();
   } catch {
-    byId("error").textContent = "No se pudo actualizar la visibilidad de la tarjeta.";
-    byId("error").hidden = false;
+    const error = dialog.open ? byId("hiddenTilesError") : byId("tileError");
+    updateText(error, "No se pudo actualizar la visibilidad de la tarjeta.");
+    error.hidden = false;
+  } finally {
+    tileMutation = false;
   }
 }
 function renderTiles() {
@@ -760,7 +791,7 @@ function renderTiles() {
   byId("welcome").hidden = all.length > 0;
   byId("tiles").hidden = !all.length;
   byId("tiles").style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1,count));
-  byId("tiles").innerHTML = providers.map(p => {
+  const markup = providers.map(p => {
     if (p.layout === "app") return appTile(p);
     const brand = colorOf(p.name);
     const shades = [brand, mix(brand, "#ffffff", .48), css("--dim")];
@@ -776,7 +807,7 @@ function renderTiles() {
     else if (p.stale) meta.push("Últimos datos");
     else if (p.cachedAt) meta.push("Caché");
     else if (p.layout === "models") meta.push("Cuota diaria");
-    if (p.cachedAt) meta.push(ago(p.cachedAt));
+
     const head = tileHeading(p, meta.join(" · ") || (windows.length ? "Cuota disponible" : "Sin cuota disponible"), p.stale || p.offline || p.cachedAt);
     const style = `--brand:${brand};--wash:${alpha(brand, windows.length ? .085 : .03)}`;
     if (!windows.length) {
@@ -788,8 +819,8 @@ function renderTiles() {
     return `<article class="tile" style="${style}">${head}
       <div class="ring">
         <svg viewBox="0 0 112 112" aria-hidden="true">
-          ${arc(56,47,9,rem,paceOf(windows[0]),brand)}
-          ${windows[1] ? arc(56,35,5,remainingOf(windows[1]),paceOf(windows[1]),shades[1]) : ""}
+          ${arc(56,47,9,rem,windows[0],brand)}
+          ${windows[1] ? arc(56,35,5,remainingOf(windows[1]),windows[1],shades[1]) : ""}
         </svg>
         <span class="value${rem === 100 ? " full" : ""}" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
         <small>restante</small>
@@ -797,6 +828,18 @@ function renderTiles() {
       <div class="keys">${windows.map((w,i) => keyRow(w,i,shades[i] || brand)).join("")}</div></article>`;
   }).join("") || (all.length ? '<p class="empty">Has ocultado todas las tarjetas de Inicio. Pulsa «Ocultas» arriba para mostrarlas.</p>' :
     '<p class="empty">No se han encontrado cuotas en este equipo.</p>');
+  renderFocusedMarkup(byId("tiles"), markup, "data-hide-tile", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
+}
+function updateTileClock() {
+  const tiles = byId("tiles");
+  for (const el of tiles.querySelectorAll("[data-reset-at]")) updateText(el, compactReset({resetsAt: el.dataset.resetAt}));
+  for (const el of tiles.querySelectorAll("[data-cached-at]")) updateText(el, ago(el.dataset.cachedAt));
+  for (const el of tiles.querySelectorAll("[data-pace-at]")) {
+    const pace = paceOf({resetsAt: el.dataset.paceAt, windowSeconds: Number(el.dataset.paceSeconds)});
+    el.style.display = pace === null ? "none" : "";
+    const center = el.dataset.paceCenter;
+    if (pace !== null) el.setAttribute("transform", `rotate(${3.6 * pace} ${center} ${center})`);
+  }
 }
 function ago(when) {
   const m = Math.max(0, Math.round((now - new Date(when).getTime()) / 60000));
@@ -865,21 +908,15 @@ function renderProjects() {
 function renderAccounts() {
   const list = [...(data.claudeAccounts || []), ...(data.codexAccounts || [])];
   const profiles = byId("profiles");
-  profiles.replaceChildren();
-  for (const {alias,provider} of data.profiles || []) {
-    const button = document.createElement("button");
-    button.textContent = tools[provider].name + " · " + alias;
-    button.onclick = () => openProfile(provider, alias);
-    profiles.append(button);
-  }
-  for (const {alias,provider} of data.pendingProfiles || []) {
-    const button = document.createElement("button");
-    button.className = "pending";
-    button.textContent = tools[provider].name + " · " + alias + " (pendiente)";
-    button.title = "Perfil sin sesión iniciada: reintenta el acceso o descártalo";
-    button.onclick = () => openProfile(provider, alias);
-    profiles.append(button);
-  }
+  const entries = [
+    ...(data.profiles || []).map(p => ({...p, pending: false})),
+    ...(data.pendingProfiles || []).map(p => ({...p, pending: true})),
+  ];
+  const markup = entries.filter(p => Object.hasOwn(tools, p.provider)).map(({alias, provider, pending}) =>
+    `<button data-select-profile="${esc(provider + ":" + alias)}" data-provider="${esc(provider)}"
+      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${esc(tools[provider].name + " · " + alias)}${pending ? " (pendiente)" : ""}</button>`
+  ).join("");
+  renderFocusedMarkup(profiles, markup, "data-select-profile", byId("addAccounts"));
   profiles.hidden = !profiles.childElementCount;
   profiles.previousElementSibling.textContent = profiles.hidden ?
     "Añade una cuenta secundaria sin salir de tu perfil principal." :
@@ -1285,7 +1322,8 @@ function renderView() {
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (view === "resumen") {
-    changed(renderTiles, providers, data.hiddenTiles, Math.floor(now / 30000));
+    changed(renderTiles, providers, data.hiddenTiles);
+    updateTileClock();
     changed(renderChart, spend, cost, impact?.byDay, currency, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderImpact, impact, spend, period, waterScope, dateKey(new Date(data.refreshedAt)));
     changed(renderExtras, models, tools, streak, accounts, currency, rate);
@@ -1342,14 +1380,19 @@ function resetRemoveConfirm() {
   confirmRemove = false;
   byId("removeProfile").textContent = "Desvincular perfil";
 }
-function openProfile(provider, alias = "") {
+function openProfile(provider, alias = "", opener = document.activeElement) {
   profileSession++;
   if (provider) byId("provider").value = provider;
   byId("alias").value = alias;
   byId("manual").open = false;
   profilePreview();
-  byId("connect").showModal();
+  showChosDialog(byId("connect"), opener);
+  if (!profileBusy) byId("alias").focus();
 }
+byId("profiles").addEventListener("click", event => {
+  const button = event.target.closest("[data-select-profile]");
+  if (button) openProfile(button.dataset.provider, button.dataset.alias, button);
+});
 function profilePreview() {
   resetRemoveConfirm();
   const {provider,alias,valid,known,pending} = selectedProfile();
@@ -1591,21 +1634,34 @@ async function readUsage(job, wait) {
   }
 }
 
-function navigate() {
+function focusSection() {
+  const heading = !byId("content").hidden &&
+    document.querySelector(`[data-view="${view}"] h1`);
+  if (heading) heading.tabIndex = -1;
+  (heading || byId("contenido")).focus({preventScroll: true});
+}
+function navigate(moveFocus = false) {
   const links = [...document.querySelectorAll("nav a")];
   const active = links.find(a => a.hash === location.hash) || links[0];
   links.forEach(a => a === active ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = "#" + el.dataset.view !== active.hash; });
   view = active.hash.slice(1);
+  document.title = active.textContent.trim() + " · ChosToken";
   hideDay();
   now = Date.now();
   renderView();
+  if (moveFocus) focusSection();
   window.scrollTo(0,0);
 }
 function markButtons(key,value) {
   document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute("aria-pressed",b.dataset[key] === String(value)));
 }
-window.addEventListener("hashchange", navigate);
+window.addEventListener("hashchange", () => navigate(true));
+byId("skipLink").addEventListener("click", event => {
+  event.preventDefault();
+  focusSection();
+  byId("contenido").scrollIntoView();
+});
 byId("refresh").addEventListener("click", () => {
   if (byId("refresh").getAttribute("aria-disabled") !== "true") load(true);
 });
@@ -1633,13 +1689,27 @@ document.querySelectorAll("[data-water]").forEach(b => b.addEventListener("click
   hideDay();
   renderView();
 }));
+const modalOpeners = new WeakMap();
+function showChosDialog(dialog, opener) {
+  modalOpeners.set(dialog, {opener, key: opener?.dataset.selectProfile});
+  if (dialog.id === "hiddenTilesDialog") byId("hiddenTilesError").hidden = true;
+  dialog.showModal();
+}
 document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
-  if (b.dataset.dialog === "connect") openProfile();
-  else byId(b.dataset.dialog).showModal();
+  if (b.dataset.dialog === "connect") openProfile(undefined, "", b);
+  else showChosDialog(byId(b.dataset.dialog), b);
 }));
 document.querySelectorAll("dialog").forEach(d => {
   d.querySelector("button").addEventListener("click", () => d.close());
   d.addEventListener("click", e => { if (e.target === d) d.close(); });
+  d.addEventListener("close", () => {
+    if (document.querySelector("dialog[open]")) return;
+    const {opener, key} = modalOpeners.get(d) || {};
+    const replacement = key && [...byId("profiles").querySelectorAll("[data-select-profile]")]
+      .find(el => el.dataset.selectProfile === key);
+    const target = replacement || (opener?.isConnected && !opener.closest("[hidden]") ? opener : null);
+    (target || (view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({preventScroll: true});
+  });
 });
 let panelOpen = true;
 let pollTimer, clockTimer;
@@ -1665,7 +1735,7 @@ function setPanelOpen(open) {
   pollTimer = setInterval(() => load(false), 60000);
   clockTimer = setInterval(() => {
     now = Date.now();
-    if (data && view === "resumen") changed(renderTiles, data.providers, Math.floor(now / 30000));
+    if (data && view === "resumen") updateTileClock();
   }, 30000);
 }
 document.addEventListener("visibilitychange", () => setPanelOpen(panelOpen));
