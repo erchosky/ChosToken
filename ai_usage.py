@@ -25,6 +25,7 @@ import glob
 from functools import lru_cache
 from itertools import chain
 import json
+import math
 import mmap
 import os
 import pickle
@@ -332,16 +333,36 @@ def save_disk_cache(*, defer=False):
             cache.dirty = True
 
 
-def add_cost(entry: dict, day: str, cutoff: str, today: str, cost):
-    """Suma un coste (USD) a total, 30 días y hoy; cuenta lo que no tiene precio."""
-    if cost is None:
-        entry["unpriced"] = True
-        return
-    entry["cost"] += cost
-    if day >= cutoff:
-        entry["cost30"] += cost
-    if day == today:
-        entry["costToday"] += cost
+COST_PERIODS = ("", "30", "Today")
+
+
+def add_cost(entry: dict, day: str, cutoff: str, today: str, cost, tokens: int = 0):
+    """Acumula el valor conocido y su cobertura, sin confundir cero con desconocido."""
+    known = cost is not None
+    if not known:
+        entry["unpriced"] = True  # compatibilidad con instantáneas y consumidores previos
+    coverage = "pricedTokens" if known else "unpricedTokens"
+    for suffix, included in zip(COST_PERIODS, (True, day >= cutoff, day == today)):
+        amount = "cost" + suffix
+        if not included or amount not in entry:
+            continue
+        key = coverage + suffix
+        entry[key] = entry.get(key, 0) + tokens
+        if known:
+            entry[amount] += cost
+
+
+def finalize_cost(entry: dict) -> dict:
+    """Prepara una fila para JSON; un subtotal conocido sigue siendo numérico."""
+    for suffix in COST_PERIODS:
+        amount = "cost" + suffix
+        if amount not in entry:
+            continue
+        priced = entry.setdefault("pricedTokens" + suffix, 0)
+        unpriced = entry.setdefault("unpricedTokens" + suffix, 0)
+        if unpriced and not priced:
+            entry[amount] = None
+    return entry
 
 
 def window(label: str, seconds: int, used: float, resets) -> dict:
@@ -362,8 +383,43 @@ FX_URL = "https://open.er-api.com/v6/latest/USD"
 PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_date": None}
 _price_lock = threading.Lock()
 _rate_memo: dict = {}
-PRICE_PREFIXES = ("anthropic/", "openai/", "gemini/", "vertex_ai/", "azure_ai/", "azure/", "bedrock/",
-                  "perplexity/google/", "openrouter/anthropic/", "openrouter/openai/", "openrouter/google/")
+PRICE_PROVIDER_PREFIX = {"anthropic": "anthropic/", "openai": "openai/", "gemini": "gemini/"}
+
+
+def valid_rate(value) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and value >= 0
+    except OverflowError:
+        return False
+
+
+def validated_rates(row) -> tuple | None:
+    if not isinstance(row, (list, tuple)) or len(row) != 5:
+        return None
+    if not all(valid_rate(v) for v in row[:2]):
+        return None
+    if not all(v is None or valid_rate(v) for v in row[2:]):
+        return None
+    return tuple(row)
+
+
+def validated_price_table(rows) -> dict:
+    if not isinstance(rows, dict):
+        return {}
+    return {key: rates for key, row in rows.items()
+            if isinstance(key, str) and key
+            and (rates := validated_rates(row)) is not None}
+
+
+def valid_price_date(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        return dt.date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
 
 
 def load_prices():
@@ -374,10 +430,12 @@ def load_prices():
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if (isinstance(data, dict) and isinstance(data.get("precios"), dict)
-                and any(isinstance(r, list) and len(r) >= 5 for r in data["precios"].values())
-                and (best is None or (data.get("_fecha") or "") > (best.get("_fecha") or ""))):
-            best = data
+        if not isinstance(data, dict):
+            continue
+        table = validated_price_table(data.get("precios"))
+        date = valid_price_date(data.get("_fecha"))
+        if table and (best is None or (date or "") > (best["date"] or "")):
+            best = {"table": table, "date": date, "fx": data.get("_usd_eur")}
     fx = None
     try:
         fx = json.loads((DATA / ".cache" / "fx.json").read_text(encoding="utf-8"))
@@ -385,10 +443,11 @@ def load_prices():
         pass
     with _price_lock:
         if best:
-            PRICES.update(table=best["precios"], date=best.get("_fecha"),
-                          usd_eur=float(best.get("_usd_eur") or PRICES["usd_eur"]))
-        if isinstance(fx, dict) and isinstance(fx.get("usd_eur"), (int, float)) and fx["usd_eur"] > 0:
-            PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=fx.get("date"))
+            PRICES.update(table=best["table"], date=best["date"])
+            if valid_rate(best["fx"]) and best["fx"] > 0:
+                PRICES["usd_eur"] = float(best["fx"])
+        if isinstance(fx, dict) and valid_rate(fx.get("usd_eur")) and fx["usd_eur"] > 0:
+            PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=valid_price_date(fx.get("date")))
         PRICES["version"] += 1
         _rate_memo.clear()
 
@@ -405,14 +464,16 @@ def refresh_prices_if_old():
                     LITELLM_URL, headers={"User-Agent": "ChosToken/1.4"}), timeout=5) as response:
                 raw = json.loads(response.read().decode("utf-8"))
             table = {}
-            for key, entry in raw.items():
+            for key, entry in (raw.items() if isinstance(raw, dict) else ()):
                 if not isinstance(entry, dict) or entry.get("mode") not in (None, "chat", "completion", "responses"):
                     continue
-                i, o = entry.get("input_cost_per_token"), entry.get("output_cost_per_token")
-                if isinstance(i, (int, float)) and isinstance(o, (int, float)):
-                    table[key] = [i, o, entry.get("cache_read_input_token_cost"),
-                                  entry.get("cache_creation_input_token_cost"),
-                                  entry.get("cache_creation_input_token_cost_above_1hr")]
+                rates = validated_rates([entry.get("input_cost_per_token"),
+                                         entry.get("output_cost_per_token"),
+                                         entry.get("cache_read_input_token_cost"),
+                                         entry.get("cache_creation_input_token_cost"),
+                                         entry.get("cache_creation_input_token_cost_above_1hr")])
+                if isinstance(key, str) and key and rates is not None:
+                    table[key] = rates
             if len(table) > 100:
                 payload = json.dumps(
                     {"_fuente": "LiteLLM", "_fecha": today, "_usd_eur": PRICES["usd_eur"], "precios": table},
@@ -425,8 +486,10 @@ def refresh_prices_if_old():
         if PRICES.get("fx_date") != today:
             with urllib.request.urlopen(urllib.request.Request(
                     FX_URL, headers={"User-Agent": "ChosToken/1.4"}), timeout=5) as response:
-                rate = (json.loads(response.read().decode("utf-8")).get("rates") or {}).get("EUR")
-            if isinstance(rate, (int, float)) and rate > 0:
+                payload = json.loads(response.read().decode("utf-8"))
+            rates = payload.get("rates") if isinstance(payload, dict) else None
+            rate = rates.get("EUR") if isinstance(rates, dict) else None
+            if valid_rate(rate) and rate > 0:
                 payload = json.dumps({"usd_eur": rate, "date": today}).encode("utf-8")
                 atomic_write(cache / "fx.json", lambda f: f.write(payload))
                 changed = True
@@ -447,14 +510,21 @@ def rates_for(model: str):
     table = PRICES["table"]
     slug = re.sub(r"[^a-z0-9.]+", "-", key).strip("-")  # "Gemini 4 Neon" → "gemini-4-neon"
     found = None
-    for name in dict.fromkeys((key, slug)):
-        candidates = [name] + [prefix + name for prefix in PRICE_PREFIXES]
-        candidates += [name + "-preview"] + [prefix + name + "-preview" for prefix in PRICE_PREFIXES]
-        found = next((table[c] for c in candidates if c in table), None)
-        if not found:
-            found = next((v for k, v in table.items() if k.endswith("/" + name)), None)
-        if found:
+    names = tuple(name for name in dict.fromkeys((key, slug)) if name)
+    for name in names:
+        generic = validated_rates(table.get(name))
+        prefix = PRICE_PROVIDER_PREFIX.get(family_of(name, ""))
+        official = validated_rates(table.get(prefix + name)) if prefix else None
+        found = generic if generic is not None else official
+        if found is not None:
             break
+    if found is None:
+        # Dos revendedores no tienen por qué cobrar lo mismo por el mismo nombre.
+        suffixes = tuple("/" + name for name in names)
+        alternatives = {rates for k, row in table.items() if k.endswith(suffixes)
+                        and (rates := validated_rates(row)) is not None}
+        if len(alternatives) == 1:
+            found = alternatives.pop()
     _rate_memo[key] = found
     return found
 
@@ -469,9 +539,14 @@ def cost_of(model: str, breakdown) -> float | None:
     long_write = breakdown[4] if len(breakdown) > 4 else 0
     long_rate = rates[4] if len(rates) > 4 else None
     if long_rate is None:
-        long_rate = i * 2 if "claude" in model.lower() else (cache_write or i)
-    return (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
-            + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+        long_rate = (i * 2 if "claude" in model.lower()
+                     else cache_write if cache_write is not None else i)
+    try:
+        subtotal = (inp * i + out * o + cr * (cache_read if cache_read is not None else i)
+                    + cw * (cache_write if cache_write is not None else i) + long_write * long_rate)
+    except OverflowError:
+        return None
+    return subtotal if valid_rate(subtotal) else None
 
 
 # ---------------------------------------------------------------- huella ambiental (Wh y mL)
@@ -846,7 +921,7 @@ def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
                                                   "today": 0, "days30": 0, "total": 0,
                                                   "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                                   "first": day, "last": day, "models": {}})
-        add_cost(entry, day, cutoff, today, cost)
+        add_cost(entry, day, cutoff, today, cost, tokens)
         entry["total"] += tokens
         entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
         entry["models"][model] = entry["models"].get(model, 0) + tokens
@@ -857,7 +932,7 @@ def claude_records_uncached(files: list, owners: dict) -> tuple[list, list]:
     summary = []
     for entry in sorted(accounts.values(), key=lambda e: (e["account"] is None, -e["total"])):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
-        summary.append(dict(entry, models=[{"model": m, "tokens": t} for m, t in top]))
+        summary.append(dict(finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return records, summary
 
 
@@ -1368,7 +1443,7 @@ def codex_history(profiles, files, image_files):
                                                  "today": 0, "days30": 0, "total": 0,
                                                  "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                                                  "first": day, "last": day, "models": {}})
-            add_cost(entry, day, cutoff, today, cost)
+            add_cost(entry, day, cutoff, today, cost, tokens)
             entry["total"] += tokens
             entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
             entry["models"][model] = entry["models"].get(model, 0) + tokens
@@ -1383,7 +1458,7 @@ def codex_history(profiles, files, image_files):
     accounts_out = []
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
-        accounts_out.append(dict(entry, models=[{"model": m, "tokens": t} for m, t in top]))
+        accounts_out.append(dict(finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return out, accounts_out, labels, newest
 
 
@@ -2328,24 +2403,23 @@ def usage_summary(sources):
     tools: dict[str, dict] = {}
     projects: dict[str, dict] = {}
     cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
-    cost_by_day: dict[str, float] = {}
+    day_costs: dict[str, dict] = {}
     impact_total = {"wh30": 0.0, "whToday": 0.0, "waterDirectMl30": 0.0, "waterDirectMlToday": 0.0,
                     "waterTotalMl30": 0.0, "waterTotalMlToday": 0.0}
     impact_by_day: dict[str, dict[str, float]] = {}
     impact_by_family: dict[str, dict] = {}
-    unpriced_tokens = 0
     activity = set()
     for row in chain.from_iterable(sources):
         day, family, tool, model, tokens, folder, cost = row[:7]
+        if not day:
+            continue
         impact = row[7] if len(row) > 7 and row[7] is not None else impact_of(family, model, None, tokens)
         wh, water_direct, water_total = impact
         activity.add(day)
         if not cutoff <= day <= today:
             continue
-        if cost is None:
-            unpriced_tokens += tokens
-        add_cost(cost_total, day, cutoff, today, cost)
-        cost_by_day[day] = cost_by_day.get(day, 0.0) + (cost or 0.0)
+        add_cost(cost_total, day, cutoff, today, cost, tokens)
+        add_cost(day_costs.setdefault(day, {"cost": 0.0}), day, cutoff, today, cost, tokens)
         impact_total["wh30"] += wh
         impact_total["waterDirectMl30"] += water_direct
         impact_total["waterTotalMl30"] += water_total
@@ -2379,7 +2453,7 @@ def usage_summary(sources):
                               "tools": {}, "models": {}, "last": day,
                               "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
         project = projects[pkey]
-        add_cost(project, day, cutoff, today, cost)
+        add_cost(project, day, cutoff, today, cost, tokens)
         project["tokens"] += tokens
         project["tools"][tool] = project["tools"].get(tool, 0) + tokens
         project["models"][model] = project["models"].get(model, 0) + tokens
@@ -2395,7 +2469,7 @@ def usage_summary(sources):
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                            "wh": 0.0, "waterDirectMl": 0.0, "waterTotalMl": 0.0}
         entry = models[key]
-        add_cost(entry, day, cutoff, today, cost)
+        add_cost(entry, day, cutoff, today, cost, tokens)
         entry["tokens"] += tokens
         entry["wh"] += wh
         entry["waterDirectMl"] += water_direct
@@ -2404,7 +2478,7 @@ def usage_summary(sources):
             tools[tool] = {"tool": tool, "tokens": 0, "today": 0, "days": set(),
                            "cost": 0.0, "cost30": 0.0, "costToday": 0.0}
         tool_entry = tools[tool]
-        add_cost(tool_entry, day, cutoff, today, cost)
+        add_cost(tool_entry, day, cutoff, today, cost, tokens)
         tool_entry["tokens"] += tokens
         tool_entry["days"].add(day)
         if day == today:
@@ -2423,6 +2497,9 @@ def usage_summary(sources):
     for item in projects.values():
         if repeated[item["name"]] > 1:
             item["name"] = item["name"] + " · " + (os.path.basename(os.path.dirname(item["path"])) or "raíz")
+    for entry in chain(models.values(), tools.values(), projects.values(), day_costs.values(),
+                       (cost_total,)):
+        finalize_cost(entry)
     return {
         "spend": {
             "providers": [{"provider": f, "label": LABELS.get(f, f.title()), "tokens": t}
@@ -2431,24 +2508,22 @@ def usage_summary(sources):
                      for d, fams in sorted(by_day.items())],
         },
         "models": sorted(models.values(), key=lambda m: -m["tokens"])[:8],
-        "tools": [{"tool": t["tool"], "tokens": t["tokens"], "today": t["today"],
-                   "activeDays": len(t["days"]), "cost30": t["cost30"], "costToday": t["costToday"]}
+        "tools": [dict({k: v for k, v in t.items() if k != "days"}, activeDays=len(t["days"]))
                   for t in sorted(tools.values(), key=lambda t: -t["tokens"])],
         "cost": {"cost30": cost_total["cost30"], "today": cost_total["costToday"],
-                 "byDay": cost_by_day, "unpricedTokens": unpriced_tokens,
+                 "byDay": {day: entry["cost"] for day, entry in day_costs.items()},
+                 "coverageByDay": {day: {k: entry[k] for k in ("pricedTokens", "unpricedTokens")}
+                                   for day, entry in day_costs.items()},
+                 "pricedTokens": cost_total["pricedTokens30"],
+                 "unpricedTokens": cost_total["unpricedTokens30"],
+                 "pricedTokensToday": cost_total["pricedTokensToday"],
+                 "unpricedTokensToday": cost_total["unpricedTokensToday"],
                  "usdEur": PRICES["usd_eur"], "pricesDate": PRICES["date"], "fxDate": PRICES["fx_date"]},
         "impact": {
-            **{k: round(v, 3) for k, v in impact_total.items()},
-            "byDay": {d: {k: round(v, 3) for k, v in vals.items()} for d, vals in sorted(impact_by_day.items())},
+            **impact_total,
+            "byDay": dict(sorted(impact_by_day.items())),
             "byFamily": [
-                {
-                    "family": item["family"], "label": item["label"], "tokens": item["tokens"],
-                    "wh": round(item["wh"], 3),
-                    "waterDirectMl": round(item["waterDirectMl"], 3),
-                    "waterTotalMl": round(item["waterTotalMl"], 3),
-                    "byDay": {d: [vals[0], round(vals[1], 3), round(vals[2], 3), round(vals[3], 3)]
-                              for d, vals in sorted(item["byDay"].items())},
-                }
+                dict(item, byDay=dict(sorted(item["byDay"].items())))
                 for item in sorted(impact_by_family.values(), key=lambda x: -x["wh"]) if item["tokens"] > 0
             ],
             "reference": IMPACT_REFERENCE,
