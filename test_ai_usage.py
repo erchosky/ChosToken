@@ -112,6 +112,17 @@ class Rendimiento(unittest.TestCase):
         self.assertNotIn(image_id, keys)
         self.assertIn(app.gemini_image_reference(image_id), keys)
 
+    def test_nombre_implicito_no_expone_email_ni_id(self):
+        mocked_email = "nombre.privado@example.invalid"
+        account = "identificador-no-publico"
+        name = app.short_name(mocked_email, account)
+        self.assertNotIn("nombre", name)
+        self.assertNotIn("identificador", name)
+        self.assertNotIn("knownAccounts", app.load_state())
+        self.assertEqual(name, app.short_name(None, account))
+        self.assertEqual(app.claude_account_reference(app.claude_account_reference(account)),
+                         app.claude_account_reference(account))
+
     def test_estado_en_paralelo(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             list(pool.map(lambda i: app.save_state(str(i), i), range(12)))
