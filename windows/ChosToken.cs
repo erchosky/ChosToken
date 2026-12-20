@@ -40,8 +40,8 @@ sealed class ChosToken : Form
     readonly Timer timer = new Timer { Interval = 125000 };
     readonly Timer releaseTimer = new Timer { Interval = 180000 };
     readonly HttpClient http = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(15) };
-    readonly Label message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = "Abriendo ChosToken…" };
-    readonly Button openBrowser = new Button { Dock = DockStyle.Bottom, Height = 42, Text = "Abrir en el navegador", Visible = false };
+    readonly Label message = new Label { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, Text = Idioma.T("Abriendo ChosToken…", "Opening ChosToken…") };
+    readonly Button openBrowser = new Button { Dock = DockStyle.Bottom, Height = 42, Text = Idioma.T("Abrir en el navegador", "Open in browser"), Visible = false };
     readonly IntPtr jobHandle;
     readonly string buildLabel;
     WebView2 web;
@@ -63,7 +63,7 @@ sealed class ChosToken : Form
                 try {
                     using (var signal = System.Threading.EventWaitHandle.OpenExisting(ShowEventName)) signal.Set();
                 } catch {
-                    MessageBox.Show("ChosToken ya está abierto en el área de notificación.", "ChosToken");
+                    MessageBox.Show(Idioma.T("ChosToken ya está abierto en el área de notificación.", "ChosToken is already open in the notification area."), "ChosToken");
                 }
                 return;
             }
@@ -93,19 +93,19 @@ sealed class ChosToken : Form
         openBrowser.Click += (s, e) => OpenFallbackBrowser();
         var menu = new ContextMenuStrip();
         // Mismo orden y textos que el menú de la barra de macOS. En negrita, la acción del clic izquierdo.
-        var open = menu.Items.Add("Abrir ChosToken", null, (s, e) => OpenPanel());
+        var open = menu.Items.Add(Idioma.T("Abrir ChosToken", "Open ChosToken"), null, (s, e) => OpenPanel());
         open.Font = new Font(menu.Font, FontStyle.Bold);
-        menu.Items.Add("Actualizar ahora", null, (s, e) => RefreshUsage(true));
-        menu.Items.Add("Abrir datos locales", null, (s, e) => OpenDataFolder());
-        menu.Items.Add("Acerca de ChosToken", null, (s, e) =>
-            MessageBox.Show(this, buildLabel, "Acerca de ChosToken", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        menu.Items.Add(Idioma.T("Actualizar ahora", "Refresh now"), null, (s, e) => RefreshUsage(true));
+        menu.Items.Add(Idioma.T("Abrir datos locales", "Open local data"), null, (s, e) => OpenDataFolder());
+        menu.Items.Add(Idioma.T("Acerca de ChosToken", "About ChosToken"), null, (s, e) =>
+            MessageBox.Show(this, buildLabel, Idioma.T("Acerca de ChosToken", "About ChosToken"), MessageBoxButtons.OK, MessageBoxIcon.Information));
         // Solo aparece con una versión nueva ya descargada y comprobada por el motor.
-        var install = new ToolStripMenuItem("Instalar actualización") { Visible = false };
+        var install = new ToolStripMenuItem(Idioma.T("Instalar actualización", "Install update")) { Visible = false };
         install.Click += (s, e) => InstallUpdate();
         menu.Items.Add(install);
         menu.Items.Add(new ToolStripSeparator());
         // Arranca en segundo plano, solo en el área de notificación: por eso no dice «Abrir».
-        var autostart = new ToolStripMenuItem("Iniciar con Windows");
+        var autostart = new ToolStripMenuItem(Idioma.T("Iniciar con Windows", "Start with Windows"));
         autostart.CheckOnClick = false;
         autostart.Checked = IsAutoStartEnabled();
         if (autostart.Checked) UpgradeAutoStart();
@@ -113,7 +113,7 @@ sealed class ChosToken : Form
         menu.Opening += (s, e) => { autostart.Checked = IsAutoStartEnabled(); install.Visible = UpdateReady(); };
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Salir de ChosToken", null, (s, e) => { exiting = true; Close(); });
+        menu.Items.Add(Idioma.T("Salir de ChosToken", "Quit ChosToken"), null, (s, e) => { exiting = true; Close(); });
         tray.Icon = Icon;
         tray.Text = "ChosToken";
         tray.ContextMenuStrip = menu;
@@ -148,7 +148,7 @@ sealed class ChosToken : Form
         releaseTimer.Stop();
         if (Visible || web == null || creatingWeb) return;
         DisposeWebView();
-        message.Text = "Abriendo ChosToken…";
+        message.Text = Idioma.T("Abriendo ChosToken…", "Opening ChosToken…");
         message.BringToFront();
     }
 
@@ -170,9 +170,9 @@ sealed class ChosToken : Form
                 var info = new JavaScriptSerializer().Deserialize<BuildInfo>(File.ReadAllText(manifest.FullName, Encoding.UTF8));
                 if (info != null && Regex.IsMatch(info.version ?? "", @"\A[0-9][A-Za-z0-9.+-]{0,23}\z")) {
                     var revision = Regex.IsMatch(info.revision ?? "", @"\A[0-9a-f]{7,64}\z")
-                        ? " · revisión " + info.revision.Substring(0, Math.Min(12, info.revision.Length)) : "";
+                        ? Idioma.T(" · revisión ", " · revision ") + info.revision.Substring(0, Math.Min(12, info.revision.Length)) : "";
                     var source = Regex.IsMatch(info.sourceHash ?? "", @"\A[0-9a-f]{64}\z")
-                        ? " · fuentes SHA-256 " + info.sourceHash.Substring(0, 12) : "";
+                        ? Idioma.T(" · fuentes SHA-256 ", " · sources SHA-256 ") + info.sourceHash.Substring(0, 12) : "";
                     if (revision.Length != 0 || source.Length != 0)
                         return "v" + info.version + revision + source;
                 }
@@ -182,9 +182,9 @@ sealed class ChosToken : Form
             using (var stream = File.OpenRead(Path.Combine(appFolder, "ai_usage.py")))
             using (var sha = SHA256.Create()) {
                 var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                return "compilación sin revisión · motor SHA-256 " + hash.Substring(0, 12);
+                return Idioma.T("compilación sin revisión · motor SHA-256 ", "build without revision · engine SHA-256 ") + hash.Substring(0, 12);
             }
-        } catch { return "compilación sin identificar"; }
+        } catch { return Idioma.T("compilación sin identificar", "unidentified build"); }
     }
 
     public sealed class BuildInfo
@@ -213,7 +213,7 @@ sealed class ChosToken : Form
             return;
         }
         // La dirección lleva una capacidad temporal: no mostrarla, copiarla ni registrarla.
-        message.Text = "No se pudo abrir el navegador predeterminado. Comprueba su configuración y vuelve a intentarlo.";
+        message.Text = Idioma.T("No se pudo abrir el navegador predeterminado. Comprueba su configuración y vuelve a intentarlo.", "Couldn't open the default browser. Check its settings and try again.");
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
@@ -263,7 +263,7 @@ sealed class ChosToken : Form
                 }
             }
         } catch {
-            MessageBox.Show("No se pudo cambiar el inicio automático en Windows.", "ChosToken");
+            MessageBox.Show(Idioma.T("No se pudo cambiar el inicio automático en Windows.", "Couldn't change starting with Windows."), "ChosToken");
         }
     }
 
@@ -406,7 +406,7 @@ sealed class ChosToken : Form
     {
         if (exiting || !ReferenceEquals(address, url)) return;
         browser = true;
-        message.Text = "El panel integrado no está disponible. Puedes abrirlo en el navegador.";
+        message.Text = Idioma.T("El panel integrado no está disponible. Puedes abrirlo en el navegador.", "The built-in panel isn't available. You can open it in your browser.");
         openBrowser.Visible = true;
         message.BringToFront();
         openBrowser.BringToFront();
@@ -432,7 +432,7 @@ sealed class ChosToken : Form
                     UseBrowserFallback(url, false);
                 } else {
                     lastWebRecovery = now;
-                    message.Text = "Recuperando el panel integrado.";
+                    message.Text = Idioma.T("Recuperando el panel integrado.", "Recovering the built-in panel.");
                     message.BringToFront();
                     Forget(Display(url, false));
                 }
@@ -526,8 +526,9 @@ sealed class ChosToken : Form
     {
         if (!UpdateSetupIntact()) {
             try { Directory.Delete(UpdateFolder, true); } catch { }
-            MessageBox.Show(this, "El instalador descargado ha cambiado desde que se comprobó y se ha borrado. " +
-                "Busca la actualización otra vez desde el panel.", "ChosToken");
+            MessageBox.Show(this, Idioma.T(
+                "El instalador descargado ha cambiado desde que se comprobó y se ha borrado. Busca la actualización otra vez desde el panel.",
+                "The downloaded installer changed after verification and was deleted. Check for the update again from the panel."), "ChosToken");
             return false;
         }
         var info = new ProcessStartInfo(UpdateSetup, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP-") {
@@ -542,7 +543,7 @@ sealed class ChosToken : Form
         } catch (Exception ex) {
             LogErrorLine("Error al abrir el instalador: " + ex.GetType().Name);
         }
-        MessageBox.Show(this, "No se pudo abrir el instalador de la actualización. Búscala otra vez desde el panel.", "ChosToken");
+        MessageBox.Show(this, Idioma.T("No se pudo abrir el instalador de la actualización. Búscala otra vez desde el panel.", "Couldn't open the update installer. Check again from the panel."), "ChosToken");
         return false;
     }
 
@@ -571,7 +572,7 @@ sealed class ChosToken : Form
     {
         if (exiting) return;
         if (!UpdateReady()) {
-            MessageBox.Show(this, "No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "ChosToken");
+            MessageBox.Show(this, Idioma.T("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "No new version has been downloaded. Check again from the panel."), "ChosToken");
             return;
         }
         if (File.Exists(UpdateSetup)) {
@@ -582,8 +583,8 @@ sealed class ChosToken : Form
         }
         var target = folder.TrimEnd('\\');
         if (!CanWrite(target)) {
-            MessageBox.Show(this, "No tienes permiso para cambiar los archivos de ChosToken en " + target +
-                ". Mueve la carpeta a una ubicación tuya (por ejemplo, Documentos) y vuelve a intentarlo.", "ChosToken");
+            MessageBox.Show(this, Idioma.T("No tienes permiso para cambiar los archivos de ChosToken en ", "You don't have permission to change ChosToken's files in ") + target +
+                Idioma.T(". Mueve la carpeta a una ubicación tuya (por ejemplo, Documentos) y vuelve a intentarlo.", ". Move the folder somewhere of yours (for example, Documents) and try again."), "ChosToken");
             return;
         }
         try {
@@ -596,7 +597,7 @@ sealed class ChosToken : Form
             using (Process.Start(info)) { }
         } catch (Exception ex) {
             LogErrorLine("Error al iniciar el instalador: " + ex.GetType().Name);
-            MessageBox.Show(this, "No se pudo iniciar el instalador de la actualización.", "ChosToken");
+            MessageBox.Show(this, Idioma.T("No se pudo iniciar el instalador de la actualización.", "Couldn't start the update installer."), "ChosToken");
             return;
         }
         exiting = true;
@@ -627,8 +628,8 @@ sealed class ChosToken : Form
             DisposeWebView();
             await Task.Run(() => StopChild(child, 1500));
             if (exiting || IsDisposed) return;
-            tray.Text = "ChosToken · Reconectando";
-            message.Text = "Motor desconectado. Volviendo a intentarlo…";
+            tray.Text = Idioma.T("ChosToken · Reconectando", "ChosToken · Reconnecting");
+            message.Text = Idioma.T("Motor desconectado. Volviendo a intentarlo…", "Engine disconnected. Retrying…");
             message.BringToFront();
             await Task.Delay(Math.Min(30000, 1000 << Math.Min(++failures, 5)));
             if (!exiting && !IsDisposed) StartEngine();
@@ -660,8 +661,8 @@ sealed class ChosToken : Form
                             foreach (var row in rows)
                                 if (!row.offline && !row.stale && (lowest == null || row.remaining < lowest.remaining)) lowest = row;
                         }
-                        string text = "ChosToken · " + (lowest == null ? "Sin cuotas actuales" :
-                            lowest.remaining.ToString("0.#") + "% disponible · " + lowest.name);
+                        string text = "ChosToken · " + (lowest == null ? Idioma.T("Sin cuotas actuales", "No current quotas") :
+                            lowest.remaining.ToString("0.#") + Idioma.T("% disponible · ", "% left · ") + lowest.name);
                         string label = text.Substring(0, Math.Min(63, text.Length));
                         if (tray.Text != label) tray.Text = label;
                     }
@@ -806,6 +807,16 @@ sealed class ChosToken : Form
     }
 }
 
+// Idioma de la ventana, del menú de la bandeja y de los avisos: español si Windows está en español, si no inglés.
+// El panel elige el suyo con el mismo criterio (navigator.language de WebView2 sigue el idioma de Windows).
+static class Idioma
+{
+    internal static readonly bool Spanish =
+        System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "es";
+
+    internal static string T(string spanish, string english) { return Spanish ? spanish : english; }
+}
+
 static class Inicio
 {
     [STAThread]
@@ -862,8 +873,8 @@ static class Actualizador
                     else File.Delete(destination);
                 } catch { }
             }
-            MessageBox.Show("No se pudo instalar la actualización (" + ex.GetType().Name +
-                "). Se mantiene la versión anterior.", "ChosToken");
+            MessageBox.Show(Idioma.T("No se pudo instalar la actualización (", "Couldn't install the update (") + ex.GetType().Name +
+                Idioma.T("). Se mantiene la versión anterior.", "). The previous version is kept."), "ChosToken");
         }
         try {
             using (Process.Start(new ProcessStartInfo(Path.Combine(target, "ChosToken.exe")) {

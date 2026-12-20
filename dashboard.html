@@ -507,6 +507,7 @@
   .pf-avatar .icon { width: 34px; height: 34px; }
   .pf-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .pf-avatar::after { content: "Cambiar"; position: absolute; inset: auto 0 0; padding: 4px 0 9px; font-size: 11px; font-weight: 600; background: #000a; opacity: 0; }
+  html:lang(en) .pf-avatar::after { content: "Change"; }
   .pf-avatar:hover::after, .pf-avatar:focus-visible::after { opacity: 1; }
   .pf-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .pf-title, .pf-level { gap: 5px 12px; flex-wrap: wrap; }
@@ -1135,6 +1136,384 @@ if (document.documentElement.classList.contains("mac-window")) {
     window.webkit?.messageHandlers?.chostoken?.postMessage("doble-clic-barra");
   });
 }
+// ---- Idioma. El panel se escribe en español; si el sistema no está en español, se muestra en inglés.
+// La app (WebView2 en Windows, WebKit en Mac) da a navigator.language el idioma del sistema.
+// «?lang=en» o «?lang=es» lo fuerzan (para probar). Las traducciones están en EN_TEXT y EN_PATTERNS.
+const LANG = (() => {
+  const forced = new URLSearchParams(location.search).get("lang");
+  if (forced === "es" || forced === "en") return forced;
+  return /^es\b/i.test(navigator.language || "") ? "es" : "en";
+})();
+const LOCALE = LANG === "es" ? "es-ES" : "en-US";
+const pickLanguage = (es, en) => LANG === "es" ? es : en;
+document.documentElement.lang = LANG;
+// Textos completos (ya sin espacios a los lados) → inglés.
+const EN_TEXT = new Map(Object.entries({
+  "Saltar al contenido": "Skip to content", "Resumen": "Overview", "Proyectos": "Projects", "Cuentas": "Accounts",
+  "Mi perfil": "My profile", "Sin datos": "No data", "Actualizar": "Refresh", "Actualizar datos": "Refresh data",
+  "Cargando datos de uso…": "Loading usage data…", "Límites de uso": "Usage limits", "Ritmo uniforme": "Even pace",
+  "Añadir cuenta": "Add account", "Tu primera cuenta": "Your first account",
+  "ChosToken detecta las sesiones de este equipo. Inicia sesión en tu herramienta habitual o añade un perfil independiente.":
+    "ChosToken detects the sessions on this computer. Sign in to your usual tool or add a separate profile.",
+  "Conectar una cuenta": "Connect an account", "Consumo de tokens": "Token usage", "7 días": "7 days",
+  "30 días": "30 days", "90 días": "90 days", "Todo": "All", "en API": "in API", "Ver datos diarios en tabla": "Show daily data as a table",
+  "Fecha": "Date", "Tokens": "Tokens", "Valor API": "API value", "Electricidad estimada": "Estimated electricity",
+  "Agua total estimada": "Estimated total water", "Actividad de hoy": "Today's activity", "Huella ambiental": "Environmental footprint",
+  "Últimos 30 días": "Last 30 days", "Agua total": "Total water", "Solo refrigeración": "Cooling only", "Todas": "All",
+  "Más tokens en 30 días": "Most tokens in 30 days", "Más tokens hoy": "Most tokens today", "Mayor valor de API": "Highest API value",
+  "Nombre (A–Z)": "Name (A–Z)", "Proyecto": "Project", "Hoy": "Today", "Herramientas": "Tools",
+  "Tus perfiles se detectan en este equipo. Selecciona uno para ver cómo usarlo desde la terminal.":
+    "Your profiles are detected on this computer. Select one to see how to use it from the terminal.",
+  "Historial por cuenta": "History by account",
+  "Claude Code y Codex · Los totales incluyen las sesiones guardadas en este dispositivo.":
+    "Claude Code and Codex · Totals include the sessions saved on this device.",
+  "Sin actividad registrada en Antigravity.": "No activity recorded in Antigravity.", "Modelos de Google": "Google models",
+  "Modelo": "Model", "Histórico": "All time", "Último uso": "Last used", "Histórico por mes": "History by month",
+  "Editar perfil": "Edit profile", "Exportar": "Export", "imagen": "image", "Aún no hay actividad": "No activity yet",
+  "Cuando uses Claude Code, Codex, Antigravity o Gemini CLI, aquí verás tu consumo y tus estadísticas.":
+    "When you use Claude Code, Codex, Antigravity or Gemini CLI, your usage and stats will show up here.",
+  "Tokens del periodo": "Tokens in period", "Valor a precio de API": "Value at API prices", "Rendimiento del plan": "Plan performance",
+  "Ajustar planes": "Adjust plans", "Ver detalles": "View details", "Consumo": "Usage", "Actividad": "Activity",
+  "y herramientas": "and tools", "Modelos": "Models", "Tu IA trabajando": "Your AI at work", "Más tokens": "Most tokens",
+  "Mayor valor API": "Highest API value", "Nombre": "Name", "Herramientas y MCP": "Tools and MCP", "Uso de tokens": "Token usage",
+  "Diario": "Daily", "Semanal": "Weekly", "Acumulado": "Cumulative", "Tabla diaria": "Daily table", "Mensajes": "Messages",
+  "Desglose de tokens": "Token breakdown", "Con caché leída": "With cache reads", "Sin caché leída": "Without cache reads",
+  "Reloj de 24 horas": "24-hour clock", "Valor de API por millón de tokens de salida": "API value per million output tokens",
+  "Salida": "Output", "Caché": "Cache", "Por 1M de salida": "Per 1M output", "Huella estimada": "Estimated footprint",
+  "Los importes estiman el valor de los tokens a precio de API.": "Amounts estimate the value of the tokens at API prices.",
+  "Buscar actualizaciones": "Check for updates", "· versión nueva lista": "· new version ready",
+  "Crea un perfil independiente sin cerrar tu sesión principal. Necesitas la herramienta instalada. La identificación se hace en su ventana oficial.":
+    "Create a separate profile without signing out of your main session. You need the tool installed. Sign-in happens in its official window.",
+  "Herramienta": "Tool", "Nombre del perfil": "Profile name",
+  "Usa letras sin acentos, números, guiones o guiones bajos. No introduzcas correos ni claves.":
+    "Use letters without accents, numbers, hyphens or underscores. Don't enter emails or passwords.",
+  "1 · Abrir terminal": "1 · Open terminal", "2 · Comprobar": "2 · Check", "Descartar pendiente": "Discard pending",
+  "Desvincular perfil": "Unlink profile", "Configurar desde la terminal": "Set up from the terminal",
+  "Usar este perfil en PowerShell": "Use this profile in PowerShell", "Configurar desde PowerShell": "Set up from PowerShell",
+  "Usar este perfil en la terminal": "Use this profile in the terminal",
+  "Copiar comando": "Copy command", "Niveles del perfil": "Profile levels",
+  "El nivel usa todo el historial de las herramientas y cuentas seleccionadas, sea cual sea el periodo del gráfico.":
+    "Your level uses the full history of the selected tools and accounts, whatever the chart period.",
+  "Tu perfil se guarda en este equipo. La imagen exportada incluye tu nombre, alias, foto y datos del plan.":
+    "Your profile is saved on this computer. The exported image includes your name, alias, photo and plan details.",
+  "Cambiar foto": "Change photo", "Quitar foto": "Remove photo", "Alias (opcional)": "Alias (optional)", "Tus planes": "Your plans",
+  "Ajusta el precio mensual de cada cuenta. Los precios de lista están en dólares y sin impuestos.":
+    "Set the monthly price of each account. List prices are in dollars, before tax.",
+  "Aún no hay cuentas con actividad.": "No accounts with activity yet.", "Cancelar": "Cancel", "Guardar cambios": "Save changes",
+  "Tarjetas ocultas": "Hidden cards", "Estas cuentas siguen conectadas, pero no se muestran en Resumen.":
+    "These accounts are still connected, but they aren't shown in Overview.", "Mostrar todas": "Show all",
+  "Cómo leer los límites": "How to read the limits",
+  "Los anillos muestran el porcentaje disponible. El exterior corresponde a la primera fila y el interior a la segunda. El reloj indica cuánto falta para el reinicio.":
+    "The rings show the percentage left. The outer one is the first row and the inner one the second. The clock shows how long until the reset.",
+  "La marca roja indica cuánto te quedaría si repartieras el consumo de manera uniforme. En cuotas semanales y mensuales toma como referencia el final del día.":
+    "The red mark shows how much you'd have left if you spread your usage evenly. For weekly and monthly quotas it uses the end of the day as reference.",
+  "La tarjeta Gemini cuenta tus creaciones en la app de Gemini del Mac durante los últimos 30 días. No indica la cuota disponible.":
+    "The Gemini card counts your creations in the Gemini Mac app over the last 30 days. It doesn't show the quota left.",
+  "Valor estimado de API": "Estimated API value",
+  "Es lo que costaría pagar por los tokens registrados en este equipo. Si usas una suscripción, este importe no es un cargo adicional.":
+    "It's what the tokens recorded on this computer would cost. If you use a subscription, this amount isn't an extra charge.",
+  "Actualizaciones": "Updates", "Más tarde": "Later", "Ver en GitHub": "View on GitHub",
+  "Consumo eléctrico y de agua estimado": "Estimated electricity and water use",
+  "Estimación calculada sobre el desglose real de tokens de este equipo:": "Estimate based on the real token breakdown on this computer:",
+  "entrada sin caché (1×)": "uncached input (1×)", "lectura de caché KV (0,1×)": "KV cache read (0.1×)",
+  "escritura en caché (1,25×)": "cache write (1.25×)", "salida o razonamiento (5×)": "output or reasoning (5×)",
+  ", ajustada con el PUE y el WUE de cada proveedor.": ", adjusted with each provider's PUE and WUE.",
+  "suma la refrigeración directa del centro de datos y el agua evaporada al generar la electricidad en la red.":
+    "adds the data center's direct cooling and the water evaporated to generate grid electricity.",
+  "muestra únicamente el agua directa": "shows only the direct", "in situ": "on-site water",
+  "Modelo / familia": "Model / family", "Entrada / 1M": "Input / 1M", "Salida / 1M": "Output / 1M", "Caché / 1M": "Cache / 1M",
+  "Agua / kWh": "Water / kWh",
+  "Fuentes (2025–2026): Google Cloud (Elsworth et al., arXiv:2508.15734), OpenAI (Chun et al., dic. 2026), Jegham et al. («How Hungry is AI?», arXiv:2505.09598), Epoch AI, Microsoft FY25 y AWS 2026. Son estimaciones orientativas, no telemetría facturada.":
+    "Sources (2025–2026): Google Cloud (Elsworth et al., arXiv:2508.15734), OpenAI (Chun et al., Dec. 2026), Jegham et al. (“How Hungry is AI?”, arXiv:2505.09598), Epoch AI, Microsoft FY25 and AWS 2026. These are rough estimates, not billed telemetry.",
+  "Secciones": "Sections", "Moneda": "Currency", "Euros": "Euros", "Dólares": "Dollars", "Ventana": "Window",
+  "Minimizar": "Minimize", "Maximizar": "Maximize", "Restaurar": "Restore", "Cerrar": "Close",
+  "Avisos sobre los datos": "Data notices", "Periodo del gráfico": "Chart period", "Cómo se calcula el valor de API": "How the API value is calculated",
+  "Consumo por día": "Usage by day", "Tabla de consumo diario": "Daily usage table", "Alcance del cálculo de agua": "Water calculation scope",
+  "Refrigeración del centro de datos más agua de generación eléctrica": "Data center cooling plus water from power generation",
+  "Solo refrigeración directa en el centro de datos": "Direct data center cooling only",
+  "Cómo se estima la huella ambiental": "How the environmental footprint is estimated",
+  "Filtrar proyectos por herramienta": "Filter projects by tool", "Buscar en los proyectos": "Search projects",
+  "Proyecto, modelo o herramienta…": "Project, model or tool…", "Ordenar proyectos": "Sort projects", "Tabla de proyectos": "Projects table",
+  "Tabla de modelos de Google": "Google models table", "Cambiar la foto del perfil": "Change profile photo",
+  "Ver niveles y progreso": "View levels and progress", "Copiar imagen": "Copy image", "Periodo del perfil": "Profile period",
+  "Detalles del perfil": "Profile details", "Ordenar proyectos por": "Sort projects by", "Vista del gráfico": "Chart view",
+  "Gráfico de consumo. Usa las flechas para recorrer los datos, Inicio o Fin para ir a los extremos y Escape para cerrar el detalle.":
+    "Usage chart. Use the arrow keys to move through the data, Home or End to jump to the ends and Escape to close the detail.",
+  "Tabla de actividad diaria": "Daily activity table", "Incluir la lectura de caché": "Include cache reads", "Tabla de modelos": "Models table",
+  "Consultar precios y cambio": "Check prices and exchange rate", "trabajo": "work", "Tu nombre o apodo": "Your name or nickname",
+  "sin @": "without @", "Abre ChosToken desde la aplicación.": "Open ChosToken from the app.", "Sin fecha de reinicio": "No reset date",
+  "Imágenes": "Images", "Vídeos": "Videos", "Música": "Music", "IMÁGENES": "IMAGES", "VÍDEOS": "VIDEOS",
+  "Límite alcanzado hoy": "Limit reached today", "Creaciones · sin avisos": "Creations · no warnings", "Ocultar de Resumen": "Hide from Overview",
+  "Ver las tarjetas ocultas": "Show hidden cards", "No se pudo actualizar la visibilidad de la tarjeta.": "Couldn't update the card's visibility.",
+  "Sin conectar": "Not connected", "Últimos datos": "Latest data", "Cuota diaria": "Daily quota", "Cuota disponible": "Quota available",
+  "Sin cuota disponible": "No quota available", "En pausa": "Paused", "No hay límites disponibles.": "No limits available.",
+  "restante": "left", "Semana": "Week", "Mes": "Month", "de actividad consecutiva": "of consecutive activity",
+  "sin identificar": "unidentified", "Sin identificar": "Unidentified",
+  "Sin proyectos de esta herramienta en los últimos 30 días.": "No projects for this tool in the last 30 days.",
+  "Sin proyectos en los últimos 30 días.": "No projects in the last 30 days.", "Sin coincidencias. Ajusta la búsqueda.": "No matches. Adjust your search.",
+  "Añade una cuenta secundaria sin salir de tu perfil principal.": "Add a secondary account without leaving your main profile.",
+  "Selecciona un perfil para abrirlo en su propia terminal.": "Select a profile to open it in its own terminal.",
+  "Tokens y valor de API": "Tokens and API value", "Sesiones sin cuenta registrada": "Sessions without a recorded account",
+  "Sin precio": "No price", "Sin precio confirmado": "No confirmed price", "Sin consumo eléctrico en este periodo": "No electricity use in this period",
+  "Sin consumo hídrico en este periodo": "No water use in this period", "Menos de una cucharadita (5 mL)": "Less than a teaspoon (5 mL)",
+  "Todo el historial": "All history", "Agua estimada (solo refrigeración)": "Estimated water (cooling only)",
+  "Agua total estimada (con red)": "Estimated total water (incl. grid)", "Por proveedor": "By provider", "Sin tokens en este periodo": "No tokens in this period",
+  "Agua estimada de refrigeración": "Estimated cooling water", "Agua estimada de refrigeración:": "Estimated cooling water:",
+  "Sin actividad registrada hoy.": "No activity recorded today.", "Error al mostrar la sección": "Error showing this section",
+  "Caché leída": "Cache read", "Caché escrita": "Cache write", "Entrada": "Input", "Total": "Total", "Año": "Year",
+  "Desde el principio": "Since the start", "Últimos 12 meses": "Last 12 months", "Sin desglose": "No breakdown", "Nivel élite": "Elite level",
+  "gama desconocida · sin precio publicado": "unknown tier · no published price", "Agentes a la vez": "Agents at once",
+  "Sin actividad con hora": "No timed activity", "Horas de trabajo de la IA": "AI working hours",
+  "sumando los agentes que trabajan en paralelo": "adding up agents working in parallel", "instrucciones escritas por ti": "instructions you wrote",
+  "Tokens por prompt": "Tokens per prompt", "tokens procesados por cada instrucción": "tokens processed per instruction",
+  "archivos distintos editados por los agentes": "different files edited by the agents",
+  "conversaciones resumidas por falta de contexto": "conversations summarized for lack of context", "Límites alcanzados": "Limits reached",
+  "veces que agotaste una cuota": "times you used up a quota", "Tokens por sesión": "Tokens per session", "Sin sesiones": "No sessions",
+  "Sin actividad": "No activity", "¡Estás en tu récord! Cada día suma uno más.": "You're on your record! Every day adds one more.",
+  "No hay tokens en este periodo. Prueba con otro intervalo o selecciona todas las herramientas.":
+    "No tokens in this period. Try another range or select all the tools.",
+  "Tokens por semana · lunes a domingo": "Tokens per week · Monday to Sunday", "Tokens por día": "Tokens per day", "Aún sin hitos": "No milestones yet",
+  "Ese día": "That day", "Búho nocturno: tu hora punta es de madrugada.": "Night owl: your peak hour is in the small hours.",
+  "Madrugador: quemas más tokens por la mañana.": "Early bird: you burn more tokens in the morning.",
+  "Tu fuerte es la tarde.": "Afternoons are your thing.", "Tu fuerte es la noche.": "Evenings are your thing.",
+  "Has alcanzado el nivel más alto.": "You've reached the top level.", "Filtrar por cuenta": "Filter by account",
+  "Últimos 7 días": "Last 7 days", "Últimos 90 días": "Last 90 days", "Sin lecturas de caché": "No cache reads",
+  "Estimación según las tarifas de API": "Estimate based on API rates", "Sin plan": "No plan", "Indica cuánto pagas al mes": "Enter what you pay per month",
+  "Sin incluir": "Not included", "Sin actividad en este periodo": "No activity in this period", "Datos de": "Data from", "Sin registro en": "Not recorded in",
+  "Sesión más larga": "Longest session", "Día pico": "Peak day", "Racha": "Streak", "Constancia": "Consistency", "día sin uso": "day without use",
+  "días sin uso": "days without use", "Sin llamadas a herramientas en este periodo.": "No tool calls in this period.",
+  "Servidores MCP más usados": "Most used MCP servers", "Sin llamadas a MCP en este periodo.": "No MCP calls in this period.",
+  "Mayor valor a precio de API": "Highest value at API prices", "Sin proyectos en este periodo.": "No projects in this period.",
+  "Cómo se clasifica cada modelo": "How each model is classified",
+  "Usamos la gama del nombre cuando está disponible. Si falta, usamos el precio por millón de tokens de salida. Los rápidos cuestan menos de 6 $, los equilibrados entre 6 y 20 $ y los avanzados desde 20 $.":
+    "We use the tier in the name when available. Otherwise, the price per million output tokens. Fast ones cost under $6, balanced ones between $6 and $20 and advanced ones from $20.",
+  "Más barato por token útil": "Cheapest per useful token", "Sin modelos en este periodo.": "No models in this period.",
+  "No se pudo guardar el perfil.": "Couldn't save the profile.", "No se pudo leer la imagen.": "Couldn't read the image.",
+  "Todas las herramientas": "All tools", "VALOR A PRECIO DE API": "VALUE AT API PRICES", "estimación parcial": "partial estimate",
+  "lo que habrías pagado sin suscripción": "what you'd have paid without a subscription", "RENDIMIENTO DE TU PLAN": "YOUR PLAN'S PERFORMANCE",
+  "SESIÓN MÁS LARGA": "LONGEST SESSION", "DÍA PICO": "PEAK DAY", "¡En su récord!": "On their record!", "Mezcla de tokens": "Token mix",
+  "Agua (solo refrigeración)": "Water (cooling only)", "No se pudo guardar la imagen.": "Couldn't save the image.",
+  "No se pudo exportar el perfil.": "Couldn't export the profile.", "Imagen copiada. Pégala donde quieras.": "Image copied. Paste it wherever you like.",
+  "Este navegador no deja copiar imágenes. Usa Exportar imagen.": "This browser can't copy images. Use Export image.", "Automático": "Automatic",
+  "Plan propio": "Custom plan", "Los cambios de foto se guardan al instante.": "Photo changes are saved instantly.",
+  "El alias admite letras, números, puntos, guiones y guiones bajos.": "The alias accepts letters, numbers, dots, hyphens and underscores.",
+  "Mantén al menos una cuenta activa por herramienta.": "Keep at least one active account per tool.", "la terminal": "the terminal",
+  "Usa un método de acceso disponible en tu versión de Gemini CLI. Si utilizas Antigravity, ChosToken lo detecta por separado.":
+    "Use a sign-in method available in your Gemini CLI version. If you use Antigravity, ChosToken detects it separately.",
+  "Perfil detectado. La cuota se muestra en Resumen cuando el servicio la facilita.": "Profile detected. The quota shows up in Overview when the service provides it.",
+  "Perfil pendiente sin sesión iniciada. Puedes reintentar el acceso o descartarlo.": "Pending profile without a signed-in session. You can retry the sign-in or discard it.",
+  "Empieza con una letra o un número y evita espacios y símbolos.": "Start with a letter or a number and avoid spaces and symbols.",
+  "No se pudo completar la operación.": "Couldn't complete the operation.", "Completando la operación…": "Completing the operation…",
+  "No se pudo actualizar la vista. Pulsa Actualizar.": "Couldn't refresh the view. Press Refresh.",
+  "No se pudo comprobar el perfil. Inténtalo de nuevo.": "Couldn't check the profile. Try again.",
+  "Aún no se detecta la sesión. Termina el acceso en la herramienta y vuelve a comprobar.": "The session isn't detected yet. Finish signing in to the tool and check again.",
+  "No se pudo completar la operación. Inténtalo de nuevo.": "Couldn't complete the operation. Try again.", "Confirmar desvinculación": "Confirm unlink",
+  "Se retirará de ChosToken y de Inicio. Se conservarán su carpeta, configuración y datos locales. Puedes volver a conectar el mismo perfil.":
+    "It will be removed from ChosToken and from Overview. Its folder, settings and local data are kept. You can connect the same profile again.",
+  "Copia el texto seleccionado.": "Copy the selected text.", "La sesión local ya no es válida. Abre ChosToken desde la aplicación.":
+    "The local session is no longer valid. Open ChosToken from the app.", "No se pudieron leer los datos": "Couldn't read the data",
+  "Falló la actualización. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar.": "The refresh failed. Showing the latest data available. Press Refresh again.",
+  "No se pudo actualizar. Se muestran los últimos datos disponibles. Vuelve a pulsar Actualizar.": "Couldn't refresh. Showing the latest data available. Press Refresh again.",
+  "No se pudo cargar el panel. Comprueba que ChosToken esté abierto y pulsa Actualizar.": "Couldn't load the dashboard. Make sure ChosToken is open and press Refresh.",
+  "Sin respuesta del motor.": "No response from the engine.", "Nueva versión de ChosToken": "New ChosToken version", "Buscar de nuevo": "Check again",
+  "Buscando la última versión en GitHub…": "Looking for the latest version on GitHub…", "Comprobando la descarga…": "Verifying the download…",
+  "ChosToken se cerrará unos segundos y se abrirá solo con la versión nueva. Tus datos no se tocan.":
+    "ChosToken will close for a few seconds and reopen with the new version. Your data isn't touched.",
+  "Para instalarla, abre el menú del icono de ChosToken y elige «Instalar actualización».": "To install it, open the ChosToken icon menu and choose “Install update”.",
+  "No se pudo completar la actualización.": "Couldn't complete the update.", "Pulsa el botón para comprobar si hay una versión nueva.": "Press the button to check for a new version.",
+  "Es la última versión publicada.": "This is the latest published version.", "Descargar actualización": "Download update",
+  "Reiniciar e instalar": "Restart and install", "Instalar actualización": "Install update",
+  "Estás usando el proyecto: actualízalo con git pull o descarga la versión desde GitHub.": "You're running the project: update it with git pull or download the release from GitHub.",
+  "La release no incluye el archivo para tu sistema. Descárgala desde GitHub.": "The release doesn't include the file for your system. Download it from GitHub.",
+  "No se pudo hablar con el motor de ChosToken.": "Couldn't talk to the ChosToken engine.", "Cerrando ChosToken para instalar…": "Closing ChosToken to install…",
+  "ahora": "now", "Actualizado": "Updated", "Actualizando": "Refreshing", "Actualizando…": "Refreshing…", "Sin conexión": "Offline", "parcial": "partial",
+  "(parcial)": "(partial)", "rápidos": "fast", "equilibrados": "balanced", "avanzados": "advanced", "sin datos": "no data",
+  "Pulsa para ver otra comparación": "Click to see another comparison", "Pulsa para ver otro dato": "Click to see another fact",
+  "Actualización lista para instalar": "Update ready to install", "Hay una actualización": "An update is available",
+  "Tienes la última versión": "You have the latest version", "Es la última versión.": "This is the latest version.",
+  "Datos anteriores": "Previous data", "No actualizado": "Not updated", "Histórico": "All time",
+  "un tuit": "a tweet", "la letra de una canción": "a song's lyrics", "un artículo de Wikipedia": "a Wikipedia article",
+  "un cuento de los hermanos Grimm": "a Brothers Grimm fairy tale", "un artículo científico": "a research paper",
+  "todo lo que habla una persona en un día": "everything one person says in a day", "la Constitución española": "the Spanish Constitution",
+  "el guion de una película": "a movie script", "El viejo y el mar": "The Old Man and the Sea", "una tesis doctoral": "a doctoral thesis",
+  "El Hobbit": "The Hobbit", "Cien años de soledad": "One Hundred Years of Solitude", "Don Quijote": "Don Quixote", "Guerra y paz": "War and Peace",
+  "todos los diálogos de Friends": "every line in Friends", "las obras completas de Shakespeare": "Shakespeare's complete works",
+  "En busca del tiempo perdido": "In Search of Lost Time", "los cinco libros de Canción de hielo y fuego": "the five A Song of Ice and Fire books",
+  "todos los diálogos de Los Simpson": "every line in The Simpsons", "todo lo que habla una persona en un año": "everything one person says in a year",
+  "todo lo que habla una persona en toda su vida": "everything one person says in a lifetime", "una biblioteca de 10.000 libros": "a library of 10,000 books",
+  "toda la Wikipedia en inglés": "the whole English Wikipedia",
+  "una lata de refresco": "a soda can", "una mesa": "a table", "una persona": "a person", "una jirafa": "a giraffe",
+  "un edificio de 10 plantas": "a 10-story building", "la Sagrada Familia": "the Sagrada Família", "la Torre Eiffel": "the Eiffel Tower",
+  "el Burj Khalifa": "the Burj Khalifa", "el Everest": "Mount Everest", "un avión en crucero": "an airliner at cruising altitude",
+  "la Estación Espacial Internacional": "the International Space Station",
+  "una piscina olímpica": "an Olympic swimming pool", "un campo de fútbol": "a soccer field", "la Gran Vía de Madrid": "Madrid's Gran Vía",
+  "una maratón": "a marathon", "el camino de Madrid a Toledo": "the trip from Madrid to Toledo", "el camino de Madrid a Valencia": "the trip from Madrid to Valencia",
+  "el camino de Madrid a Barcelona": "the trip from Madrid to Barcelona", "la Península de punta a punta": "the length of the Iberian Peninsula",
+  "el vuelo de Madrid a Nueva York": "the flight from Madrid to New York", "la vuelta al mundo": "a trip around the world",
+  "la distancia a la Luna": "the distance to the Moon",
+  // Mensajes fijos que llegan del motor
+  "Antigravity: El uso de Claude y GPT en Antigravity se indica aparte para no sumar duplicados sin verificar.":
+    "Antigravity: Claude and GPT usage in Antigravity is shown separately to avoid counting unverified duplicates.",
+  "Abre «gemini» en la terminal e inicia sesión con Google": "Open “gemini” in the terminal and sign in with Google",
+  "Sesión caducada: abre Claude Code": "Session expired: open Claude Code", "Tu cuenta no permite consultar límites": "Your account doesn't allow checking limits",
+  "Instala Antigravity CLI para ver límites": "Install Antigravity CLI to see limits", "Actualiza Antigravity CLI: agy update": "Update Antigravity CLI: agy update",
+  "Inicia sesión en Antigravity CLI": "Sign in to Antigravity CLI",
+  "Media estimada:": "Estimated average:", "por 1M de tokens": "per 1M tokens", "Aciertos de caché": "Cache hit rate",
+  "Ratio de salida": "Output ratio", "lun": "Mon", "mar": "Tue", "mié": "Wed", "jue": "Thu", "vie": "Fri", "sáb": "Sat", "dom": "Sun",
+  "toda la saga de Harry Potter": "the whole Harry Potter series", "El Señor de los Anillos": "The Lord of the Rings",
+  "El principito": "The Little Prince", "la Biblia": "the Bible", "densas": "dense", "ligeras": "light", "equilibradas": "balanced",
+}));
+// Frases con números o nombres: [expresión, reemplazo]. Se prueban en orden tras el texto exacto.
+const EN_SLOT = text => EN_TEXT.get(text) || text;
+const EN_PATTERNS = [
+  [/^(\d[\d.,]*) día$/, "$1 day"], [/^(\d[\d.,]*) días$/, "$1 days"],
+  [/^hace (\d+) (min|h|d)$/, "$1 $2 ago"],
+  [/^(.+): a este ritmo se agota en ~(.+)$/, (m, s, t) => `${EN_SLOT(s)}: at this pace it runs out in ~${t}`],
+  [/^A este ritmo se agota en ~(.+)$/, "At this pace it runs out in ~$1"],
+  [/^(.+): llegarás al reinicio con ~(\d+) % libre$/, (m, s, n) => `${EN_SLOT(s)}: you'll reach the reset with ~${n}% left`],
+  [/^Llegarás al reinicio con ~(\d+) % libre$/, "You'll reach the reset with ~$1% left"],
+  [/^Según tu ritmo reciente: (.+) % por hora$/, "Based on your recent pace: $1% per hour"],
+  [/^Ocultar (.+) de Resumen$/, "Hide $1 from Overview"],
+  [/^Plan de (.+)$/, "$1 plan"], [/^Precio al mes de (.+)$/, "Monthly price for $1"], [/^Revisa el precio de (.+)\.$/, "Check the price for $1."],
+  [/^Plan (.+)$/, "$1 plan"],
+  [/^(.+) · cuenta ([\w-]+)$/, "$1 · account $2"], [/^cuenta ([\w-]+)$/, "account $1"],
+  [/^Desde (.+) · Último uso (.+)$/, "Since $1 · Last used $2"],
+  [/^(\d+) de (\d+) proyectos con más uso · Últimos 30 días$/, "$1 of $2 most used projects · Last 30 days"],
+  [/^(.+) tokens sin fecha; no se atribuyen a ningún periodo\.$/, "$1 tokens without a date; not assigned to any period."],
+  [/^(.+) tokens de otras familias excluidos de estos totales\.$/, "$1 tokens from other families excluded from these totals."],
+  [/^(.+) tokens sin precio en 30 días\.$/, "$1 tokens without a price in 30 days."],
+  [/^Se excluyen del valor (.+) tokens sin precio conocido en los últimos 30 días\.$/, "$1 tokens with no known price in the last 30 days are excluded from the value."],
+  [/^Precios de LiteLLM \((.+)\) · 1 \$ = (.+) € \((.+)\)\.$/, (m, d, r, f) => `LiteLLM prices (${d === "sin fecha" ? "no date" : d}) · $1 = €${r} (${f === "copia guardada" ? "saved copy" : f}).`],
+  [/^Últimos (\d+) días$/, "Last $1 days"], [/^los últimos (\d+) días$/, "the last $1 days"], [/^todo el historial$/, "all history"],
+  [/^Sin tokens en (.+)$/, (m, p) => "No tokens in " + (EN_TEXT.get(p) || p.replace(/^los últimos (\d+) días$/, "the last $1 days").replace("todo el historial", "all history"))],
+  [/^la semana anterior$/, "the previous week"], [/^los (\d+) días anteriores$/, "the previous $1 days"],
+  [/^el mismo tramo del año anterior$/, "the same stretch last year"],
+  [/^≈ (.+) cargas de móvil \(15 Wh\)$/, "≈ $1 phone charges (15 Wh)"], [/^≈ (.+) min de bombilla LED \(10 W\)$/, "≈ $1 min of an LED bulb (10 W)"],
+  [/^≈ (.+) bañeras llenas \(150 L\)$/, "≈ $1 full bathtubs (150 L)"], [/^≈ (.+) botellas de 1 L$/, "≈ $1 1-liter bottles"],
+  [/^≈ (.+) vasos de agua \(250 mL\)$/, "≈ $1 glasses of water (250 mL)"],
+  [/^Hoy: (.+)$/, "Today: $1"], [/^Media estimada: (.+)$/, "Estimated average: $1"],
+  [/^(.+) por día activo$/, "$1 per active day"], [/^(.+) por prompt$/, "$1 per prompt"],
+  [/^sin actividad en (.+)$/, "no activity in $1"], [/^Sin actividad en (.+)\.$/, "No activity in $1."],
+  [/^Consumo similar al de (.+)$/, "Usage similar to $1"], [/^(.+)× más que (.+)$/, "$1× more than $2"],
+  [/^(.+) % (más|menos)$/, (m, n, w) => `${n}% ${w === "más" ? "more" : "less"}`],
+  [/^(.+) de valor sin pagar nada$/, "$1 of value without paying anything"],
+  [/^(.+) del consumo delegado$/, "$1 of usage delegated"], [/^(.+) tokens de subagentes$/, "$1 subagent tokens"],
+  [/^última vez: (.+)$/, "last time: $1"], [/^última: (.+)$/, "last: $1"], [/^Sin datos de (.+)\.?$/, "No data from $1"],
+  [/^(.+) sin contar caché$/, "$1 excluding cache"], [/^(.+) mensajes de media ·$/, "$1 messages on average ·"],
+  [/^(.+) · de principio a fin (.+)$/, "$1 · start to finish $2"], [/^Dominó (.+) \((.+) %\)$/, "Dominated by $1 ($2%)"],
+  [/^Te falta 1 día para batir tu récord$/, "1 day to go to beat your record"], [/^Te faltan (\d+) días para batir tu récord$/, "$1 days to go to beat your record"],
+  [/^El (.+) % de tus tokens se gastan entre las 0 y las 6 h\.$/, "$1% of your tokens are spent between midnight and 6 a.m."],
+  [/^Te faltan (.+) tokens para llegar a (.+)\.$/, "$1 tokens to go to reach $2."],
+  [/^(\d+) de (\d+) días con actividad$/, "$1 of $2 days with activity"], [/^(\d+) de (\d+) días$/, "$1 of $2 days"],
+  [/^Ahorro por caché( \(parcial\))? · (.+)$/, (m, p, v) => `Cache savings${p ? " (partial)" : ""} · ${v}`], [/^Ahorro por caché( \(parcial\))?$/, (m, p) => "Cache savings" + (p ? " (partial)" : "")],
+  [/^Estimación parcial · (.+) tokens sin tarifa$/, "Partial estimate · $1 tokens without a rate"],
+  [/^Valor de API por cada (euro|dólar) de suscripción( \(parcial\))?$/, (m, c, p) => `API value per ${c === "euro" ? "euro" : "dollar"} of subscription${p ? " (partial)" : ""}`],
+  [/^Ver los (.+) (.+)$/, "View all $1"],
+  [/^· la caché te ahorró (.+)$/, "· the cache saved you $1"], [/^Récord: (\d+) días$/, "Record: $1 days"],
+  [/^Faltan (\d+) para batirlo$/, "$1 to go to beat it"], [/^(.+) límites alcanzados$/, "$1 limits reached"],
+  [/^el más caro: (.+)$/, "the most expensive: $1"],
+  [/^Generado con ChosToken · (.+) · datos locales; valor de API y huella estimados$/, "Made with ChosToken · $1 · local data; API value and footprint are estimates"],
+  [/^Descargando (.+)… (.+) de (.+)$/, "Downloading $1… $2 of $3"], [/^La versión (.+) está descargada y comprobada\.$/, "Version $1 is downloaded and verified."],
+  [/^Hay una versión nueva: (.+)$/, "A new version is available: $1"],
+  [/^Racha actual (\d+) de un récord de (\d+) días$/, "Current streak $1 of a $2-day record"], [/^(\d+) de (\d+) días activos$/, "$1 of $2 active days"],
+  [/^Total sin caché leída$/, "Total without cache reads"],
+  [/^Valor estimado de API · (.+)$/, "Estimated API value · $1"], [/^Mes con más uso · (.+)$/, "Busiest month · $1"],
+  [/^Modelo más usado · (.+)$/, "Most used model · $1"], [/^hoy (.+) · 30 días (.+)$/, "today $1 · 30 days $2"],
+  [/^Sin incluir (.+) · valor incluido (.+)$/, "Not including $1 · value included $2"],
+  [/^(.+) · plan en el periodo ≈ (.+) · valor (.+)$/, "$1 · plan in period ≈ $2 · value $3"],
+  [/^el (.+) a las (\d\d:\d\d)$/, "on $1 at $2"],
+  [/^Datos del (.+)$/, "Data from $1"], [/^Año (\d+)$/, "Year $1"], [/^Sin incluir (.+)$/, "Not including $1"],
+  [/^Incluye ahorro del (.+) % en lectura de caché KV$/, "Includes $1% savings on KV cache reads"],
+  [/^Ahorro por caché( \(parcial\))? ·$/, (m, p) => `Cache savings${p ? " (partial)" : ""} ·`],
+  [/^(.+) \(parcial\)$/, "$1 (partial)"], [/^· (.+)$/, "· $1"],
+  [/^(.+) mensajes de media · (.+)$/, "$1 messages on average · $2"],
+  [/^Tu entrada y tu salida equivalen a ~(.+)× (.+) \(aprox\.\)\.$/, "Your input and output add up to ~$1× $2 (approx.)."],
+  [/^Actividad de tokens\. (.+): (.+) tokens en (\d+) días activos\.$/, "Token activity. $1: $2 tokens over $3 active days."],
+  [/^Tokens por hora del día; la hora punta es a las (.+)$/, "Tokens per hour of the day; the peak hour is $1"],
+  [/^Tokens por hora del día$/, "Tokens per hour of the day"],
+  [/^Chats sin carpeta \(app de Claude\)(.*)$/, "Chats without a folder (Claude app)$1"],
+  [/^Disponible: (.+)$/, "Available: $1"], [/^Tienes (.+)\.$/, "You have $1."],
+];
+// Una frase con partes variables: los trozos capturados (nombres de cuenta, periodos…) también se traducen.
+function enPattern(text, pattern, replacement) {
+  if (typeof replacement === "function") return text.replace(pattern, replacement);
+  return text.replace(pattern, (...args) => {
+    const groups = args.slice(1, -2);
+    return replacement.replace(/\$(\d)/g, (m, n) => {
+      const part = groups[n - 1];
+      return part === undefined ? "" : /^[\d.,\s%:≈~<>–-]*$/.test(part) ? part : tr(part);
+    });
+  });
+}
+function enText(text, depth = 0) {
+  const exact = EN_TEXT.get(text);
+  if (exact !== undefined) return exact;
+  if (depth > 3) return null;
+  for (const [pattern, replacement] of EN_PATTERNS) if (pattern.test(text)) return enPattern(text, pattern, replacement);
+  // Varias frases en el mismo texto: se traduce cada una por separado.
+  // Sin «lookbehind» en la expresión: Safari 15 (macOS 12) no lo entiende y no cargaría el panel.
+  const sentences = [];
+  for (const piece of text.split(/\s+(?=[A-ZÁÉÍÓÚ¡¿])/)) {
+    if (sentences.length && !/[.!?]$/.test(sentences[sentences.length - 1])) sentences[sentences.length - 1] += " " + piece;
+    else sentences.push(piece);
+  }
+  if (sentences.length > 1) {
+    const parts = sentences.map(s => enText(s, depth + 1));
+    if (parts.some(Boolean)) return sentences.map((s, i) => parts[i] || s).join(" ");
+  }
+  // «Etiqueta: valor», con la etiqueta en el diccionario.
+  const label = /^([^:]{2,40}): (.+)$/.exec(text);
+  if (label && EN_TEXT.has(label[1])) return EN_TEXT.get(label[1]) + ": " + label[2];
+  return null;
+}
+// Traduce un texto suelto (lo usa, por ejemplo, la imagen exportable, que no está en la página).
+function tr(text) {
+  if (LANG === "es" || typeof text !== "string") return text;
+  const core = text.trim();
+  const en = core && enText(core);
+  return en ? text.replace(core, () => en) : text;
+}
+const TRANSLATED_ATTRS = ["aria-label", "aria-valuetext", "title", "placeholder", "alt", "data-label"];
+const NO_TRANSLATE = "script, style, #updateNotes, [data-no-translate]";
+function translateElement(el) {
+  if (el.closest(NO_TRANSLATE)) return;
+  for (const name of TRANSLATED_ATTRS) {
+    const value = el.getAttribute(name);
+    if (value) { const en = tr(value); if (en !== value) el.setAttribute(name, en); }
+  }
+}
+function translateTree(root) {
+  const parent = root.nodeType === Node.TEXT_NODE ? root.parentElement : root;
+  if (parent?.closest?.(NO_TRANSLATE)) return;
+  if (root.nodeType === Node.TEXT_NODE) {
+    const en = tr(root.data);
+    if (en !== root.data) root.data = en;
+    return;
+  }
+  if (root.nodeType !== Node.ELEMENT_NODE || root.closest?.("script, style")) return;
+  translateElement(root);
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: node => node.nodeType === Node.ELEMENT_NODE && node.matches(NO_TRANSLATE)
+      ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
+  });
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const en = tr(node.data);
+      if (en !== node.data) node.data = en;
+    } else if (node.tagName !== "SCRIPT" && node.tagName !== "STYLE") translateElement(node);
+  }
+}
+if (LANG === "en") {
+  // Lo que se pinta después (tarjetas, gráficos, diálogos) se traduce al entrar en la página.
+  translateTree(document.body);
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "attributes") translateElement(record.target);
+      else if (record.type === "characterData") translateTree(record.target);
+      else for (const node of record.addedNodes) translateTree(node);
+    }
+  }).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: TRANSLATED_ATTRS});
+}
 const byId = id => document.getElementById(id);
 const CAP_STORAGE_KEY = "chostoken.localAccess";
 const CAP_PATTERN = /^[a-f0-9]{64}$/;
@@ -1303,7 +1682,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;",
 function keyRow(w, i, color) {
   const rem = remainingOf(w);
   const label = SLOT[slotOf(w)] || w.slotLabel || w.label;
-  const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString("es-ES") : "Sin fecha de reinicio";
+  const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString(LOCALE) : "Sin fecha de reinicio";
   return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
     <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
     <span class="reset" title="${esc(time)}">${icon("clock")}<span data-reset-at="${esc(w.resetsAt || "")}">${compactReset(w)}</span></span>`;
@@ -1497,7 +1876,7 @@ function renderStreak() {
 }
 
 const GROUP_COLORS = { "Gemini (Antigravity)": COLORS.gemini };  // de Antigravity solo se cuentan modelos de Google
-const shortDateFormat = new Intl.DateTimeFormat("es", {day: "numeric", month: "short", year: "2-digit"});
+const shortDateFormat = new Intl.DateTimeFormat(LOCALE, {day: "numeric", month: "short", year: "2-digit"});
 const shortDate = d => {
   const date = d && new Date(d + "T12:00:00");
   return date && Number.isFinite(date.getTime()) ? shortDateFormat.format(date) : "—";
@@ -1523,11 +1902,11 @@ function renderProjects() {
   const all = data.projects || [];
   const projects = projectTool ? data.projectsByTool?.[projectTool] ??
     all.filter(p => p.tools.some(t => t.tool.toLowerCase().startsWith(projectTool))) : all;
-  const query = byId("query").value.trim().toLocaleLowerCase("es");
+  const query = byId("query").value.trim().toLocaleLowerCase(LOCALE);
   const sort = byId("sort").value;
   const list = projects.filter(p => [p.name, ...p.models, ...p.tools.map(t => t.tool)]
-    .some(value => value.toLocaleLowerCase("es").includes(query)));
-  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") :
+    .some(value => value.toLocaleLowerCase(LOCALE).includes(query)));
+  list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, LOCALE) :
     ((b[sort] ?? -Infinity) - (a[sort] ?? -Infinity)) || b.tokens - a.tokens);
   byId("projectCount").textContent = !projects.length ?
     (projectTool ? "Sin proyectos de esta herramienta en los últimos 30 días." : "Sin proyectos en los últimos 30 días.") :
@@ -1536,7 +1915,7 @@ function renderProjects() {
   byId("projectTable").hidden = !list.length;
   const top = projects[0]?.tokens || 1;
   byId("projRows").innerHTML = list.map(p => `<tr>
-    <td class="p" title="${esc(p.path || "")}"><b>${esc(p.name)}</b><small>${esc(p.models.join(" · "))}</small>
+    <td class="p" title="${esc(p.path || "")}"><b data-no-translate>${esc(p.name)}</b><small>${esc(p.models.join(" · "))}</small>
       <div class="seg" style="width:${Math.max(3, 100 * p.tokens / top)}%">${p.tools.map(t =>
         `<div style="flex:${t.tokens};background:${toolColor(t.tool)}"></div>`).join("")}</div></td>
     <td data-label="Hoy">${p.today ? compact(p.today) : "—"}</td>
@@ -1597,7 +1976,7 @@ function renderAntigravity() {
   byId("agMonths").innerHTML = ag.months.map(m => {
     const segs = Object.entries(m.groups).map(([g, v]) =>
       `<div style="flex:${v};background:${GROUP_COLORS[g] || "#888"}"></div>`).join("");
-    const label = new Date(m.month + "-15T12:00:00").toLocaleDateString("es", { month: "short", year: "2-digit" });
+    const label = new Date(m.month + "-15T12:00:00").toLocaleDateString(LOCALE, { month: "short", year: "2-digit" });
     return `<div class="col"><span class="v">${compact(m.total)} tokens</span>
       <div class="bar" aria-hidden="true" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${label}</span>${moneySpan(m)}</div>`;
   }).join("");
@@ -1609,7 +1988,7 @@ function renderAntigravity() {
       <div class="d">hoy ${m.today} · 30 días ${m.days30}<br>última: ${shortDate(m.last)}<br>${m.models.map(x => `${esc(x.name)} (${x.count})`).join("<br>")}</div></div>`;
   };
   byId("agMedia").innerHTML = stat("IMÁGENES", media.image, "Ninguna generada") + stat("VÍDEOS", media.video, "Ninguno generado");
-  const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString("es", {month:"long",year:"numeric"}) : "";
+  const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString(LOCALE, {month:"long",year:"numeric"}) : "";
   byId("agTotal").innerHTML = `Valor estimado de API · <b>${rowCost(ag)}</b><br>` +
     (best ? `Mes con más uso · <b>${bestMonth}</b> (${compact(best.total)})<br>` : "") +
     (ag.total ? `Modelo más usado · <b>${esc(ag.models[0].name)}</b> (${Math.round(100 * ag.models[0].total / ag.total)} %)` : "");
@@ -1626,8 +2005,8 @@ function rank(p) {
 }
 
 // ---- gráfico de tokens
-const integer = new Intl.NumberFormat("es-ES", {useGrouping:"always", maximumFractionDigits:0});
-const decimal = new Intl.NumberFormat("es-ES", {maximumFractionDigits:1});
+const integer = new Intl.NumberFormat(LOCALE, {useGrouping:"always", maximumFractionDigits:0});
+const decimal = new Intl.NumberFormat(LOCALE, {maximumFractionDigits:1});
 const prices = new Map();
 function compact(v) {
   if (v >= 1e9) return integer.format(v / 1e6) + " M";
@@ -1644,7 +2023,7 @@ function money(usd) {
   const digits = v >= 100 ? 0 : v >= 1 ? 2 : v > 0 ? 3 : 0;
   const key = currency + digits;
   if (!prices.has(key)) {
-    prices.set(key, new Intl.NumberFormat(currency === "EUR" ? "es-ES" : "en-US", {
+    prices.set(key, new Intl.NumberFormat(LANG === "es" && currency === "EUR" ? "es-ES" : "en-US", {
       style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }));
   }
   return prices.get(key).format(v);
@@ -1751,7 +2130,7 @@ function smooth(points) {
 // ---- huella ambiental (Wh / kWh y mL / L)
 let waterScope = "total", waterChosen = false;
 try { if (localStorage.getItem("aiusage.waterScope") === "direct") waterScope = "direct"; } catch { /* Sin almacenamiento local. */ }
-const decimal2 = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 2 });
+const decimal2 = new Intl.NumberFormat(LOCALE, { maximumFractionDigits: 2 });
 function formatWh(wh) {
   if (wh === null || wh === undefined || !isFinite(wh)) return "—";
   if (wh >= 1000) return decimal2.format(wh / 1000) + " kWh";
@@ -1852,8 +2231,8 @@ let chart;
 let selectedDay = null;
 const plot = byId("plot");
 
-const chartDateFormat = new Intl.DateTimeFormat("es-ES");
-const chartTipFormat = new Intl.DateTimeFormat("es-ES", {weekday:"long", day:"numeric", month:"short"});
+const chartDateFormat = new Intl.DateTimeFormat(LOCALE);
+const chartTipFormat = new Intl.DateTimeFormat(LOCALE, {weekday:"long", day:"numeric", month:"short"});
 function renderChartTable() {
   const costs = data.cost || {};
   updateText(byId("graphWaterLabel"), waterScope === "direct" ? "Agua estimada de refrigeración" : "Agua total estimada");
@@ -1880,19 +2259,19 @@ function renderChart() {
   const c = chart = chartData(data.spend || {providers: [], days: []});
   byId("graphDetails").hidden = !c.peak;
   byId("total").textContent = compact(c.total);
-  byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
+  byId("total").title = c.total.toLocaleString(LOCALE) + " tokens";
   const trend = byId("trend");
   trend.hidden = !(c.previous > 0);
   if (c.previous > 0) {
     const change = (c.total - c.previous) / c.previous * 100;
     const word = period === 7 ? "la semana anterior" : `los ${period} días anteriores`;
     trend.textContent = `${change >= 0 ? "▲" : "▼"} ${integer.format(Math.abs(change))} % vs ${word}`;
-    trend.title = `${c.previous.toLocaleString("es-ES")} tokens en ${word}`;
+    trend.title = `${c.previous.toLocaleString(LOCALE)} tokens en ${word}`;
   }
   byId("legend").innerHTML = c.series.map(s => `<span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>`).join("");
   const today = c.days[c.days.length-1];
   byId("todayBig").textContent = compact(today.total);
-  byId("todayBig").title = today.total.toLocaleString("es-ES") + " tokens";
+  byId("todayBig").title = today.total.toLocaleString(LOCALE) + " tokens";
   byId("todayBar").innerHTML = c.series.map((s,i) => today.values[i] ?
     `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
   byId("todayParts").innerHTML = c.series.map((s,i) => `<div class="part">
@@ -1916,7 +2295,7 @@ function renderChart() {
   for (let n=0; n<=6; n++) {
     const i = Math.round(n * (c.n - 1) / 6);
     const date = new Date(c.days[i].key + "T12:00:00");
-    const label = n === 6 ? "Hoy" : date.toLocaleDateString("es-ES",
+    const label = n === 6 ? "Hoy" : date.toLocaleDateString(LOCALE,
       c.n > 330 ? {month:"short", year:"2-digit"} : {day:"numeric",month:"short"});
     axes += `<span class="axis x${n%2 ? " minor" : ""}" style="left:${x(i)/10}%">${label}</span>`;
   }
@@ -1945,7 +2324,7 @@ function showDay(index, visible = true) {
   const d = chart.days[i];
   const date = chartTipFormat.format(new Date(d.key + "T12:00:00"));
   const value = dayCost(data.cost || {}, d);
-  const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString("es-ES")}));
+  const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString(LOCALE)}));
   const dayImp = data.impact?.byDay?.[d.key];
   const dayWater = dayImp ? (waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
   const impactLabel = dayImp ? [
@@ -1953,13 +2332,13 @@ function showDay(index, visible = true) {
     (waterScope === "direct" ? "Agua estimada de refrigeración: " : "Agua total estimada: ") + formatWater(dayWater),
   ] : [];
   plot.setAttribute("aria-valuenow", i+1);
-  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString("es-ES") + " tokens", "Valor API: " + value,
-    ...impactLabel, ...parts.map(p => p.label + " " + p.tokens)].join(", "));
+  plot.setAttribute("aria-valuetext", [date, d.total.toLocaleString(LOCALE) + " tokens", tr("Valor API") + ": " + value,
+    ...impactLabel.map(tr), ...parts.map(p => tr(p.label) + " " + p.tokens)].join(", "));
   if (!visible) return;
   selectedDay = i;
   const tip = byId("tooltip");
   tip.hidden = byId("cursor").hidden = false;
-  tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString("es-ES")} tokens <span class="money">${value}</span></div>` +
+  tip.innerHTML = `<b>${date}</b><div>${d.total.toLocaleString(LOCALE)} tokens <span class="money">${value}</span></div>` +
     parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
     (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>Electricidad y agua estimadas</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
   const x = i * plot.clientWidth / (chart.n-1);
@@ -1991,7 +2370,7 @@ plot.addEventListener("keydown", e => {
 });
 function renderPrices(costs) {
   byId("unpriced").textContent = costs.unpricedTokens ? `${compact(costs.unpricedTokens)} tokens sin precio en 30 días.` : "";
-  byId("costNote").textContent = `Precios de LiteLLM (${costs.pricesDate || "sin fecha"}) · 1 $ = ${(costs.usdEur || .92).toLocaleString("es-ES", { maximumFractionDigits: 4 })} € (${costs.fxDate || "copia guardada"}).` +
+  byId("costNote").textContent = `Precios de LiteLLM (${costs.pricesDate || "sin fecha"}) · 1 $ = ${(costs.usdEur || .92).toLocaleString(LOCALE, { maximumFractionDigits: 4 })} € (${costs.fxDate || "copia guardada"}).` +
     (costs.unpricedTokens ? ` Se excluyen del valor ${compact(costs.unpricedTokens)} tokens sin precio conocido en los últimos 30 días.` : "");
 }
 
@@ -2086,8 +2465,8 @@ function render() {
   renderView();
   const time = new Date(data.refreshedAt);
   const stamp = byId("stamp");
-  const full = time.toLocaleString("es-ES");
-  updateText(stamp, time.toLocaleTimeString("es-ES", {hour:"2-digit", minute:"2-digit"}));
+  const full = time.toLocaleString(LOCALE);
+  updateText(stamp, time.toLocaleTimeString(LOCALE, {hour:"2-digit", minute:"2-digit"}));
   stamp.dateTime = data.refreshedAt;
   stamp.setAttribute("aria-label", "Datos del " + full);
   byId("status").title = "Datos del " + full;
@@ -2112,7 +2491,7 @@ const PF_PLANS = {
   gemini: PF_GOOGLE_PLANS,
 };
 const pfPlanPrice = ([, price, cur = "USD"]) =>
-  price.toLocaleString("es-ES", {maximumFractionDigits: 2}) + (cur === "EUR" ? " €" : " $");
+  price.toLocaleString(LOCALE, {maximumFractionDigits: 2}) + (cur === "EUR" ? " €" : " $");
 const PF_SKIP = "No contar";
 const PF_EMPTY = "#232736";
 const PF_LEVELS = [.3, .48, .66, .83, 1];
@@ -2132,15 +2511,15 @@ const PF_BOOKS = [
   ["todos los diálogos de Los Simpson", 3.6e6], ["todo lo que habla una persona en un año", 7.8e6],
   ["todo lo que habla una persona en toda su vida", 6e8], ["una biblioteca de 10.000 libros", 1.3e9],
   ["toda la Wikipedia en inglés", 6.3e9],
-];
+].map(([label, amount]) => [tr(label), amount]);
 // Alturas en metros para la pila de folios y distancias en metros para el texto en una línea.
 const PF_HEIGHTS = [["una lata de refresco", .12], ["una mesa", .75], ["una persona", 1.75], ["una jirafa", 5.5],
   ["un edificio de 10 plantas", 30], ["la Sagrada Familia", 172.5], ["la Torre Eiffel", 330], ["el Burj Khalifa", 828],
-  ["el Everest", 8849], ["un avión en crucero", 11e3], ["la Estación Espacial Internacional", 408e3]];
+  ["el Everest", 8849], ["un avión en crucero", 11e3], ["la Estación Espacial Internacional", 408e3]].map(([label, amount]) => [tr(label), amount]);
 const PF_DISTANCES = [["una piscina olímpica", 50], ["un campo de fútbol", 105], ["la Gran Vía de Madrid", 1300],
   ["una maratón", 42195], ["el camino de Madrid a Toledo", 70e3], ["el camino de Madrid a Valencia", 355e3],
   ["el camino de Madrid a Barcelona", 505e3], ["la Península de punta a punta", 1e6],
-  ["el vuelo de Madrid a Nueva York", 5.77e6], ["la vuelta al mundo", 40075e3], ["la distancia a la Luna", 384400e3]];
+  ["el vuelo de Madrid a Nueva York", 5.77e6], ["la vuelta al mundo", 40075e3], ["la distancia a la Luna", 384400e3]].map(([label, amount]) => [tr(label), amount]);
 const PF_WORDS_PER_TOKEN = .75, PF_TOKENS_PER_PAGE = 400, PF_ROTATE_MS = 12000;
 const PF_LEVEL_NAMES = [[1e10, "Diamante", "#b9f2ff"], [1e9, "Platino", "#d9dcf2"], [1e8, "Oro", "#ffd36b"],
   [1e7, "Plata", "#c8ccd8"], [0, "Bronce", "#e0a273"]];
@@ -2170,11 +2549,11 @@ function pfSave(remote = false) {
 const pfDate = key => new Date(key + "T12:00:00");
 const pfShift = (key, days) => { const d = pfDate(key); d.setDate(d.getDate() + days); return dateKey(d); };
 const pfDiff = (a, b) => Math.round((pfDate(b) - pfDate(a)) / 864e5);
-const pfDayFormat = new Intl.DateTimeFormat("es", {day: "numeric", month: "short"});
+const pfDayFormat = new Intl.DateTimeFormat(LOCALE, {day: "numeric", month: "short"});
 const pfDay = key => pfDayFormat.format(pfDate(key));
-const pfLongDay = key => pfDate(key).toLocaleDateString("es", {weekday: "long", day: "numeric", month: "long", year: "numeric"});
+const pfLongDay = key => pfDate(key).toLocaleDateString(LOCALE, {weekday: "long", day: "numeric", month: "long", year: "numeric"});
 const pfAccount = st => st.name.includes(" · ") ? st.name.split(" · ").slice(1).join(" · ") : PF_SERVICES[st.service].label;
-const pfPct = (v, digits = 0) => v > 0 && v < .1 ? "<0,1 %" : v.toLocaleString("es-ES", {maximumFractionDigits: digits}) + " %";
+const pfPct = (v, digits = 0) => v > 0 && v < .1 ? pickLanguage("<0,1 %", "<0.1%") : v.toLocaleString(LOCALE, {maximumFractionDigits: digits}) + pickLanguage(" %", "%");
 const pfRate = () => (data && data.cost && data.cost.usdEur) || 0.92;
 function pfDuration(sec) {
   if (!(sec > 0)) return "—";
@@ -2415,9 +2794,9 @@ function pfSpan(sec) {
   const h = sec / 3600, d = h / 24;
   if (h < 1) return `${integer.format(Math.max(1, sec / 60))} min`;
   if (h < 48) return `${decimal.format(h)} h`;
-  if (d < 60) return `${integer.format(d)} días`;
-  if (d < 730) return `${integer.format(d / 30.44)} meses`;
-  return `${decimal.format(d / 365.25)} años`;
+  if (d < 60) return `${integer.format(d)} ${pickLanguage("días", "days")}`;
+  if (d < 730) return `${integer.format(d / 30.44)} ${pickLanguage("meses", "months")}`;
+  return `${decimal.format(d / 365.25)} ${pickLanguage("años", "years")}`;
 }
 function pfMeters(m) {
   if (m < 1) return `${integer.format(Math.max(1, m * 100))} cm`;
@@ -2449,88 +2828,88 @@ function pfFunLines(a, {trollOnly = false, mix = pfState.mix} = {}) {
     const outPct = barTotal > 0 ? 100 * out / barTotal : 0;
     const wrPct = barTotal > 0 ? 100 * write / barTotal : 0;
     if (read > 0 && shown > 0) {
-      add("desglose", `Ocultando los ${compact(read)} de caché leída te quedan ${compact(shown)} «frescos». Es como pesarte sin ropa ni móvil: tranquiliza la conciencia, pero no engaña a nadie.`, true);
-      add("desglose", `Has barrido ${compact(read)} tokens de caché leída debajo de la alfombra para quedarte en ${compact(shown)}. Qué limpio queda todo cuando escondes la basura.`, true);
-      add("desglose", `Quitando la caché leída pasas de ${compact(total)} a ${compact(shown)}: maquillaje contable que ni un político en campaña.`, true);
-      add("desglose", `Sin caché leída son ${compact(shown)} tokens nuevos: ${pfPct(inpPct, 1)} entrada, ${pfPct(outPct, 1)} salida${write > 0 ? ` y ${pfPct(wrPct, 1)} caché escrita` : ""}.`, false);
-      add("desglose", `En esta vista sin caché leída (${compact(shown)}), la entrada manda con el ${pfPct(inpPct, 1)} de la barra que tienes delante.`, false);
+      add("desglose", pickLanguage(`Ocultando los ${compact(read)} de caché leída te quedan ${compact(shown)} «frescos». Es como pesarte sin ropa ni móvil: tranquiliza la conciencia, pero no engaña a nadie.`, `Hide the ${compact(read)} cache-read tokens and you're left with ${compact(shown)} fresh ones. It's like weighing yourself without your clothes or phone: comforting, but you're not fooling anyone.`), true);
+      add("desglose", pickLanguage(`Has barrido ${compact(read)} tokens de caché leída debajo de la alfombra para quedarte en ${compact(shown)}. Qué limpio queda todo cuando escondes la basura.`, `You've swept ${compact(read)} cache-read tokens under the rug to get down to ${compact(shown)}. Everything looks squeaky clean when you hide the trash.`), true);
+      add("desglose", pickLanguage(`Quitando la caché leída pasas de ${compact(total)} a ${compact(shown)}: maquillaje contable que ni un político en campaña.`, `Without cache reads you go from ${compact(total)} to ${compact(shown)}. That's some campaign-trail accounting.`), true);
+      add("desglose", pickLanguage(`Sin caché leída son ${compact(shown)} tokens nuevos: ${pfPct(inpPct, 1)} entrada, ${pfPct(outPct, 1)} salida${write > 0 ? ` y ${pfPct(wrPct, 1)} caché escrita` : ""}.`, `Without cache reads, that’s ${compact(shown)} fresh tokens: ${pfPct(inpPct, 1)} input, ${pfPct(outPct, 1)} output${write > 0 ? ` and ${pfPct(wrPct, 1)} cache writes` : ""}.`), false);
+      add("desglose", pickLanguage(`En esta vista sin caché leída (${compact(shown)}), la entrada manda con el ${pfPct(inpPct, 1)} de la barra que tienes delante.`, `With cache reads hidden (${compact(shown)}), input leads at ${pfPct(inpPct, 1)} of the bar.`), false);
     } else if (shown > 0) {
-      add("desglose", `Aquí no hay caché leída que esconder: los ${compact(shown)} tokens que ves son todos crudos y sin anestesia.`, true);
-      add("desglose", `Sin caché leída sigues exactamente igual (${compact(shown)}): no reciclas ni el aire que respiras.`, true);
+      add("desglose", pickLanguage(`Aquí no hay caché leída que esconder: los ${compact(shown)} tokens que ves son todos crudos y sin anestesia.`, `There are no cache reads to hide: all ${compact(shown)} tokens here are raw, no anesthetic.`), true);
+      add("desglose", pickLanguage(`Sin caché leída sigues exactamente igual (${compact(shown)}): no reciclas ni el aire que respiras.`, `Take out cache reads and nothing changes (${compact(shown)}). You don't even recycle the air you breathe.`), true);
     }
     if (write > 0 && barTotal > 0) {
       if (wrPct >= 30) {
-        add("desglose", `El ${pfPct(wrPct, 1)} de lo que ves sin caché leída es caché escrita (${compact(write)}): guardando contexto como un viejo con síndrome de Diógenes en el trastero.`, true);
-        add("desglose", `Con ${compact(write)} de caché escrita (${pfPct(wrPct, 1)} de esta barra), guardas más basura «por si acaso» que en la carpeta de Descargas.`, true);
+        add("desglose", pickLanguage(`El ${pfPct(wrPct, 1)} de lo que ves sin caché leída es caché escrita (${compact(write)}): guardando contexto como un viejo con síndrome de Diógenes en el trastero.`, `Cache writes make up ${pfPct(wrPct, 1)} of the bar without cache reads (${compact(write)}). You're hoarding context like someone whose garage has its own ZIP code.`), true);
+        add("desglose", pickLanguage(`Con ${compact(write)} de caché escrita (${pfPct(wrPct, 1)} de esta barra), guardas más basura «por si acaso» que en la carpeta de Descargas.`, `At ${compact(write)} cache-write tokens (${pfPct(wrPct, 1)} of this bar), you're keeping more stuff “just in case” than in your Downloads folder.`), true);
       } else if (wrPct >= 10) {
-        add("desglose", `La caché escrita se lleva el ${pfPct(wrPct, 1)} de tu barra sin caché leída (${compact(write)} tokens).`, false);
+        add("desglose", pickLanguage(`La caché escrita se lleva el ${pfPct(wrPct, 1)} de tu barra sin caché leída (${compact(write)} tokens).`, `Cache writes account for ${pfPct(wrPct, 1)} of the bar without cache reads (${compact(write)} tokens).`), false);
       }
     }
     // Proporción visible en la barra sin caché leída
     if (inp > 0 && out > 0) {
       if (inp / out >= 8) {
-        add("ratio", `Sin caché leída, tu entrada (${compact(inp)}) multiplica por ${pfTimes(inp / out)} a la salida (${compact(out)}): le tiras la enciclopedia entera para que te suelte un «sí, bro».`, true);
-        add("ratio", `En esta vista: ${pfPct(inpPct, 1)} entrada frente a un miserable ${pfPct(outPct, 1)} de salida. Le metes unas chapas que ni tu cuñado en Nochebuena.`, true);
-        add("ratio", `Ratio ${pfTimes(inp / out)}:1 sin caché: le vomitas contexto a cubos y la pobre IA solo puede asentir y cobrar.`, true);
+        add("ratio", pickLanguage(`Sin caché leída, tu entrada (${compact(inp)}) multiplica por ${pfTimes(inp / out)} a la salida (${compact(out)}): le tiras la enciclopedia entera para que te suelte un «sí, bro».`, `Without cache reads, your input (${compact(inp)}) is ${pfTimes(inp / out)} times your output (${compact(out)}). You throw the entire encyclopedia at it just to get a “yeah, bro.”`), true);
+        add("ratio", pickLanguage(`En esta vista: ${pfPct(inpPct, 1)} entrada frente a un miserable ${pfPct(outPct, 1)} de salida. Le metes unas chapas que ni tu cuñado en Nochebuena.`, `In this view: ${pfPct(inpPct, 1)} input against a measly ${pfPct(outPct, 1)} output. You talk its ear off like a brother-in-law at Christmas dinner.`), true);
+        add("ratio", pickLanguage(`Ratio ${pfTimes(inp / out)}:1 sin caché: le vomitas contexto a cubos y la pobre IA solo puede asentir y cobrar.`, `A ${pfTimes(inp / out)}:1 ratio without cache reads. You dump context by the bucket and the poor AI just nods and sends an invoice.`), true);
       } else if (inp / out >= 2.5) {
-        add("ratio", `Sin caché leída, tu entrada (${compact(inp)}, ${pfPct(inpPct, 1)}) aplasta a tu salida (${compact(out)}, ${pfPct(outPct, 1)}): tú sueltas el tocho y ella hace el resumen porque leer da alergia.`, true);
-        add("ratio", `Metes ${pfTimes(inp / out)}× más entrada que salida en esta vista: pagas para tener a alguien que trague tus parrafadas sin silenciarte el chat.`, true);
-        add("ratio", `Por cada token de salida (${compact(out)}) que ves arriba, metiste ${pfTimes(inp / out)} de entrada (${compact(inp)}).`, false);
+        add("ratio", pickLanguage(`Sin caché leída, tu entrada (${compact(inp)}, ${pfPct(inpPct, 1)}) aplasta a tu salida (${compact(out)}, ${pfPct(outPct, 1)}): tú sueltas el tocho y ella hace el resumen porque leer da alergia.`, `Without cache reads, input (${compact(inp)}, ${pfPct(inpPct, 1)}) dwarfs output (${compact(out)}, ${pfPct(outPct, 1)}). You unload a wall of text and let it summarize because reading gives you hives.`), true);
+        add("ratio", pickLanguage(`Metes ${pfTimes(inp / out)}× más entrada que salida en esta vista: pagas para tener a alguien que trague tus parrafadas sin silenciarte el chat.`, `You've got ${pfTimes(inp / out)}× as much input as output here. You're paying someone to sit through your monologues without muting the chat.`), true);
+        add("ratio", pickLanguage(`Por cada token de salida (${compact(out)}) que ves arriba, metiste ${pfTimes(inp / out)} de entrada (${compact(inp)}).`, `For every output token (${compact(out)}) in this bar, you supplied ${pfTimes(inp / out)} input tokens (${compact(inp)}).`), false);
       } else if (out / inp >= 2.5) {
-        add("ratio", `Sin caché leída, la salida (${compact(out)}, ${pfPct(outPct, 1)}) barre a tu entrada (${compact(inp)}): escribes dos palabras de mierda y ella te saca la carrera.`, true);
-        add("ratio", `Ratio 1:${pfTimes(out / inp)} sin caché: tú pones «arréglalo» y ella te entrega una tesis. Luego presume en la oficina de lo duro que curras.`, true);
-        add("ratio", `La IA escupe ${pfTimes(out / inp)}× más de lo que tú tecleas (${compact(out)} vs ${compact(inp)}): explotación laboral sin nómina ni sindicato.`, true);
+        add("ratio", pickLanguage(`Sin caché leída, la salida (${compact(out)}, ${pfPct(outPct, 1)}) barre a tu entrada (${compact(inp)}): escribes dos palabras de mierda y ella te saca la carrera.`, `Without cache reads, output (${compact(out)}, ${pfPct(outPct, 1)}) blows past your input (${compact(inp)}). You type two lousy words and it does your whole degree for you.`), true);
+        add("ratio", pickLanguage(`Ratio 1:${pfTimes(out / inp)} sin caché: tú pones «arréglalo» y ella te entrega una tesis. Luego presume en la oficina de lo duro que curras.`, `A 1:${pfTimes(out / inp)} ratio without cache reads. You type “fix it,” it hands you a thesis, and you tell the office how hard you're working.`), true);
+        add("ratio", pickLanguage(`La IA escupe ${pfTimes(out / inp)}× más de lo que tú tecleas (${compact(out)} vs ${compact(inp)}): explotación laboral sin nómina ni sindicato.`, `The AI spits out ${pfTimes(out / inp)}× what you type (${compact(out)} vs. ${compact(inp)}). No paycheck, no union.`), true);
       } else if (out / inp >= 1.4) {
-        add("ratio", `En esta vista sin caché, la IA curra ${pfTimes(out / inp)}× más que tú (${compact(out)} de salida por ${compact(inp)} de entrada).`, true);
-        add("ratio", `Salida (${compact(out)}) supera en ${pfTimes(out / inp)}× a tu entrada (${compact(inp)}) en esta barra.`, false);
+        add("ratio", pickLanguage(`En esta vista sin caché, la IA curra ${pfTimes(out / inp)}× más que tú (${compact(out)} de salida por ${compact(inp)} de entrada).`, `Without cache reads, the AI does ${pfTimes(out / inp)}× the work you do (${compact(out)} output for ${compact(inp)} input).`), true);
+        add("ratio", pickLanguage(`Salida (${compact(out)}) supera en ${pfTimes(out / inp)}× a tu entrada (${compact(inp)}) en esta barra.`, `Output (${compact(out)}) is ${pfTimes(out / inp)}× input (${compact(inp)}) in this bar.`), false);
       } else {
-        add("ratio", `Sin caché leída, entrada (${pfPct(inpPct, 1)}) y salida (${pfPct(outPct, 1)}) van casi a la par: tienes mejor diálogo con un servidor que con media familia.`, true);
-        add("ratio", `En modo sin caché, entrada (${compact(inp)}) y salida (${compact(out)}) están bastante equilibradas.`, false);
+        add("ratio", pickLanguage(`Sin caché leída, entrada (${pfPct(inpPct, 1)}) y salida (${pfPct(outPct, 1)}) van casi a la par: tienes mejor diálogo con un servidor que con media familia.`, `Without cache reads, input (${pfPct(inpPct, 1)}) and output (${pfPct(outPct, 1)}) are almost even. You have better conversations with a server than with half your family.`), true);
+        add("ratio", pickLanguage(`En modo sin caché, entrada (${compact(inp)}) y salida (${compact(out)}) están bastante equilibradas.`, `With cache reads hidden, input (${compact(inp)}) and output (${compact(out)}) are fairly balanced.`), false);
       }
     }
     if (write > read && write > 5e4) {
-      add("ratio", `Aquí arriba se nota la tragedia: ${compact(write)} en caché escrita y casi nada leído. Pagas trastero para guardar cajas vacías.`, true);
+      add("ratio", pickLanguage(`Aquí arriba se nota la tragedia: ${compact(write)} en caché escrita y casi nada leído. Pagas trastero para guardar cajas vacías.`, `The tragedy is right there: ${compact(write)} cache-write tokens and barely any reads. You're renting a storage unit for empty boxes.`), true);
     }
     if (raw > 0 && shown > 0 && raw / shown >= .4) {
-      add("ratio", `Incluso quitando la caché leída, el ${pfPct(100 * raw / shown)} (${compact(raw)}) sigue sin desglose: más opaco que un presupuesto de obra.`, true);
+      add("ratio", pickLanguage(`Incluso quitando la caché leída, el ${pfPct(100 * raw / shown)} (${compact(raw)}) sigue sin desglose: más opaco que un presupuesto de obra.`, `Even with cache reads hidden, ${pfPct(100 * raw / shown)} (${compact(raw)}) still has no breakdown. More opaque than a contractor's quote.`), true);
     }
     // Volumen sin caché leída (6 tramos exclusivos de esta vista)
     const v = shown > 0 ? shown : total;
     if (v < 1e5) {
-      add("volumen", `Solo ${compact(v)} tokens sin caché leída: esto ni despierta al servidor del modo ahorro. Tu microondas ha trabajado más hoy.`, true);
-      add("volumen", `${compact(v)} tokens frescos: entras de puntillas como si cada palabra te la cobraran en un riñón.`, true);
-      add("volumen", `Con ${compact(v)} tokens sin caché leída todavía usas tu propio cerebro. Disfrútalo mientras te quede.`, true);
-      add("volumen", `Volumen ligero sin caché leída: ${compact(v)} tokens en el periodo.`, false);
+      add("volumen", pickLanguage(`Solo ${compact(v)} tokens sin caché leída: esto ni despierta al servidor del modo ahorro. Tu microondas ha trabajado más hoy.`, `Only ${compact(v)} tokens without cache reads. That won't even wake the server from sleep mode. Your microwave worked harder today.`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens frescos: entras de puntillas como si cada palabra te la cobraran en un riñón.`, `${compact(v)} fresh tokens. You're tiptoeing around like every word costs a kidney.`), true);
+      add("volumen", pickLanguage(`Con ${compact(v)} tokens sin caché leída todavía usas tu propio cerebro. Disfrútalo mientras te quede.`, `At ${compact(v)} tokens without cache reads, you're still using your own brain. Enjoy it while it lasts.`), true);
+      add("volumen", pickLanguage(`Volumen ligero sin caché leída: ${compact(v)} tokens en el periodo.`, `Light usage without cache reads: ${compact(v)} tokens in this period.`), false);
     } else if (v < 2e6) {
-      add("volumen", `${compact(v)} tokens sin caché leída: estás en la fase «yo controlo, solo la uso para cositas». Menuda mentira.`, true);
-      add("volumen", `Llevas ${compact(v)} tokens frescos: suficiente para aparentar que haces algo cuando pasa alguien por detrás.`, true);
-      add("volumen", `${compact(v)} tokens nuevos: ni poco ni una salvajada, justo el punto donde empiezas a olvidarte de redactar un correo solo.`, true);
+      add("volumen", pickLanguage(`${compact(v)} tokens sin caché leída: estás en la fase «yo controlo, solo la uso para cositas». Menuda mentira.`, `${compact(v)} tokens without cache reads. You're in the “I've got it under control, I only use it for little things” phase. What a lie.`), true);
+      add("volumen", pickLanguage(`Llevas ${compact(v)} tokens frescos: suficiente para aparentar que haces algo cuando pasa alguien por detrás.`, `You've used ${compact(v)} fresh tokens. Just enough to look busy when someone walks behind you.`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens nuevos: ni poco ni una salvajada, justo el punto donde empiezas a olvidarte de redactar un correo solo.`, `${compact(v)} fresh tokens. Not low, not outrageous, just the point where you forget how to write an email by yourself.`), true);
     } else if (v < 2e7) {
-      add("volumen", `${compact(v)} tokens sin caché leída: ya tienes el dedo deformado de darle a Intro y cero capacidad para pensar sin prompt.`, true);
-      add("volumen", `Sin contar la caché leída ya van ${compact(v)} tokens: el día que se caiga el servicio te vas a quedar mirando la pared como una planta.`, true);
-      add("volumen", `${compact(v)} tokens frescos en el periodo: si mañana quitan la IA, vuelves a hacer fuego frotando dos piedras.`, true);
+      add("volumen", pickLanguage(`${compact(v)} tokens sin caché leída: ya tienes el dedo deformado de darle a Intro y cero capacidad para pensar sin prompt.`, `${compact(v)} tokens without cache reads. Your Enter finger has a permanent dent and you can't think without a prompt.`), true);
+      add("volumen", pickLanguage(`Sin contar la caché leída ya van ${compact(v)} tokens: el día que se caiga el servicio te vas a quedar mirando la pared como una planta.`, `Even without cache reads, you're at ${compact(v)} tokens. If the service goes down, you'll be staring at the wall like a houseplant.`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens frescos en el periodo: si mañana quitan la IA, vuelves a hacer fuego frotando dos piedras.`, `${compact(v)} fresh tokens this period. If AI disappears tomorrow, it's back to rubbing sticks together for fire.`), true);
     } else if (v < 1e8) {
-      add("volumen", `${compact(v)} tokens sin caché leída: esto ya no es una ayuda, es tener un becario encerrado en un sótano picando 24/7.`, true);
-      add("volumen", `Has soltado ${compact(v)} tokens frescos. Tu cerebro ya solo vale para copiar, pegar y quejarte de que «no era eso».`, true);
-      add("volumen", `${compact(v)} tokens nuevos sin trampa de caché: tus conversaciones tienen más trama que tu vida real.`, true);
+      add("volumen", pickLanguage(`${compact(v)} tokens sin caché leída: esto ya no es una ayuda, es tener un becario encerrado en un sótano picando 24/7.`, `${compact(v)} tokens without cache reads. That's not help anymore; that's an intern locked in a basement coding 24/7.`), true);
+      add("volumen", pickLanguage(`Has soltado ${compact(v)} tokens frescos. Tu cerebro ya solo vale para copiar, pegar y quejarte de que «no era eso».`, `You've gone through ${compact(v)} fresh tokens. Your brain is down to copy, paste, and saying “that's not what I meant.”`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens nuevos sin trampa de caché: tus conversaciones tienen más trama que tu vida real.`, `${compact(v)} fresh tokens, no cache tricks. Your chats have more plot than your real life.`), true);
     } else if (v < 5e8) {
-      add("volumen", `${compact(v)} tokens reales sin caché leída: aunque ocultes la caché sigues fundiendo silicio como si te pagaran por derretir polos.`, true);
-      add("volumen", `Ni quitando la caché disimulas: ${compact(v)} tokens frescos. En el datacenter ya tienen un extintor con tu nombre.`, true);
-      add("volumen", `${compact(v)} tokens sin caché leída: la IA ya sabe tus traumas, tu código y tus excusas mejor que tu pareja y tu psicólogo juntos.`, true);
-      add("volumen", `Llevas ${compact(v)} tokens frescos en la barra: esto ya no es productividad, es un problema serio de dependencia.`, true);
+      add("volumen", pickLanguage(`${compact(v)} tokens reales sin caché leída: aunque ocultes la caché sigues fundiendo silicio como si te pagaran por derretir polos.`, `${compact(v)} actual tokens without cache reads. Even with cache hidden, you're melting silicon like someone paid you to thaw the poles.`), true);
+      add("volumen", pickLanguage(`Ni quitando la caché disimulas: ${compact(v)} tokens frescos. En el datacenter ya tienen un extintor con tu nombre.`, `You can't hide it by taking out the cache: ${compact(v)} fresh tokens. The data center has a fire extinguisher with your name on it.`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens sin caché leída: la IA ya sabe tus traumas, tu código y tus excusas mejor que tu pareja y tu psicólogo juntos.`, `${compact(v)} tokens without cache reads. The AI knows your baggage, your code, and your excuses better than your partner and therapist combined.`), true);
+      add("volumen", pickLanguage(`Llevas ${compact(v)} tokens frescos en la barra: esto ya no es productividad, es un problema serio de dependencia.`, `You've got ${compact(v)} fresh tokens in that bar. That's not productivity anymore; that's a serious dependency.`), true);
     } else {
-      add("volumen", `${compact(v)} tokens SIN caché leída. ¿Pero tú qué coño estás construyendo, una app o un sustituto de la raza humana?`, true);
-      add("volumen", `Ni borrando la caché leída bajas de ${compact(v)} tokens: eres oficialmente el motivo por el que nos clavan subidas de tarifa cada año.`, true);
-      add("volumen", `${compact(v)} tokens frescos: si las GPUs montaran sindicato, tu foto estaría quemándose en la puerta.`, true);
+      add("volumen", pickLanguage(`${compact(v)} tokens SIN caché leída. ¿Pero tú qué coño estás construyendo, una app o un sustituto de la raza humana?`, `${compact(v)} tokens WITHOUT cache reads. What the hell are you building, an app or a replacement for humanity?`), true);
+      add("volumen", pickLanguage(`Ni borrando la caché leída bajas de ${compact(v)} tokens: eres oficialmente el motivo por el que nos clavan subidas de tarifa cada año.`, `Even taking out cache reads won't get you below ${compact(v)} tokens. You're officially the reason they raise our rates every year.`), true);
+      add("volumen", pickLanguage(`${compact(v)} tokens frescos: si las GPUs montaran sindicato, tu foto estaría quemándose en la puerta.`, `${compact(v)} fresh tokens. If GPUs unionized, they'd be burning your picture outside.`), true);
     }
     // Equivalencias exclusivas del modo «Sin caché leída»
     if (io > 0) {
       const fits = pfFits(PF_BOOKS, io);
       if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
       const forms = [
-        [(x, n) => `Sin caché leída, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y te aseguro que no has leído ni el índice.`, true],
-        [(x, n) => `Solo entre entrada y salida (${compact(io)}) has movido ~${x}× ${n}. Luego dices que «no te da la vida para leer».`, true],
-        [(x, n) => `Quitando caché, tus ${compact(io)} tokens de texto dan para ~${x}× ${n} (aprox.).`, false],
+        [(x, n) => pickLanguage(`Sin caché leída, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y te aseguro que no has leído ni el índice.`, `Without cache reads, your input and output (${compact(io)}) come out to ~${x}× ${n}. And I bet you haven't even read the table of contents.`), true],
+        [(x, n) => pickLanguage(`Solo entre entrada y salida (${compact(io)}) has movido ~${x}× ${n}. Luego dices que «no te da la vida para leer».`, `Input and output alone (${compact(io)}) come out to ~${x}× ${n}. Then you say you don't have time to read.`), true],
+        [(x, n) => pickLanguage(`Quitando caché, tus ${compact(io)} tokens de texto dan para ~${x}× ${n} (aprox.).`, `Without cache reads, your ${compact(io)} text tokens are roughly equivalent to ~${x}× ${n}.`), false],
       ];
       pfSpread(fits, 3).forEach(([name, t], i) => {
         const [fn, troll] = forms[i % forms.length];
@@ -2540,118 +2919,118 @@ function pfFunLines(a, {trollOnly = false, mix = pfState.mix} = {}) {
     if (out > 0) {
       const words = out * PF_WORDS_PER_TOKEN;
       const work = words / 40 / 60 / 8;
-      const workText = work >= 440 ? `${decimal.format(work / 220)} años laborables` : pfPlural(Math.max(1, work), "jornada", "jornadas");
-      add("tiempo", `Sin caché delante se ve claro: teclear a mano esos ${compact(out)} de salida te llevaría ~${workText}. Tú sigue diciendo en la reunión que estás «a tope».`, true);
-      add("tiempo", `Leer del tirón los ${compact(out)} tokens que te escupió la IA llevaría ~${pfSpan(words / 250 * 60)} sin parpadear. Tú haces scroll en medio segundo y le das a aceptar.`, true);
+      const workText = work >= 440 ? `${decimal.format(work / 220)} ${pickLanguage("años laborables", "working years")}` : pfPlural(Math.max(1, work), pickLanguage("jornada", "workday"), pickLanguage("jornadas", "workdays"));
+      add("tiempo", pickLanguage(`Sin caché delante se ve claro: teclear a mano esos ${compact(out)} de salida te llevaría ~${workText}. Tú sigue diciendo en la reunión que estás «a tope».`, `With cache reads out of the picture, typing those ${compact(out)} output tokens by hand would take ~${workText}. Go ahead and tell the meeting you're “swamped.”`), true);
+      add("tiempo", pickLanguage(`Leer del tirón los ${compact(out)} tokens que te escupió la IA llevaría ~${pfSpan(words / 250 * 60)} sin parpadear. Tú haces scroll en medio segundo y le das a aceptar.`, `Reading the AI's ${compact(out)} output tokens straight through would take ~${pfSpan(words / 250 * 60)} without blinking. You scroll for half a second and hit accept.`), true);
     }
     if (io > 0) {
       const pages = io / PF_TOKENS_PER_PAGE, pile = pages * .05 / 1000;
       const tall = [...PF_HEIGHTS].reverse().find(([, h]) => pile >= h);
-      const tallTail = tall ? (pile / tall[1] >= 2 ? `, ${pfTimes(pile / tall[1])}× ${tall[0]}` : `, más alta que ${tall[0]}`) : "";
-      add("papel", `Imprimir solo tu entrada y salida (${compact(io)}) serían ~${integer.format(Math.max(1, pages))} páginas: una torre de ${pfMeters(pile)}${tallTail}${pile >= 50 ? ". Adiós Amazonas, hola calefacción." : "."}`, pile >= 50);
+      const tallTail = tall ? (pile / tall[1] >= 2 ? `, ${pfTimes(pile / tall[1])}× ${tall[0]}` : pickLanguage(`, más alta que ${tall[0]}`, `, taller than ${tall[0]}`)) : "";
+      add("papel", pickLanguage(`Imprimir solo tu entrada y salida (${compact(io)}) serían ~${integer.format(Math.max(1, pages))} páginas: una torre de ${pfMeters(pile)}${tallTail}${pile >= 50 ? ". Adiós Amazonas, hola calefacción." : "."}`, `Printing just your input and output (${compact(io)}) would take ~${integer.format(Math.max(1, pages))} pages: a stack ${pfMeters(pile)} tall${tallTail}${pile >= 50 ? ". Goodbye rainforest, hello heating." : "."}`), pile >= 50);
     }
   } else {
     // === MODO «CON CACHÉ LEÍDA»: frases exclusivas sobre el total completo, reciclaje de caché y escala brutal ===
     if (cacheRate !== null) {
       if (cacheRate >= 95) {
-        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: ${compact(read)} tokens reciclados a precio de saldo. Estás atracando a la API sin pasamontañas y encima te dan las gracias.`, true);
-        add("desglose", `El ${pfPct(cacheRate, 1)} de tu contexto sale de caché leída: le pagas céntimos por recordar toda tu vida. Legal, pero moralmente asqueroso.`, true);
-        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: vives del reciclaje de contexto como quien cena sobras cinco días seguidos para no fregar una sartén.`, true);
-        add("desglose", `Con ${compact(read)} tokens de caché leída (${pfPct(cacheRate, 1)}), tu barra verde es básicamente una estafa legal al servidor.`, true);
-        add("desglose", `El ${pfPct(cacheRate, 1)} es caché leída: nunca cierras un chat nuevo, igual que nunca tiras la ropa que «algún día te volverá a valer».`, true);
-        add("desglose", `El ${pfPct(cacheRate, 1)} de tu entrada viene de caché leída: ${compact(read)} tokens que no pagas dos veces.`, false);
+        add("desglose", pickLanguage(`Caché leída al ${pfPct(cacheRate, 1)}: ${compact(read)} tokens reciclados a precio de saldo. Estás atracando a la API sin pasamontañas y encima te dan las gracias.`, `${pfPct(cacheRate, 1)} cache reads: ${compact(read)} tokens recycled at bargain prices. You're robbing the API without a mask and it keeps thanking you.`), true);
+        add("desglose", pickLanguage(`El ${pfPct(cacheRate, 1)} de tu contexto sale de caché leída: le pagas céntimos por recordar toda tu vida. Legal, pero moralmente asqueroso.`, `${pfPct(cacheRate, 1)} of your context comes from cache reads. You're paying pennies to make it remember your whole life. Legal, but morally dubious.`), true);
+        add("desglose", pickLanguage(`Caché al ${pfPct(cacheRate, 1)}: vives del reciclaje de contexto como quien cena sobras cinco días seguidos para no fregar una sartén.`, `${pfPct(cacheRate, 1)} cached: you recycle context like someone eating leftovers for five nights to avoid washing a pan.`), true);
+        add("desglose", pickLanguage(`Con ${compact(read)} tokens de caché leída (${pfPct(cacheRate, 1)}), tu barra verde es básicamente una estafa legal al servidor.`, `With ${compact(read)} cache-read tokens (${pfPct(cacheRate, 1)}), that green bar is basically a legal scam on the server.`), true);
+        add("desglose", pickLanguage(`El ${pfPct(cacheRate, 1)} es caché leída: nunca cierras un chat nuevo, igual que nunca tiras la ropa que «algún día te volverá a valer».`, `${pfPct(cacheRate, 1)} comes from cache reads: you hang onto old chats like clothes that will “fit again someday.”`), true);
+        add("desglose", pickLanguage(`El ${pfPct(cacheRate, 1)} de tu entrada viene de caché leída: ${compact(read)} tokens que no pagas dos veces.`, `${pfPct(cacheRate, 1)} of your input comes from cache reads: ${compact(read)} tokens you don't pay for twice.`), false);
       } else if (cacheRate >= 85) {
-        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: exprimes el contexto como el último culín del bote de pasta de dientes a final de mes.`, true);
-        add("desglose", `Un ${pfPct(cacheRate, 1)} viene de caché leída (${compact(read)} tokens): lo bastante rata para ahorrar, lo bastante vago para no ordenar nada.`, true);
-        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: buen aprovechamiento, la factura no te manda al hospital… de momento.`, true);
-        add("desglose", `El ${pfPct(cacheRate, 1)} de tu contexto (${compact(read)} tokens) sale de caché leída.`, false);
+        add("desglose", pickLanguage(`Caché leída al ${pfPct(cacheRate, 1)}: exprimes el contexto como el último culín del bote de pasta de dientes a final de mes.`, `${pfPct(cacheRate, 1)} cache reads: you're squeezing that context like the last bit of toothpaste at the end of the month.`), true);
+        add("desglose", pickLanguage(`Un ${pfPct(cacheRate, 1)} viene de caché leída (${compact(read)} tokens): lo bastante rata para ahorrar, lo bastante vago para no ordenar nada.`, `${pfPct(cacheRate, 1)} comes from cache reads (${compact(read)} tokens): thrifty enough to save, lazy enough to never tidy up.`), true);
+        add("desglose", pickLanguage(`Caché al ${pfPct(cacheRate, 1)}: buen aprovechamiento, la factura no te manda al hospital… de momento.`, `${pfPct(cacheRate, 1)} cached: good reuse. The bill won't put you in hospital… yet.`), true);
+        add("desglose", pickLanguage(`El ${pfPct(cacheRate, 1)} de tu contexto (${compact(read)} tokens) sale de caché leída.`, `${pfPct(cacheRate, 1)} of your context (${compact(read)} tokens) comes from cache reads.`), false);
       } else if (cacheRate >= 60) {
-        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: ni fu ni fa, como jurar que el lunes empiezas la dieta y el gimnasio.`, true);
-        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: ahorras a ratos y quemas el resto, exactamente igual que haces con la nómina.`, true);
-        add("desglose", `Un ${pfPct(cacheRate, 1)} de tu contexto se recicla desde caché (${compact(read)} tokens).`, false);
+        add("desglose", pickLanguage(`Caché leída al ${pfPct(cacheRate, 1)}: ni fu ni fa, como jurar que el lunes empiezas la dieta y el gimnasio.`, `${pfPct(cacheRate, 1)} cache reads: a half-hearted effort, like promising to start the gym on Monday.`), true);
+        add("desglose", pickLanguage(`Caché al ${pfPct(cacheRate, 1)}: ahorras a ratos y quemas el resto, exactamente igual que haces con la nómina.`, `${pfPct(cacheRate, 1)} cached: you save a bit and burn the rest, just like your paycheck.`), true);
+        add("desglose", pickLanguage(`Un ${pfPct(cacheRate, 1)} de tu contexto se recicla desde caché (${compact(read)} tokens).`, `${pfPct(cacheRate, 1)} of your context is recycled from cache (${compact(read)} tokens).`), false);
       } else if (cacheRate >= 20) {
-        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: la mitad de las veces pagas por contarle el mismo drama otra vez, igual que en terapia.`, true);
-        add("desglose", `Solo un ${pfPct(cacheRate, 1)} de caché leída: cambias de conversación antes de que el modelo se aprenda tu nombre.`, true);
-        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: abres chats nuevos como quien acumula 90 pestañas abiertas en el navegador y no cierra ni una.`, true);
-        add("desglose", `Solo el ${pfPct(cacheRate, 1)} de tus prompts aprovecha caché leída (${compact(read)} tokens).`, false);
+        add("desglose", pickLanguage(`Caché leída al ${pfPct(cacheRate, 1)}: la mitad de las veces pagas por contarle el mismo drama otra vez, igual que en terapia.`, `${pfPct(cacheRate, 1)} cache reads: half the time you pay to tell the same story again, just like in therapy.`), true);
+        add("desglose", pickLanguage(`Solo un ${pfPct(cacheRate, 1)} de caché leída: cambias de conversación antes de que el modelo se aprenda tu nombre.`, `Only ${pfPct(cacheRate, 1)} cache reads: you switch chats before the model learns your name.`), true);
+        add("desglose", pickLanguage(`Caché al ${pfPct(cacheRate, 1)}: abres chats nuevos como quien acumula 90 pestañas abiertas en el navegador y no cierra ni una.`, `${pfPct(cacheRate, 1)} cached: you open new chats like someone with 90 browser tabs who refuses to close a single one.`), true);
+        add("desglose", pickLanguage(`Solo el ${pfPct(cacheRate, 1)} de tus prompts aprovecha caché leída (${compact(read)} tokens).`, `Only ${pfPct(cacheRate, 1)} of your prompts benefit from cache reads (${compact(read)} tokens).`), false);
       } else if (cacheRate > 0) {
-        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: pagando tokens a precio de oro como si te sobrara pasta para limpiarte con billetes.`, true);
-        add("desglose", `Un patético ${pfPct(cacheRate, 1)} de caché leída: le presentas tu proyecto desde cero cada diez minutos como si tuviera amnesia.`, true);
-        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: si dieran premio por tirar contexto a la basura, ya tendrías estantería propia.`, true);
+        add("desglose", pickLanguage(`Caché al ${pfPct(cacheRate, 1)}: pagando tokens a precio de oro como si te sobrara pasta para limpiarte con billetes.`, `${pfPct(cacheRate, 1)} cached: you're paying gold prices for tokens like you have money to burn.`), true);
+        add("desglose", pickLanguage(`Un patético ${pfPct(cacheRate, 1)} de caché leída: le presentas tu proyecto desde cero cada diez minutos como si tuviera amnesia.`, `A pitiful ${pfPct(cacheRate, 1)} cache reads: you reintroduce the project from scratch every ten minutes like it has amnesia.`), true);
+        add("desglose", pickLanguage(`Caché leída al ${pfPct(cacheRate, 1)}: si dieran premio por tirar contexto a la basura, ya tendrías estantería propia.`, `${pfPct(cacheRate, 1)} cache reads: if wasting context won trophies, you'd need another shelf.`), true);
       } else if (inp > 0) {
-        add("desglose", `Cero caché leída: todo entra a pelo y a precio completo. En el servidor tienen tu foto enmarcada en el despacho del jefe.`, true);
-        add("desglose", `0 % de caché leída: cada prompt nace huérfano y sin memoria, como tú un lunes a las 8 de la mañana.`, true);
-        add("desglose", `Sin caché leída: los ${compact(inp)} tokens de entrada han entrado todos en crudo.`, false);
+        add("desglose", pickLanguage(`Cero caché leída: todo entra a pelo y a precio completo. En el servidor tienen tu foto enmarcada en el despacho del jefe.`, `Zero cache reads: everything goes in raw at full price. Your picture is framed in the server boss's office.`), true);
+        add("desglose", pickLanguage(`0 % de caché leída: cada prompt nace huérfano y sin memoria, como tú un lunes a las 8 de la mañana.`, `0% cache reads: every prompt starts with no memory, just like you on a Monday at eight.`), true);
+        add("desglose", pickLanguage(`Sin caché leída: los ${compact(inp)} tokens de entrada han entrado todos en crudo.`, `No cache reads: all ${compact(inp)} input tokens went in uncached.`), false);
       }
     }
     // Relación caché leída vs texto nuevo y amortización de caché escrita
     if (read > 0 && io > 0 && read / io >= 10) {
-      add("ratio", `Por cada token nuevo de entrada o salida (${compact(io)}), relees ${pfTimes(read / io)} veces el pasado en caché (${compact(read)}). Ni una ex rencorosa remueve tanto el historial.`, true);
-      add("ratio", `El ${pfPct(100 * read / total, 1)} de la barra entera es caché leída: tu entrada (${compact(inp)}) y salida (${compact(out)}) son casi un error de redondeo.`, true);
+      add("ratio", pickLanguage(`Por cada token nuevo de entrada o salida (${compact(io)}), relees ${pfTimes(read / io)} veces el pasado en caché (${compact(read)}). Ni una ex rencorosa remueve tanto el historial.`, `For every new input or output token (${compact(io)}), you reread ${pfTimes(read / io)} times as much cached history (${compact(read)}). Not even a bitter ex dwells on the past that much.`), true);
+      add("ratio", pickLanguage(`El ${pfPct(100 * read / total, 1)} de la barra entera es caché leída: tu entrada (${compact(inp)}) y salida (${compact(out)}) son casi un error de redondeo.`, `${pfPct(100 * read / total, 1)} of the whole bar is cache reads: your input (${compact(inp)}) and output (${compact(out)}) are almost a rounding error.`), true);
     } else if (inp > 0 && out > 0) {
       if (inp / out >= 4) {
-        add("ratio", `En el total con caché, metes ${pfTimes(inp / out)}× más entrada (${compact(inp)}) que salida (${compact(out)}): tú pones el drama y la IA el «ok».`, true);
-        add("ratio", `Ratio ${pfTimes(inp / out)}:1 de entrada sobre salida: le sueltas unas parrafadas que ni tu grupo de WhatsApp silenciado aguantaría.`, true);
+        add("ratio", pickLanguage(`En el total con caché, metes ${pfTimes(inp / out)}× más entrada (${compact(inp)}) que salida (${compact(out)}): tú pones el drama y la IA el «ok».`, `With cache included, you use ${pfTimes(inp / out)}× more input (${compact(inp)}) than output (${compact(out)}): you bring the drama, the AI says “OK.”`), true);
+        add("ratio", pickLanguage(`Ratio ${pfTimes(inp / out)}:1 de entrada sobre salida: le sueltas unas parrafadas que ni tu grupo de WhatsApp silenciado aguantaría.`, `Your input-to-output ratio is ${pfTimes(inp / out)}:1. Even your muted WhatsApp group wouldn't sit through those monologues.`), true);
       } else if (out / inp >= 2) {
-        add("ratio", `Con todo el desglose delante, la IA escribe ${pfTimes(out / inp)}× más que tú (${compact(out)} vs ${compact(inp)}). Subcontratación de neuronas en estado puro.`, true);
+        add("ratio", pickLanguage(`Con todo el desglose delante, la IA escribe ${pfTimes(out / inp)}× más que tú (${compact(out)} vs ${compact(inp)}). Subcontratación de neuronas en estado puro.`, `Across the full breakdown, the AI writes ${pfTimes(out / inp)}× as much as you (${compact(out)} vs. ${compact(inp)}). Pure brain outsourcing.`), true);
       } else {
-        add("ratio", `Entrada (${compact(inp)}) y salida (${compact(out)}) van parejas dentro de tus ${compact(total)} tokens totales.`, false);
+        add("ratio", pickLanguage(`Entrada (${compact(inp)}) y salida (${compact(out)}) van parejas dentro de tus ${compact(total)} tokens totales.`, `Input (${compact(inp)}) and output (${compact(out)}) are close within your ${compact(total)} total tokens.`), false);
       }
     }
     if (write > 0 && read / write >= 50) {
-      add("ratio", `Cada token escrito en caché (${compact(write)}) se relee ~${pfTimes(read / write)} veces: le sacas más jugo que a una cuenta de streaming compartida con tu ex y tus primos.`, true);
-      add("ratio", `Amortización indecente: escribes ${compact(write)} en caché y los relees ~${pfTimes(read / write)}× (${compact(read)}).`, true);
-      add("ratio", `Cada token escrito en caché se reutiliza ~${pfTimes(read / write)} veces (${compact(read)} leídos).`, false);
+      add("ratio", pickLanguage(`Cada token escrito en caché (${compact(write)}) se relee ~${pfTimes(read / write)} veces: le sacas más jugo que a una cuenta de streaming compartida con tu ex y tus primos.`, `Each cache write (${compact(write)}) is reread ~${pfTimes(read / write)} times: you're getting more mileage out of it than a streaming account shared with your ex and your cousins.`), true);
+      add("ratio", pickLanguage(`Amortización indecente: escribes ${compact(write)} en caché y los relees ~${pfTimes(read / write)}× (${compact(read)}).`, `Ridiculous payback: you write ${compact(write)} tokens to cache and reread them ~${pfTimes(read / write)}× (${compact(read)} tokens).`), true);
+      add("ratio", pickLanguage(`Cada token escrito en caché se reutiliza ~${pfTimes(read / write)} veces (${compact(read)} leídos).`, `Each token written to cache is reused ~${pfTimes(read / write)} times (${compact(read)} read).`), false);
     } else if (write > 0 && read / write >= 15) {
-      add("ratio", `Cada token escrito en caché se lee ~${pfTimes(read / write)} veces: amortizas el contexto mejor que un casero un zulo sin ventanas a 1.200 euros.`, true);
+      add("ratio", pickLanguage(`Cada token escrito en caché se lee ~${pfTimes(read / write)} veces: amortizas el contexto mejor que un casero un zulo sin ventanas a 1.200 euros.`, `Each cache write is read ~${pfTimes(read / write)} times: you squeeze more value out of context than a landlord charging €1,200 for a windowless room.`), true);
     } else if (write > read && write > 5e4) {
-      add("ratio", `Escribes más caché (${compact(write)}) de la que lees (${compact(read)}): pagas por almacenar recuerdos que no vuelves a tocar, como tus fotos de 2016.`, true);
-      add("ratio", `Tienes ${compact(write)} en caché escrita y solo ${compact(read)} leída: coleccionas contexto como tuppers sin tapa.`, true);
+      add("ratio", pickLanguage(`Escribes más caché (${compact(write)}) de la que lees (${compact(read)}): pagas por almacenar recuerdos que no vuelves a tocar, como tus fotos de 2016.`, `You write more cache (${compact(write)}) than you read (${compact(read)}). You're paying to store memories you never touch again, like your photos from 2016.`), true);
+      add("ratio", pickLanguage(`Tienes ${compact(write)} en caché escrita y solo ${compact(read)} leída: coleccionas contexto como tuppers sin tapa.`, `You have ${compact(write)} cache writes and only ${compact(read)} cache reads: you collect context like food containers without lids.`), true);
     }
     if (raw > 0 && raw / total >= .4) {
-      add("ratio", `El ${pfPct(100 * raw / total)} de tus ${compact(total)} tokens viene sin desglose: sabemos que quemaste silicio, pero no si fue código o una crisis existencial.`, true);
-      add("ratio", `Sin desglose en el ${pfPct(100 * raw / total)} (${compact(raw)}): transparencia nivel factura de la luz.`, true);
+      add("ratio", pickLanguage(`El ${pfPct(100 * raw / total)} de tus ${compact(total)} tokens viene sin desglose: sabemos que quemaste silicio, pero no si fue código o una crisis existencial.`, `${pfPct(100 * raw / total)} of your ${compact(total)} tokens have no breakdown. We know you burned silicon, but was it code or an existential crisis?`), true);
+      add("ratio", pickLanguage(`Sin desglose en el ${pfPct(100 * raw / total)} (${compact(raw)}): transparencia nivel factura de la luz.`, `No breakdown for ${pfPct(100 * raw / total)} (${compact(raw)}): as transparent as an electricity bill.`), true);
     }
     // Volumen total con caché (6 tramos)
     if (total < 1e5) {
-      add("volumen", `${compact(total)} tokens en total: esto ni calienta la GPU. Una tostadora del chino tiene más carga de cómputo.`, true);
-      add("volumen", `Con ${compact(total)} tokens vas con miedo, como quien pregunta el precio del agua antes de sentarse en la terraza.`, true);
-      add("volumen", `Llevas ${compact(total)} tokens en total: todavía haces el trabajo sucio con tu propio cerebro, qué tierno y qué triste.`, true);
-      add("volumen", `Consumo ligero en el periodo: ${compact(total)} tokens en total.`, false);
+      add("volumen", pickLanguage(`${compact(total)} tokens en total: esto ni calienta la GPU. Una tostadora del chino tiene más carga de cómputo.`, `${compact(total)} tokens total: the GPU barely warmed up. A bargain toaster does more computing.`), true);
+      add("volumen", pickLanguage(`Con ${compact(total)} tokens vas con miedo, como quien pregunta el precio del agua antes de sentarse en la terraza.`, `With ${compact(total)} tokens you're treading carefully, like someone asking the price of water before sitting down at a café.`), true);
+      add("volumen", pickLanguage(`Llevas ${compact(total)} tokens en total: todavía haces el trabajo sucio con tu propio cerebro, qué tierno y qué triste.`, `${compact(total)} tokens total: you're still doing the dirty work with your own brain. How sweet. How sad.`), true);
+      add("volumen", pickLanguage(`Consumo ligero en el periodo: ${compact(total)} tokens en total.`, `Light usage this period: ${compact(total)} tokens total.`), false);
     } else if (total < 2e6) {
-      add("volumen", `${compact(total)} tokens totales: ya no es curiosidad, pero tampoco vas a secar ningún embalse todavía.`, true);
-      add("volumen", `Con ${compact(total)} tokens estás en la fase «yo la uso poco, solo para dudas». Mentira cochina.`, true);
-      add("volumen", `${compact(total)} tokens: lo justo para parecer ocupado cuando pasa el jefe detrás de tu monitor.`, true);
-      add("volumen", `Has movido ${compact(total)} tokens totales en este periodo.`, false);
+      add("volumen", pickLanguage(`${compact(total)} tokens totales: ya no es curiosidad, pero tampoco vas a secar ningún embalse todavía.`, `${compact(total)} tokens total: more than curiosity, but you won't drain a reservoir just yet.`), true);
+      add("volumen", pickLanguage(`Con ${compact(total)} tokens estás en la fase «yo la uso poco, solo para dudas». Mentira cochina.`, `At ${compact(total)} tokens you're in the “I only use it for the odd question” phase. Sure you are.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens: lo justo para parecer ocupado cuando pasa el jefe detrás de tu monitor.`, `${compact(total)} tokens: just enough to look busy when the boss walks past your monitor.`), true);
+      add("volumen", pickLanguage(`Has movido ${compact(total)} tokens totales en este periodo.`, `You used ${compact(total)} tokens in total this period.`), false);
     } else if (total < 5e7) {
-      add("volumen", `${compact(total)} tokens totales: ya tienes dependencia química del autocompletado y pánico a una hoja en blanco.`, true);
-      add("volumen", `Llevas ${compact(total)} tokens: si mañana se cae la nube te quedas mirando el techo babeando.`, true);
-      add("volumen", `${compact(total)} tokens en el periodo: hace meses que no escribes tres párrafos sin pedirle permiso a un modelo.`, true);
+      add("volumen", pickLanguage(`${compact(total)} tokens totales: ya tienes dependencia química del autocompletado y pánico a una hoja en blanco.`, `${compact(total)} tokens total: you're hooked on autocomplete and terrified of a blank page.`), true);
+      add("volumen", pickLanguage(`Llevas ${compact(total)} tokens: si mañana se cae la nube te quedas mirando el techo babeando.`, `You've used ${compact(total)} tokens. If the cloud goes down tomorrow you'll just stare at the ceiling.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens en el periodo: hace meses que no escribes tres párrafos sin pedirle permiso a un modelo.`, `${compact(total)} tokens this period: you haven't written three paragraphs without checking with a model in months.`), true);
     } else if (total < 5e8) {
-      add("volumen", `${compact(total)} tokens totales: ya no usas la IA como herramienta, la tienes secuestrada sin convenio ni vacaciones.`, true);
-      add("volumen", `Has quemado ${compact(total)} tokens. Tu cerebro ya es básicamente un proxy humano entre Slack y el prompt.`, true);
-      add("volumen", `${compact(total)} tokens movidos: el servidor conoce tus miserias mejor que tu terapeuta y tu historial de búsqueda juntos.`, true);
+      add("volumen", pickLanguage(`${compact(total)} tokens totales: ya no usas la IA como herramienta, la tienes secuestrada sin convenio ni vacaciones.`, `${compact(total)} tokens total: you're not using AI as a tool anymore. You've got it working without a contract or holidays.`), true);
+      add("volumen", pickLanguage(`Has quemado ${compact(total)} tokens. Tu cerebro ya es básicamente un proxy humano entre Slack y el prompt.`, `You've burned ${compact(total)} tokens. Your brain is basically a human proxy between Slack and the prompt.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens movidos: el servidor conoce tus miserias mejor que tu terapeuta y tu historial de búsqueda juntos.`, `${compact(total)} tokens: the server knows your troubles better than your therapist and search history combined.`), true);
     } else if (total < 2.5e9) {
-      add("volumen", `${compact(total)} tokens totales: tienes un pasillo entero de servidores sudando la gota gorda solo para aguantarte.`, true);
-      add("volumen", `${compact(total)} tokens en el periodo: cada vez que abres la terminal parpadean las luces del barrio del datacenter.`, true);
-      add("volumen", `Has movido ${compact(total)} tokens. Ya no eres programador ni usuario, diriges una granja clandestina de modelos.`, true);
+      add("volumen", pickLanguage(`${compact(total)} tokens totales: tienes un pasillo entero de servidores sudando la gota gorda solo para aguantarte.`, `${compact(total)} tokens total: a whole aisle of servers is sweating just to keep up with you.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens en el periodo: cada vez que abres la terminal parpadean las luces del barrio del datacenter.`, `${compact(total)} tokens this period: every time you open the terminal, the lights near the data center flicker.`), true);
+      add("volumen", pickLanguage(`Has movido ${compact(total)} tokens. Ya no eres programador ni usuario, diriges una granja clandestina de modelos.`, `You've moved ${compact(total)} tokens. You're not a developer or a user anymore; you're running an underground model farm.`), true);
     } else {
-      add("volumen", `${compact(total)} tokens en total: a este ritmo te van a poner una central nuclear en el rellano y una estatua en el aparcamiento del datacenter.`, true);
-      add("volumen", `${compact(total)} tokens en un solo periodo. ¿Pero tú qué coño estás montando, una app o intentando hervir el Atlántico?`, true);
-      add("volumen", `Con ${compact(total)} tokens ya no eres cliente, eres el motivo por el que nos suben la suscripción a los demás.`, true);
-      add("volumen", `${compact(total)} tokens quemados: si las GPUs tuvieran sindicato, estarían quemando contenedores con tu cara impresa.`, true);
-      add("volumen", `${compact(total)} tokens: has fundido más silicio que un chaval minando criptos con la electricidad de sus padres.`, true);
-      add("volumen", `${compact(total)} tokens totales: algún día un niño preguntará por qué se secó el río y saldrá tu gráfica en el telediario.`, true);
+      add("volumen", pickLanguage(`${compact(total)} tokens en total: a este ritmo te van a poner una central nuclear en el rellano y una estatua en el aparcamiento del datacenter.`, `${compact(total)} tokens total: at this rate you'll get a nuclear reactor on your doorstep and a statue in the data center parking lot.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens en un solo periodo. ¿Pero tú qué coño estás montando, una app o intentando hervir el Atlántico?`, `${compact(total)} tokens in one period. Are you building an app or trying to boil the Atlantic?`), true);
+      add("volumen", pickLanguage(`Con ${compact(total)} tokens ya no eres cliente, eres el motivo por el que nos suben la suscripción a los demás.`, `At ${compact(total)} tokens you're not a customer anymore. You're why the rest of us pay more for our subscriptions.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens quemados: si las GPUs tuvieran sindicato, estarían quemando contenedores con tu cara impresa.`, `${compact(total)} tokens burned: if GPUs had a union, they'd be on the picket line with your face on a placard.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens: has fundido más silicio que un chaval minando criptos con la electricidad de sus padres.`, `${compact(total)} tokens: you've melted more silicon than a kid mining crypto on their parents' power bill.`), true);
+      add("volumen", pickLanguage(`${compact(total)} tokens totales: algún día un niño preguntará por qué se secó el río y saldrá tu gráfica en el telediario.`, `${compact(total)} tokens total: one day a kid will ask why the river dried up and your chart will be on the evening news.`), true);
     }
     // Equivalencias en modo «Con caché leída»
     if (io > 0) {
       const fits = pfFits(PF_BOOKS, io);
       if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
       const forms = [
-        [(x, n) => `Incluso sin contar la caché, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y no te has leído ni el prólogo.`, true],
-        [(x, n) => `Tu entrada y tu salida equivalen a ~${x}× ${n} (aprox.).`, false],
-        [(x, n) => `En texto puro, tus ${compact(io)} tokens dan para ~${x}× ${n}. Luego en las cenas dices que «no tienes tiempo de leer».`, true],
-        [(x, n) => `Con los ${compact(io)} tokens de entrada y salida cabrían ~${x}× ${n}.`, false],
+        [(x, n) => pickLanguage(`Incluso sin contar la caché, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y no te has leído ni el prólogo.`, `Even without cache, your input and output (${compact(io)}) add up to ~${x}× ${tr(n)}. And you haven't read the preface.`), true],
+        [(x, n) => pickLanguage(`Tu entrada y tu salida equivalen a ~${x}× ${n} (aprox.).`, `Your input and output add up to ~${x}× ${tr(n)} (approx.).`), false],
+        [(x, n) => pickLanguage(`En texto puro, tus ${compact(io)} tokens dan para ~${x}× ${n}. Luego en las cenas dices que «no tienes tiempo de leer».`, `In plain text, your ${compact(io)} tokens would fill ~${x}× ${tr(n)}. And then at dinner you say you don't have time to read.`), true],
+        [(x, n) => pickLanguage(`Con los ${compact(io)} tokens de entrada y salida cabrían ~${x}× ${n}.`, `Your ${compact(io)} input and output tokens could fit ~${x}× ${tr(n)}.`), false],
       ];
       pfSpread(fits, 4).forEach(([name, t], i) => {
         const [fn, troll] = forms[i % forms.length];
@@ -2660,20 +3039,25 @@ function pfFunLines(a, {trollOnly = false, mix = pfState.mix} = {}) {
     }
     if (out > 0) {
       const words = out * PF_WORDS_PER_TOKEN;
-      add("tiempo", `Como audiolibro (150 palabras/min), tus ${compact(out)} tokens de salida durarían ~${pfSpan(words / 150 * 60)}.`, false);
+      add("tiempo", pickLanguage(`Como audiolibro (150 palabras/min), tus ${compact(out)} tokens de salida durarían ~${pfSpan(words / 150 * 60)}.`, `As an audiobook (150 words/min), your ${compact(out)} output tokens would last ~${pfSpan(words / 150 * 60)}.`), false);
       const work = words / 40 / 60 / 8;
-      const workText = work >= 440 ? `${decimal.format(work / 220)} años laborables` : pfPlural(Math.max(1, work), "jornada", "jornadas");
-      add("tiempo", `Teclear a mano toda tu salida (${compact(out)}) te llevaría ~${workText}. Menos mal que ya nadie te ve las manos debajo de la mesa.`, true);
+      const workText = work >= 440 ? `${decimal.format(work / 220)} ${pickLanguage("años laborables", "working years")}`
+        : pfPlural(Math.max(1, work), pickLanguage("jornada", "workday"), pickLanguage("jornadas", "workdays"));
+      add("tiempo", pickLanguage(`Teclear a mano toda tu salida (${compact(out)}) te llevaría ~${workText}. Menos mal que ya nadie te ve las manos debajo de la mesa.`, `Typing all your output (${compact(out)}) by hand would take ~${workText}. Good thing nobody can see your hands under the desk these days.`), true);
       if (a.agentSeconds > 600) {
         const wpm = words / (a.agentSeconds / 60);
-        if (wpm >= 40) add("tiempo", `Tu salida cayó a ~${integer.format(wpm)} palabras/min: ${pfTimes(wpm / 40)}× más rápido que tecleando, por si aún fingías que escribes tú.`, true);
+        if (wpm >= 40) add("tiempo", pickLanguage(`Tu salida cayó a ~${integer.format(wpm)} palabras/min: ${pfTimes(wpm / 40)}× más rápido que tecleando, por si aún fingías que escribes tú.`, `Your output landed at ~${integer.format(wpm)} words/min: ${pfTimes(wpm / 40)}× faster than typing, in case you're still pretending you wrote it.`), true);
       }
     }
     if (io > 0) {
       const line = io * 4 * .0025;
       const far = [...PF_DISTANCES].reverse().find(([, d]) => line >= d);
-      add("papel", `Escrito en una sola línea, tu texto (${compact(io)}) mediría ${pfMeters(line)}` +
-        (far ? (line / far[1] >= 2 ? `: como recorrer ${pfTimes(line / far[1])} veces ${far[0]}.` : `: más que ${far[0]}.`) : "."), false);
+      add("papel", pickLanguage(
+        `Escrito en una sola línea, tu texto (${compact(io)}) mediría ${pfMeters(line)}` +
+          (far ? (line / far[1] >= 2 ? `: como recorrer ${pfTimes(line / far[1])} veces ${far[0]}.` : `: más que ${far[0]}.`) : "."),
+        `Printed in one line, your text (${compact(io)}) would stretch ${pfMeters(line)}` +
+          (far ? (line / far[1] >= 2 ? `: that's ${pfTimes(line / far[1])} times ${tr(far[0])}.` : `: farther than ${tr(far[0])}.`) : ".")),
+        false);
     }
   }
 
@@ -2868,7 +3252,7 @@ function pfCells(a, win, onlyRange = false) {
   }
   return cells;
 }
-const pfMonthFormat = new Intl.DateTimeFormat("es", {month: "short"});
+const pfMonthFormat = new Intl.DateTimeFormat(LOCALE, {month: "short"});
 function pfMonthMarks(win) {
   const marks = [];
   const cursor = pfDate(win.start);
@@ -2986,7 +3370,7 @@ function renderProfilePlot(a) {
     const skip = Math.max(1, Math.ceil(span * (span > 365 ? 84 : 62) / plotW));
     months = pts.map(([key], i) => {
       if ((span - 1 - i) % skip) return "";
-      const label = span > 365 ? pfDate(key).toLocaleDateString("es", {month:"short", year:"2-digit"}) : pfDay(key);
+      const label = span > 365 ? pfDate(key).toLocaleDateString(LOCALE, {month:"short", year:"2-digit"}) : pfDay(key);
       return `<text x="${x(i)}" y="12" text-anchor="${i === span - 1 ? "end" : "middle"}">${esc(label)}</text>`;
     }).join("");
     let lastLabel = top + h;  // la etiqueta del 0 ocupa la base: no se solapan
@@ -3111,88 +3495,88 @@ function pfClockSvg(a, size = 260) {
 }
 const PF_CHRONOTYPES = [  // [hasta la hora, títulos posibles]; la hora punta decide el tipo
   [3, [
-    "Búho nocturno: tu hora punta es de madrugada, a las H.",
-    "Criatura de la noche: a las H es cuando más tokens quemas.",
-    "Vida social en coma: a las H con el brillo al máximo mientras el resto del mundo duerme.",
-    "A las H estás en tu salsa: la melatonina salió del chat hace horas.",
-    "Club de la medianoche: tu pico revienta a las H, con el Wi-Fi entero para ti y cero dignidad circadiana.",
-    "A las H, cuando cualquier adulto funcional ya ronca, tú sigues discutiendo a muerte con una máquina.",
-    "Turno de cementerio: tu hora estrella son las H. Mañana tocará jurar que «hoy me acuesto pronto».",
-    "A las H quemando silicio a oscuras: ni las farolas del barrio aguantan este nivel de decadencia.",
-    "Tu pico son las H: oficialmente más cercano a un mapache de contenedor que a un ser humano diurno.",
+    pickLanguage("Búho nocturno: tu hora punta es de madrugada, a las H.", "Night owl: your peak is in the small hours, at H."),
+    pickLanguage("Criatura de la noche: a las H es cuando más tokens quemas.", "Creature of the night: H is when you burn the most tokens."),
+    pickLanguage("Vida social en coma: a las H con el brillo al máximo mientras el resto del mundo duerme.", "Social life in a coma: screen blazing at H while the rest of the world sleeps."),
+    pickLanguage("A las H estás en tu salsa: la melatonina salió del chat hace horas.", "At H you're in your element: melatonin left the chat hours ago."),
+    pickLanguage("Club de la medianoche: tu pico revienta a las H, con el Wi-Fi entero para ti y cero dignidad circadiana.", "Midnight club: you peak at H, with the Wi-Fi all to yourself and no circadian dignity left."),
+    pickLanguage("A las H, cuando cualquier adulto funcional ya ronca, tú sigues discutiendo a muerte con una máquina.", "At H, when any functioning adult is already snoring, you're still arguing with a machine."),
+    pickLanguage("Turno de cementerio: tu hora estrella son las H. Mañana tocará jurar que «hoy me acuesto pronto».", "Graveyard shift: your star hour is H. Tomorrow you'll swear you're going to bed early."),
+    pickLanguage("A las H quemando silicio a oscuras: ni las farolas del barrio aguantan este nivel de decadencia.", "Burning silicon in the dark at H: even the neighborhood streetlights can't stomach this."),
+    pickLanguage("Tu pico son las H: oficialmente más cercano a un mapache de contenedor que a un ser humano diurno.", "Your peak is H: you're officially closer to a dumpster raccoon than a daytime human."),
   ]],
   [6, [
-    "Insomne profesional: tu hora punta llega a las H, cuando solo están despiertos los panaderos y la gente con problemas.",
-    "Vampiro digital: tu pico es a las H, en plena madrugada.",
-    "A las H quemando tokens: o no te has acostado o madrugas por puro odio hacia tu propia existencia.",
-    "Hora bruja a las H: el sol aún ni ha pensado en salir y tú ya llevas medio proyecto encima.",
-    "Tu pico cae a las H: tus ojeras ya deberían cotizar aparte en la Seguridad Social.",
-    "A las H a tope: o estás cambiando el mundo o tomando decisiones muy jodidas con tu salud.",
-    "Pico a las H: a esta hora no sale nada bueno en la vida real, solo prompts desesperados.",
-    "A las H sigues dándole: hasta el servidor está mirando el reloj pensando «tío, acuéstate ya».",
+    pickLanguage("Insomne profesional: tu hora punta llega a las H, cuando solo están despiertos los panaderos y la gente con problemas.", "Professional insomniac: you peak at H, when only bakers and people with problems are awake."),
+    pickLanguage("Vampiro digital: tu pico es a las H, en plena madrugada.", "Digital vampire: your peak is at H, deep in the small hours."),
+    pickLanguage("A las H quemando tokens: o no te has acostado o madrugas por puro odio hacia tu propia existencia.", "Burning tokens at H: either you never went to bed or you got up out of spite."),
+    pickLanguage("Hora bruja a las H: el sol aún ni ha pensado en salir y tú ya llevas medio proyecto encima.", "Witching hour at H: the sun hasn't even considered rising and you're halfway through a project."),
+    pickLanguage("Tu pico cae a las H: tus ojeras ya deberían cotizar aparte en la Seguridad Social.", "You peak at H: the bags under your eyes should be paying their own taxes."),
+    pickLanguage("A las H a tope: o estás cambiando el mundo o tomando decisiones muy jodidas con tu salud.", "Going full tilt at H: either you're changing the world or making some spectacularly bad health choices."),
+    pickLanguage("Pico a las H: a esta hora no sale nada bueno en la vida real, solo prompts desesperados.", "You peak at H: nothing good happens this early, just desperate prompts."),
+    pickLanguage("A las H sigues dándole: hasta el servidor está mirando el reloj pensando «tío, acuéstate ya».", "Still at it at H: even the server is looking at the clock, thinking, ‘Go to bed already.’"),
   ]],
   [9, [
-    "Alondra: tu hora punta llega antes de las 9, a las H.",
-    "A las H ya quemas tokens como si tuvieras la vida solucionada. Qué asco de disciplina.",
-    "Desayuno de campeones a las H: café negro, IA y cero empatía por la gente que duerme.",
-    "A las H ya vas a fuego: o eres de la secta del club de las 5 AM o directamente no has pegado ojo.",
-    "Madrugón sospechoso: a las H ya estás a tope, cuando medio país aún busca las llaves y las ganas de vivir.",
-    "Tu pico llega a las H: productividad matutina que da bastante rabia ajena.",
-    "A las H ya estás fundiendo contexto: o te pagan demasiado o te odias un poquito.",
+    pickLanguage("Alondra: tu hora punta llega antes de las 9, a las H.", "Early bird: your peak is before nine, at H."),
+    pickLanguage("A las H ya quemas tokens como si tuvieras la vida solucionada. Qué asco de disciplina.", "Burning tokens at H as if you've got your life figured out. Disgustingly disciplined."),
+    pickLanguage("Desayuno de campeones a las H: café negro, IA y cero empatía por la gente que duerme.", "Breakfast of champions at H: black coffee, AI and no sympathy for anyone still asleep."),
+    pickLanguage("A las H ya vas a fuego: o eres de la secta del club de las 5 AM o directamente no has pegado ojo.", "You're flying at H: either you're in the 5 a.m. club or you've been up all night."),
+    pickLanguage("Madrugón sospechoso: a las H ya estás a tope, cuando medio país aún busca las llaves y las ganas de vivir.", "Suspiciously early start: you're flat out at H while half the country is still looking for its keys and its will to live."),
+    pickLanguage("Tu pico llega a las H: productividad matutina que da bastante rabia ajena.", "You peak at H: the sort of morning productivity that makes everyone else jealous."),
+    pickLanguage("A las H ya estás fundiendo contexto: o te pagan demasiado o te odias un poquito.", "You're melting context at H: either you're paid too much or you hate yourself a little."),
   ]],
   [12, [
-    "Mañanero: tu pico llega a las H, con el café recién hecho.",
-    "Horario decente: a las H haces como que trabajas mientras la IA te salva el pellejo.",
-    "A las H estás on fire: cara de concentración en la oficina, 90 % del curro delegado al modelo.",
-    "Turno de mañana a las H: parece que madrugas para producir, pero en realidad madrugas para promptear.",
-    "Tu pico cae a las H: productividad de escaparate mientras nadie te mire la pantalla.",
-    "Mañana de trinchera a las H: quemando tokens entre reunión inútil y reunión que pudo ser un correo.",
-    "A las H a pleno rendimiento: cobrando la hora de humano mientras trabaja una máquina.",
+    pickLanguage("Mañanero: tu pico llega a las H, con el café recién hecho.", "Morning person: you peak at H, with a fresh cup of coffee."),
+    pickLanguage("Horario decente: a las H haces como que trabajas mientras la IA te salva el pellejo.", "Respectable hours: at H you look busy while AI saves your skin."),
+    pickLanguage("A las H estás on fire: cara de concentración en la oficina, 90 % del curro delegado al modelo.", "You're on fire at H: serious face at the office, 90% of the work delegated to the model."),
+    pickLanguage("Turno de mañana a las H: parece que madrugas para producir, pero en realidad madrugas para promptear.", "Morning shift at H: you look like you get up early to work, but really it's to prompt."),
+    pickLanguage("Tu pico cae a las H: productividad de escaparate mientras nadie te mire la pantalla.", "You peak at H: showroom productivity, as long as nobody looks at your screen."),
+    pickLanguage("Mañana de trinchera a las H: quemando tokens entre reunión inútil y reunión que pudo ser un correo.", "Morning in the trenches at H: burning tokens between pointless meetings that could have been emails."),
+    pickLanguage("A las H a pleno rendimiento: cobrando la hora de humano mientras trabaja una máquina.", "At full power at H: billing human hours while a machine does the work."),
   ]],
   [14, [
-    "Hora del vermú: tu pico cae justo antes de comer, a las H.",
-    "A las H a todo trapo: quemando tokens con el estómago pidiendo auxilio a gritos.",
-    "Sprint de mediodía a las H: intentando sacar algo decente antes de que te pregunten qué coño has hecho toda la mañana.",
-    "Tu pico es a las H: ni el hambre ni la vida real te frenan cuando el prompt entra en racha.",
-    "Mediodía a tope a las H: fingiendo que todo está bajo control antes de desaparecer a comer.",
-    "A las H metiendo turbo: el clásico ataque de pánico precomida cuando ves que no has entregado nada.",
+    pickLanguage("Hora del vermú: tu pico cae justo antes de comer, a las H.", "Aperitif time: your peak comes right before lunch, at H."),
+    pickLanguage("A las H a todo trapo: quemando tokens con el estómago pidiendo auxilio a gritos.", "Flat out at H: burning tokens while your stomach cries for help."),
+    pickLanguage("Sprint de mediodía a las H: intentando sacar algo decente antes de que te pregunten qué coño has hecho toda la mañana.", "Midday sprint at H: trying to produce something before anyone asks what the hell you did all morning."),
+    pickLanguage("Tu pico es a las H: ni el hambre ni la vida real te frenan cuando el prompt entra en racha.", "You peak at H: hunger and real life can't stop a good prompting streak."),
+    pickLanguage("Mediodía a tope a las H: fingiendo que todo está bajo control antes de desaparecer a comer.", "Full tilt at H: pretending everything's under control before slipping away for lunch."),
+    pickLanguage("A las H metiendo turbo: el clásico ataque de pánico precomida cuando ves que no has entregado nada.", "Turbo mode at H: that classic pre-lunch panic when you realize you haven't delivered anything."),
   ]],
   [16, [
-    "Antisiesta: tu hora punta llega después de comer, a las H.",
-    "Sobremesa letal a las H: el resto en coma digestivo y tú explotando servidores.",
-    "A las H es tu pico: resistiendo la siesta a base de cafeína y pura cabezonería.",
-    "Turno de digestión a las H: le pasas el marrón a la IA porque tu cerebro está apagado digiriendo.",
-    "Ni siesta ni piedad: a las H es cuando más fuerte tiras de la IA.",
-    "A las H con la comida en la garganta y el prompt echando humo: prioridades claras en esta vida.",
+    pickLanguage("Antisiesta: tu hora punta llega después de comer, a las H.", "Anti-nap: your peak comes after lunch, at H."),
+    pickLanguage("Sobremesa letal a las H: el resto en coma digestivo y tú explotando servidores.", "Deadly post-lunch slump at H: everyone else is in a food coma, and you're working the servers."),
+    pickLanguage("A las H es tu pico: resistiendo la siesta a base de cafeína y pura cabezonería.", "You peak at H: fighting off the nap with caffeine and pure stubbornness."),
+    pickLanguage("Turno de digestión a las H: le pasas el marrón a la IA porque tu cerebro está apagado digiriendo.", "Digestion shift at H: you hand off the mess to AI because your brain is busy digesting."),
+    pickLanguage("Ni siesta ni piedad: a las H es cuando más fuerte tiras de la IA.", "No nap, no mercy: H is when you lean hardest on AI."),
+    pickLanguage("A las H con la comida en la garganta y el prompt echando humo: prioridades claras en esta vida.", "At H lunch is still going down and your prompts are smoking. You know your priorities."),
   ]],
   [18, [
-    "Tu fuerte es la tarde: hora punta a las H.",
-    "A las H te entra el apretón de última hora para sacar en dos horas lo que procrastinaste desde las 9.",
-    "Tarde de pico y pala a las H: remontando una mañana que se fue entera en mirar el techo.",
-    "Tu hora estrella son las H: pura remontada desesperada antes de fingir que cierras el chiringuito.",
-    "Tarde productiva a las H: cuando por fin te arranca la neurona ya casi toca plegar.",
-    "A las H quemando el último cartucho: el milagro diario de convertir cinco horas de nada en un entregable.",
+    pickLanguage("Tu fuerte es la tarde: hora punta a las H.", "Afternoons are your thing: your peak is at H."),
+    pickLanguage("A las H te entra el apretón de última hora para sacar en dos horas lo que procrastinaste desde las 9.", "At H comes the last-minute scramble to finish in two hours what you've put off since nine."),
+    pickLanguage("Tarde de pico y pala a las H: remontando una mañana que se fue entera en mirar el techo.", "Nose to the grindstone at H: making up for the morning you spent staring at the ceiling."),
+    pickLanguage("Tu hora estrella son las H: pura remontada desesperada antes de fingir que cierras el chiringuito.", "Your star hour is H: a desperate comeback before pretending you're packing up."),
+    pickLanguage("Tarde productiva a las H: cuando por fin te arranca la neurona ya casi toca plegar.", "Productive afternoon at H: your brain finally boots up just as it's time to leave."),
+    pickLanguage("A las H quemando el último cartucho: el milagro diario de convertir cinco horas de nada en un entregable.", "Firing your last shot at H: the daily miracle of turning five hours of nothing into a deliverable."),
   ]],
   [21, [
-    "Segunda jornada: tu pico llega al caer la tarde, a las H.",
-    "A las H, cuando la gente normal cierra el portátil y se va de cañas, tú le metes quinta a la IA.",
-    "Tu pico es a las H: la hora feliz, pero con tokens en vez de amigos.",
-    "After work de alto rendimiento a las H: desconectar del trabajo trabajando en otra movida peor.",
-    "Atardecer en la trinchera: a las H es cuando de verdad te sueltas la melena.",
-    "A las H en pleno pico: «ahora sí que desconecto» lleva tres semanas siendo una estafa.",
+    pickLanguage("Segunda jornada: tu pico llega al caer la tarde, a las H.", "Second shift: your peak comes in the evening, at H."),
+    pickLanguage("A las H, cuando la gente normal cierra el portátil y se va de cañas, tú le metes quinta a la IA.", "At H, when normal people close the laptop and go for a drink, you shift AI into top gear."),
+    pickLanguage("Tu pico es a las H: la hora feliz, pero con tokens en vez de amigos.", "You peak at H: happy hour, but with tokens instead of friends."),
+    pickLanguage("After work de alto rendimiento a las H: desconectar del trabajo trabajando en otra movida peor.", "High-performance after-work at H: switching off by working on something even worse."),
+    pickLanguage("Atardecer en la trinchera: a las H es cuando de verdad te sueltas la melena.", "Sunset in the trenches: H is when you really let loose."),
+    pickLanguage("A las H en pleno pico: «ahora sí que desconecto» lleva tres semanas siendo una estafa.", "At your peak at H: ‘I'm really logging off now’ has been a lie for three weeks."),
   ]],
   [24, [
-    "Noctámbulo: tu fuerte es la noche, a las H.",
-    "Prime time a las H: mientras la gente normal cena y ve una serie, tú haces sudar al datacenter.",
-    "Noche de vicio a las H: «un último prompt y me acuesto», temporada 4.",
-    "Horario de adulto cuestionable: tu pico cae a las H, justo cuando prometiste apagar pantallas.",
-    "A las H estás desatado: la cena se enfría en el plato pero el contexto sigue ardiendo.",
-    "Tu hora punta son las H: cuando apagan las luces del salón y empieza tu verdadero caos.",
-    "A las H a fuego lento: el horario oficial de «solo voy a mirar una cosa rápida» que acaba a las dos.",
+    pickLanguage("Noctámbulo: tu fuerte es la noche, a las H.", "Night person: you do your best work at night, at H."),
+    pickLanguage("Prime time a las H: mientras la gente normal cena y ve una serie, tú haces sudar al datacenter.", "Prime time at H: normal people eat and watch a show while you make the data center sweat."),
+    pickLanguage("Noche de vicio a las H: «un último prompt y me acuesto», temporada 4.", "Late-night binge at H: ‘One last prompt and then bed,’ season four."),
+    pickLanguage("Horario de adulto cuestionable: tu pico cae a las H, justo cuando prometiste apagar pantallas.", "Questionable adult hours: you peak at H, just when you promised to turn the screens off."),
+    pickLanguage("A las H estás desatado: la cena se enfría en el plato pero el contexto sigue ardiendo.", "You're unleashed at H: dinner gets cold while the context burns."),
+    pickLanguage("Tu hora punta son las H: cuando apagan las luces del salón y empieza tu verdadero caos.", "Your peak is H: the living-room lights go out and your real chaos starts."),
+    pickLanguage("A las H a fuego lento: el horario oficial de «solo voy a mirar una cosa rápida» que acaba a las dos.", "Slow burn at H: the official hour of ‘I'll check one quick thing’ that ends at two."),
   ]],
 ];
-const PF_BLOCKS = [["la madrugada", 0, 6], ["la mañana", 6, 12], ["la tarde", 12, 18], ["la noche", 18, 24]];
-const PF_DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const PF_BLOCKS = [[pickLanguage("la madrugada", "the small hours"), 0, 6], [pickLanguage("la mañana", "the morning"), 6, 12], [pickLanguage("la tarde", "the afternoon"), 12, 18], [pickLanguage("la noche", "the evening"), 18, 24]];
+const PF_DAY_NAMES = pickLanguage(["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"], ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]);
 const pfClockTime = epoch => { const d = new Date(epoch * 1000); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
 function pfHourFacts(a) {
   const t = a.hourTokens, total = t.reduce((x, y) => x + y, 0);
@@ -3202,47 +3586,47 @@ function pfHourFacts(a) {
   // 1. Madrugada (0–6 h)
   const night = Math.round(share(0, 6));
   if (night >= 35) {
-    facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h: tu reloj biológico está oficialmente declarado siniestro total.`);
-    facts.push(`Un ${night} % de tu uso cae de madrugada (0–6 h). La luz del sol ya te debe de dar urticaria.`);
-    facts.push(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: duermes menos que un portero de discoteca con tres cafés.`);
-    facts.push(`El ${night} % de tu actividad es de madrugada: tu cama básicamente es un mueble decorativo carísimo.`);
+    facts.push(pickLanguage(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h: tu reloj biológico está oficialmente declarado siniestro total.`, `${night}% of your tokens go between midnight and 6 a.m.: your body clock is officially a write-off.`));
+    facts.push(pickLanguage(`Un ${night} % de tu uso cae de madrugada (0–6 h). La luz del sol ya te debe de dar urticaria.`, `${night}% of your usage happens between midnight and 6 a.m. Sunlight must give you hives by now.`));
+    facts.push(pickLanguage(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: duermes menos que un portero de discoteca con tres cafés.`, `You burn ${night}% of your tokens between midnight and 6 a.m.: you sleep less than a club bouncer on three coffees.`));
+    facts.push(pickLanguage(`El ${night} % de tu actividad es de madrugada: tu cama básicamente es un mueble decorativo carísimo.`, `${night}% of your activity is in the small hours: your bed is basically an expensive ornament.`));
   } else if (night >= 15) {
-    facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h. La almohada ya ni pregunta por ti.`);
-    facts.push(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: nocturnidad, alevosía y ojeras sin receta.`);
-    facts.push(`Un ${night} % de tus tokens sale de madrugada (0–6 h): mañana tocará ir en piloto automático odiando al mundo.`);
-    facts.push(`El ${night} % entre las 0 y las 6 h: cada vez que dices «me acuesto pronto» se muere un despertador.`);
+    facts.push(pickLanguage(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h. La almohada ya ni pregunta por ti.`, `${night}% of your tokens go between midnight and 6 a.m. Your pillow doesn't even ask about you anymore.`));
+    facts.push(pickLanguage(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: nocturnidad, alevosía y ojeras sin receta.`, `You burn ${night}% of your tokens between midnight and 6 a.m.: late nights, dark circles, no prescription.`));
+    facts.push(pickLanguage(`Un ${night} % de tus tokens sale de madrugada (0–6 h): mañana tocará ir en piloto automático odiando al mundo.`, `${night}% of your tokens go in the small hours (midnight to 6 a.m.): tomorrow you'll be on autopilot hating the world.`));
+    facts.push(pickLanguage(`El ${night} % entre las 0 y las 6 h: cada vez que dices «me acuesto pronto» se muere un despertador.`, `${night}% between midnight and 6 a.m.: every time you say ‘early night,’ an alarm clock dies.`));
   } else if (night >= 5) {
-    facts.push(`El ${night} % de tus tokens cae entre las 0 y las 6 h: algún trasnoche traicionero sí te pegas.`);
-    facts.push(`Un ${night} % de tu consumo pasa entre las 0 y las 6 h: lo justo para cagarte en todo cuando suene la alarma.`);
+    facts.push(pickLanguage(`El ${night} % de tus tokens cae entre las 0 y las 6 h: algún trasnoche traicionero sí te pegas.`, `${night}% of your tokens go between midnight and 6 a.m.: the occasional late night still gets you.`));
+    facts.push(pickLanguage(`Un ${night} % de tu consumo pasa entre las 0 y las 6 h: lo justo para cagarte en todo cuando suene la alarma.`, `${night}% of your usage is between midnight and 6 a.m.: just enough to curse everything when the alarm goes off.`));
   } else if (night > 0) {
-    facts.push(`Solo un ${night} % entre las 0 y las 6 h: algún desliz de madrugada, pero casi pareces persona.`);
+    facts.push(pickLanguage(`Solo un ${night} % entre las 0 y las 6 h: algún desliz de madrugada, pero casi pareces persona.`, `Only ${night}% between midnight and 6 a.m.: the odd late night, but you almost pass for human.`));
   } else {
-    facts.push("0 % de tokens entre las 0 y las 6 h: duermes como una persona funcional. Qué asco de estabilidad mental.");
-    facts.push("Cero tokens de madrugada (0–6 h): respetas el sueño como si tuvieras la vida y los impuestos al día.");
+    facts.push(pickLanguage("0 % de tokens entre las 0 y las 6 h: duermes como una persona funcional. Qué asco de estabilidad mental.", "0% of tokens between midnight and 6 a.m.: you sleep like a functioning person. What an obnoxious level of stability."));
+    facts.push(pickLanguage("Cero tokens de madrugada (0–6 h): respetas el sueño como si tuvieras la vida y los impuestos al día.", "No tokens in the small hours (midnight to 6 a.m.): you respect sleep like someone whose life and taxes are in order."));
   }
   // 2. Franja dominante y concentración
   const block = PF_BLOCKS.map(([name, from, to]) => [name, from, to, share(from, to)]).sort((x, y) => y[3] - x[3])[0];
-  facts.push(`La franja que más pesa es ${block[0]} (${block[1]}–${block[2]} h): ${pfPct(block[3])} de tus tokens.`);
-  if (block[3] >= 55) facts.push(`Más de la mitad de tu uso (${pfPct(block[3])}) vive en ${block[0]}: eres más predecible que un jubilado vigilando una obra.`);
+  facts.push(pickLanguage(`La franja que más pesa es ${block[0]} (${block[1]}–${block[2]} h): ${pfPct(block[3])} de tus tokens.`, `Your busiest time block is ${block[0]} (${block[1]}:00–${block[2]}:00): ${pfPct(block[3])} of your tokens.`));
+  if (block[3] >= 55) facts.push(pickLanguage(`Más de la mitad de tu uso (${pfPct(block[3])}) vive en ${block[0]}: eres más predecible que un jubilado vigilando una obra.`, `More than half your usage (${pfPct(block[3])}) is in ${block[0]}: you're more predictable than a retiree watching roadworks.`));
   const sorted = [...t].sort((x, y) => y - x);
   let half = 0, acc = 0;
   while (acc < total / 2) acc += sorted[half++];
-  if (half <= 2) facts.push(`La mitad de tus tokens caen en solo ${half} ${half === 1 ? "hora" : "horas"}: entras, revientas el servidor y desapareces como un fugitivo.`);
-  else if (half <= 4) facts.push(`La mitad de tus tokens se concentran en solo ${half} horas del día: ráfagas cortas y sin piedad.`);
-  else if (half >= 9) facts.push(`Hacen falta ${half} horas distintas para juntar la mitad de tus tokens: le das a la IA todo el santo día como si fuera tabaco.`);
-  else if (half >= 8) facts.push(`Repartes el vicio por todo el reloj: hacen falta ${half} horas distintas para juntar la mitad de tus tokens.`);
+  if (half <= 2) facts.push(pickLanguage(`La mitad de tus tokens caen en solo ${half} ${half === 1 ? "hora" : "horas"}: entras, revientas el servidor y desapareces como un fugitivo.`, `Half your tokens land in just ${half} ${half === 1 ? "hour" : "hours"}: you turn up, torch the server, and vanish like a fugitive.`));
+  else if (half <= 4) facts.push(pickLanguage(`La mitad de tus tokens se concentran en solo ${half} horas del día: ráfagas cortas y sin piedad.`, `Half your tokens cluster in just ${half} hours: short, merciless bursts.`));
+  else if (half >= 9) facts.push(pickLanguage(`Hacen falta ${half} horas distintas para juntar la mitad de tus tokens: le das a la IA todo el santo día como si fuera tabaco.`, `It takes ${half} separate hours to account for half your tokens: you use AI all day as if it were nicotine.`));
+  else if (half >= 8) facts.push(pickLanguage(`Repartes el vicio por todo el reloj: hacen falta ${half} horas distintas para juntar la mitad de tus tokens.`, `You spread the habit around the clock: it takes ${half} separate hours to account for half your tokens.`));
   const top = Math.round(100 * sorted[0] / total);
-  if (top >= 25) facts.push(`Solo la hora de las ${a.peak}:00 se traga el ${top} % de tus tokens: a esa hora no respondes ni al timbre ni a tu madre.`);
-  else if (top >= 12) facts.push(`La hora de las ${a.peak}:00, ella sola, se lleva el ${top} % de tus tokens.`);
-  else facts.push(`Tu hora punta (${a.peak}:00) solo concentra el ${top} %: vas soltando veneno constante durante todo el día.`);
+  if (top >= 25) facts.push(pickLanguage(`Solo la hora de las ${a.peak}:00 se traga el ${top} % de tus tokens: a esa hora no respondes ni al timbre ni a tu madre.`, `The ${a.peak}:00 hour alone eats ${top}% of your tokens: at that hour you won't answer the door or your mother.`));
+  else if (top >= 12) facts.push(pickLanguage(`La hora de las ${a.peak}:00, ella sola, se lleva el ${top} % de tus tokens.`, `The ${a.peak}:00 hour alone accounts for ${top}% of your tokens.`));
+  else facts.push(pickLanguage(`Tu hora punta (${a.peak}:00) solo concentra el ${top} %: vas soltando veneno constante durante todo el día.`, `Your peak hour (${a.peak}:00) accounts for only ${top}%: you keep the throttle open all day.`));
   // 3. Cruce sincronizado entre tu reloj y tu intensidad real de tokens
   if (a.sum[0] >= 5e8 && (a.peak < 6 || a.peak >= 22)) {
-    facts.push(`Quemar ${compact(a.sum[0])} tokens con pico a las ${a.peak}:00 ya no es trasnochar, es tener un problema muy serio con el sueño y el silicio.`);
-    facts.push(`${compact(a.sum[0])} tokens y hora punta a las ${a.peak}:00: tus vecinos duermen y tú estás haciendo horas extra para una máquina.`);
+    facts.push(pickLanguage(`Quemar ${compact(a.sum[0])} tokens con pico a las ${a.peak}:00 ya no es trasnochar, es tener un problema muy serio con el sueño y el silicio.`, `Burning ${compact(a.sum[0])} tokens with a ${a.peak}:00 peak isn't just a late night anymore: it's a serious problem with sleep and silicon.`));
+    facts.push(pickLanguage(`${compact(a.sum[0])} tokens y hora punta a las ${a.peak}:00: tus vecinos duermen y tú estás haciendo horas extra para una máquina.`, `${compact(a.sum[0])} tokens and a peak at ${a.peak}:00: your neighbors sleep while you work overtime for a machine.`));
   } else if (a.sum[0] < 1e6 && (a.peak < 6 || a.peak >= 22)) {
-    facts.push(`Trasnochas a las ${a.peak}:00 pero solo llevas ${compact(a.sum[0])} tokens: desvelo de postureo, todavía te puedes salvar.`);
+    facts.push(pickLanguage(`Trasnochas a las ${a.peak}:00 pero solo llevas ${compact(a.sum[0])} tokens: desvelo de postureo, todavía te puedes salvar.`, `You're still at it at ${a.peak}:00 but you've only used ${compact(a.sum[0])} tokens: performative late-night work. There's still hope.`));
   } else if (a.sum[0] >= 5e8 && a.peak >= 9 && a.peak < 18) {
-    facts.push(`Con ${compact(a.sum[0])} tokens y pico a las ${a.peak}:00, en tu trabajo deben pensar que tecleas con ocho brazos.`);
+    facts.push(pickLanguage(`Con ${compact(a.sum[0])} tokens y pico a las ${a.peak}:00, en tu trabajo deben pensar que tecleas con ocho brazos.`, `With ${compact(a.sum[0])} tokens and a ${a.peak}:00 peak, your coworkers must think you type with eight arms.`));
   }
   // 4. El tramo más largo sin un solo token, dando la vuelta a la medianoche: marca tu descanso real.
   let gap = null;
@@ -3253,26 +3637,26 @@ function pfHourFacts(a) {
     if (!gap || n > gap.n) gap = {h, n};
   }
   if (gap && gap.n >= 9) {
-    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h de paz): al menos queda alguien en internet que duerme.`);
-    facts.push(`Tu jornada con la IA arranca a las ${(gap.h + gap.n) % 24} h y se apaga a las ${gap.h} h. Horario casi de persona civilizada.`);
+    facts.push(pickLanguage(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h de paz): al menos queda alguien en internet que duerme.`, `From ${gap.h}:00 to ${(gap.h + gap.n) % 24}:00 you use zero tokens (${gap.n} hours of peace): at least someone on the internet sleeps.`));
+    facts.push(pickLanguage(`Tu jornada con la IA arranca a las ${(gap.h + gap.n) % 24} h y se apaga a las ${gap.h} h. Horario casi de persona civilizada.`, `Your AI workday starts at ${(gap.h + gap.n) % 24}:00 and shuts down at ${gap.h}:00. Almost civilized hours.`));
   } else if (gap && gap.n >= 5) {
-    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h): tu ventana oficial de sueño o de fingir vida social.`);
-    facts.push(`Tu reloj se enciende a las ${(gap.h + gap.n) % 24} h y muere a las ${gap.h} h.`);
+    facts.push(pickLanguage(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h): tu ventana oficial de sueño o de fingir vida social.`, `From ${gap.h}:00 to ${(gap.h + gap.n) % 24}:00 you use zero tokens (${gap.n} hours): your official window for sleep or a pretend social life.`));
+    facts.push(pickLanguage(`Tu reloj se enciende a las ${(gap.h + gap.n) % 24} h y muere a las ${gap.h} h.`, `Your clock switches on at ${(gap.h + gap.n) % 24}:00 and dies at ${gap.h}:00.`));
   } else if (gap && gap.n >= 2) {
-    facts.push(`Tu mayor pausa sin IA son solo ${gap.n} horas (de ${gap.h} a ${(gap.h + gap.n) % 24} h): duermes menos que un becario en semana de entrega.`);
-    facts.push(`Solo apagas de ${gap.h} a ${(gap.h + gap.n) % 24} h (${gap.n} h): eso no es dormir, es pestañear un poco más largo.`);
+    facts.push(pickLanguage(`Tu mayor pausa sin IA son solo ${gap.n} horas (de ${gap.h} a ${(gap.h + gap.n) % 24} h): duermes menos que un becario en semana de entrega.`, `Your longest break from AI is just ${gap.n} hours (${gap.h}:00 to ${(gap.h + gap.n) % 24}:00): you sleep less than an intern on deadline.`));
+    facts.push(pickLanguage(`Solo apagas de ${gap.h} a ${(gap.h + gap.n) % 24} h (${gap.n} h): eso no es dormir, es pestañear un poco más largo.`, `You only switch off from ${gap.h}:00 to ${(gap.h + gap.n) % 24}:00 (${gap.n} hours): that's not sleep, just a long blink.`));
   } else if (gap && gap.n === 1) {
-    facts.push(`Solo hay una hora muerta en todo tu reloj (las ${gap.h}:00): probablemente cuando te duchas, si es que te duchas.`);
+    facts.push(pickLanguage(`Solo hay una hora muerta en todo tu reloj (las ${gap.h}:00): probablemente cuando te duchas, si es que te duchas.`, `Only one dead hour all day (${gap.h}:00): probably when you shower, if you shower.`));
   } else if (t.every(Boolean)) {
-    facts.push("Has usado la IA en las 24 horas del día: ni una hora limpia en el reloj. ¿Duermes por turnos o a ratos en el váter?");
-    facts.push("El reloj está pintado entero, sin un solo hueco: tu médico de cabecera va a pedir el traslado.");
-    facts.push("24 de 24 horas con actividad: el único momento en que descansas es mientras la IA está pensando.");
-    facts.push("Ni una puta hora vacía en el reloj de 24 h: tu ciclo circadiano es una leyenda urbana.");
+    facts.push(pickLanguage("Has usado la IA en las 24 horas del día: ni una hora limpia en el reloj. ¿Duermes por turnos o a ratos en el váter?", "You've used AI in all 24 hours of the day: not one clean hour on the clock. Do you sleep in shifts or on the toilet?"));
+    facts.push(pickLanguage("El reloj está pintado entero, sin un solo hueco: tu médico de cabecera va a pedir el traslado.", "The whole clock is filled in without a single gap. Your doctor is going to ask for a transfer."));
+    facts.push(pickLanguage("24 de 24 horas con actividad: el único momento en que descansas es mientras la IA está pensando.", "Activity in 24 out of 24 hours: your only break is while AI is thinking."));
+    facts.push(pickLanguage("Ni una puta hora vacía en el reloj de 24 h: tu ciclo circadiano es una leyenda urbana.", "Not a single damn empty hour on the 24-hour clock: your circadian rhythm is an urban legend."));
   }
   const msgPeak = a.hours.some(Boolean) ? a.hours.indexOf(Math.max(...a.hours)) : null;
   if (msgPeak !== null && msgPeak !== a.peak) {
-    facts.push(`Escribes más mensajes a las ${msgPeak}:00, pero los tokens se disparan a las ${a.peak}:00: ahí es cuando sueltas los tochos sin filtro.`);
-    facts.push(`A las ${msgPeak}:00 estás charlatán, pero a las ${a.peak}:00 es cuando revientas el contador de tokens.`);
+    facts.push(pickLanguage(`Escribes más mensajes a las ${msgPeak}:00, pero los tokens se disparan a las ${a.peak}:00: ahí es cuando sueltas los tochos sin filtro.`, `You write the most messages at ${msgPeak}:00, but tokens spike at ${a.peak}:00: that's when the unfiltered walls of text come out.`));
+    facts.push(pickLanguage(`A las ${msgPeak}:00 estás charlatán, pero a las ${a.peak}:00 es cuando revientas el contador de tokens.`, `You're chatty at ${msgPeak}:00, but ${a.peak}:00 is when you break the token counter.`));
   }
   // 5. Días de la semana del periodo
   const week = new Array(7).fill(0);
@@ -3281,55 +3665,55 @@ function pfHourFacts(a) {
   if (weekTotal > 0) {
     const weekend = Math.round(100 * (week[0] + week[6]) / weekTotal);
     if (weekend >= 35) {
-      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens: sábado y domingo tampoco libras, qué vida tan deprimentemente productiva.`);
-      facts.push(`Un ${weekend} % de tu uso cae en finde: tus amigos ya ni te escriben porque saben que estás encerrado con la IA.`);
+      facts.push(pickLanguage(`El fin de semana se lleva el ${weekend} % de tus tokens: sábado y domingo tampoco libras, qué vida tan deprimentemente productiva.`, `The weekend takes ${weekend}% of your tokens: you don't get Saturday or Sunday off either. Depressingly productive.`));
+      facts.push(pickLanguage(`Un ${weekend} % de tu uso cae en finde: tus amigos ya ni te escriben porque saben que estás encerrado con la IA.`, `${weekend}% of your usage is on weekends: your friends don't even text anymore, knowing you're shut in with AI.`));
     } else if (weekend >= 15) {
-      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens: lo de «el viernes desconecto» duró exactamente diez minutos.`);
-      facts.push(`El ${weekend} % en fin de semana: descansas tan mal que hasta el domingo trabajas gratis.`);
+      facts.push(pickLanguage(`El fin de semana se lleva el ${weekend} % de tus tokens: lo de «el viernes desconecto» duró exactamente diez minutos.`, `The weekend takes ${weekend}% of your tokens: ‘I'm logging off on Friday’ lasted exactly ten minutes.`));
+      facts.push(pickLanguage(`El ${weekend} % en fin de semana: descansas tan mal que hasta el domingo trabajas gratis.`, `${weekend}% on weekends: you're so bad at resting, you even work for free on Sundays.`));
     } else if (weekend >= 5) {
-      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens.`);
+      facts.push(pickLanguage(`El fin de semana se lleva el ${weekend} % de tus tokens.`, `The weekend accounts for ${weekend}% of your tokens.`));
     } else if (a.active >= 10 && a.span >= 14) {
-      facts.push("Respetas el fin de semana: casi no tocas la IA en sábado ni domingo. Qué rabia de salud mental.");
+      facts.push(pickLanguage("Respetas el fin de semana: casi no tocas la IA en sábado ni domingo. Qué rabia de salud mental.", "You respect the weekend: you barely touch AI on Saturdays or Sundays. Annoyingly healthy."));
     }
     const best = week.indexOf(Math.max(...week));
     if (best === 0 || best === 6)
-      facts.push(`Tu día más bestia es el ${PF_DAY_NAMES[best]} (${pfPct(100 * week[best] / weekTotal)}): mientras el resto sobrevive a la resaca, tú quemas contexto.`);
+      facts.push(pickLanguage(`Tu día más bestia es el ${PF_DAY_NAMES[best]} (${pfPct(100 * week[best] / weekTotal)}): mientras el resto sobrevive a la resaca, tú quemas contexto.`, `Your wildest day is ${PF_DAY_NAMES[best]} (${pfPct(100 * week[best] / weekTotal)}): while everyone else nurses a hangover, you burn context.`));
     else if (best === 1)
-      facts.push(`Tu día fuerte es el lunes (${pfPct(100 * week[best] / weekTotal)}): empiezas la semana delegándole tu existencia a la IA desde el minuto uno.`);
+      facts.push(pickLanguage(`Tu día fuerte es el lunes (${pfPct(100 * week[best] / weekTotal)}): empiezas la semana delegándole tu existencia a la IA desde el minuto uno.`, `Monday is your strongest day (${pfPct(100 * week[best] / weekTotal)}): you delegate your existence to AI from minute one.`));
     else if (best === 5)
-      facts.push(`Tu día fuerte es el viernes (${pfPct(100 * week[best] / weekTotal)}): rematando a la desesperada todo lo que dejaste para «luego».`);
+      facts.push(pickLanguage(`Tu día fuerte es el viernes (${pfPct(100 * week[best] / weekTotal)}): rematando a la desesperada todo lo que dejaste para «luego».`, `Friday is your strongest day (${pfPct(100 * week[best] / weekTotal)}): a desperate dash to finish everything you put off until ‘later.’`));
     else
-      facts.push(`Tu día fuerte es el ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} de tus tokens.`);
+      facts.push(pickLanguage(`Tu día fuerte es el ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} de tus tokens.`, `Your strongest day is ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} of your tokens.`));
     const quiet = week.indexOf(Math.min(...week));
-    if (quiet !== best && a.span >= 14) facts.push(`El ${PF_DAY_NAMES[quiet]} es tu día más tranquilo: solo ${pfPct(100 * week[quiet] / weekTotal)} de tus tokens.`);
+    if (quiet !== best && a.span >= 14) facts.push(pickLanguage(`El ${PF_DAY_NAMES[quiet]} es tu día más tranquilo: solo ${pfPct(100 * week[quiet] / weekTotal)} de tus tokens.`, `${PF_DAY_NAMES[quiet]} is your quietest day: only ${pfPct(100 * week[quiet] / weekTotal)} of your tokens.`));
   }
   // 6. Sesiones y récords horarios del periodo
   if (a.longest) {
     if (a.longest.s[2] >= 6 * 3600)
-      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ya deberías pagar alquiler a la silla.`);
+      facts.push(pickLanguage(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ya deberías pagar alquiler a la silla.`, `Your longest session lasted ${pfDuration(a.longest.s[2])} from ${pfClockTime(a.longest.s[1])}: time to start paying rent to your chair.`));
     else if (a.longest.s[2] >= 4 * 3600)
-      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: eso ya cuenta como secuestro voluntario.`);
+      facts.push(pickLanguage(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: eso ya cuenta como secuestro voluntario.`, `Your longest session lasted ${pfDuration(a.longest.s[2])} from ${pfClockTime(a.longest.s[1])}: that's practically a self-imposed hostage situation.`));
     else if (a.longest.s[2] >= 2 * 3600)
-      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ni para estirar las piernas te levantaste.`);
+      facts.push(pickLanguage(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ni para estirar las piernas te levantaste.`, `Your longest session lasted ${pfDuration(a.longest.s[2])} from ${pfClockTime(a.longest.s[1])}: you didn't even get up to stretch your legs.`));
     else
-      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} y empezó a las ${pfClockTime(a.longest.s[1])}.`);
+      facts.push(pickLanguage(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} y empezó a las ${pfClockTime(a.longest.s[1])}.`, `Your longest session lasted ${pfDuration(a.longest.s[2])} and started at ${pfClockTime(a.longest.s[1])}.`));
   }
   if (a.sessions && a.active) {
     const perDay = a.sessions / a.active;
     if (perDay >= 8)
-      facts.push(`Abres de media ${pfTimes(perDay)} sesiones por día activo: tienes la capacidad de atención de un pez dorado con cafeína.`);
+      facts.push(pickLanguage(`Abres de media ${pfTimes(perDay)} sesiones por día activo: tienes la capacidad de atención de un pez dorado con cafeína.`, `You open an average of ${pfTimes(perDay)} sessions per active day: the attention span of a caffeinated goldfish.`));
     else if (perDay >= 5)
-      facts.push(`Abres de media ${pfTimes(perDay)} sesiones cada día activo: entras y sales más que un gato en la puerta del balcón.`);
+      facts.push(pickLanguage(`Abres de media ${pfTimes(perDay)} sesiones cada día activo: entras y sales más que un gato en la puerta del balcón.`, `You open an average of ${pfTimes(perDay)} sessions every active day: in and out like a cat at the balcony door.`));
     else
-      facts.push(`Abres de media ${pfTimes(perDay)} sesiones por cada día que usas la IA.`);
+      facts.push(pickLanguage(`Abres de media ${pfTimes(perDay)} sesiones por cada día que usas la IA.`, `You open an average of ${pfTimes(perDay)} sessions on each day you use AI.`));
   }
-  if (a.maxDay) facts.push(`Tu día récord fue el ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens en 24 horas.`);
+  if (a.maxDay) facts.push(pickLanguage(`Tu día récord fue el ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens en 24 horas.`, `Your record day was ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens in 24 hours.`));
   return facts;
 }
 function pfHourLine(a) {
   if (a.peak === null) return "";
   const titles = PF_CHRONOTYPES.find(([until]) => a.peak < until)[1];
-  const title = pfPick(titles, a).replace("H", `${a.peak}:00`);
+  const title = pfPick(titles, a).replace(/\bH\b/, `${a.peak}:00`);
   const fact = pfPick(pfHourFacts(a), a, 3);
   return fact ? `${title} ${fact}` : title;
 }
@@ -3388,6 +3772,7 @@ byId("pfBadge").addEventListener("click", event => {
 });
 function renderProfileHero() {
   const name = pfInfo.name || "Mi perfil";
+  byId("pfName").toggleAttribute("data-no-translate", Boolean(pfInfo.name));
   byId("pfName").textContent = name;
   byId("pfHandle").hidden = !pfInfo.handle;
   byId("pfHandle").textContent = "@" + pfInfo.handle;
@@ -3624,19 +4009,19 @@ function renderProfileProjects() {
   const sort = byId("pfProjectSort").value;
   const byCost = sort === "cost";
   const projects = [...a.projects];
-  if (sort === "name") projects.sort((x, y) => x.name.localeCompare(y.name, "es", {numeric: true}));
+  if (sort === "name") projects.sort((x, y) => x.name.localeCompare(y.name, LOCALE, {numeric: true}));
   if (byCost) projects.sort((x, y) => Number(x.unpriced === x.tokens) - Number(y.unpriced === y.tokens) || y.cost - x.cost);
   byId("pfProjectSort").disabled = projects.length < 2;
   const max = byCost ? costly?.cost : a.projects[0]?.tokens;
   const projectRows = pfListRows("Projects", projects, 6, "proyectos");
   byId("pfProjectsNote").textContent = integer.format(a.projects.length);
-  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}Mayor valor a precio de API</span><b>${esc(costly.name)}</b>
+  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}Mayor valor a precio de API</span><b data-no-translate>${esc(costly.name)}</b>
       <small><span class="money">${costText(costly.cost, costly.unpriced, costly.tokens - costly.unpriced)}</span> en API · ${compact(costly.tokens)} tokens</small></div>` : "") +
     `<div class="pf-rank">${projectRows.map(pr => {
       const price = `<span class="money">${costText(pr.cost, pr.unpriced, pr.tokens - pr.unpriced)}</span>`;
       const tokens = compact(pr.tokens) + " tokens";
       const share = max ? 100 * (byCost ? pr.cost : pr.tokens) / max : 0;
-      return `<div class="pf-model"><div class="top"><b>${esc(pr.name)}</b>
+      return `<div class="pf-model"><div class="top"><b data-no-translate>${esc(pr.name)}</b>
         <span>${byCost ? price + " · " + tokens : tokens + " · " + price}</span></div>
         <div class="track"><div style="width:${share}%;background:${byCost ? "var(--codex)" : a.color}"></div></div></div>`;
     }).join("") || '<p class="muted">Sin proyectos en este periodo.</p>'}</div>`;
@@ -3671,7 +4056,7 @@ function renderProfileModels() {
     const left = x[field], right = y[field];
     // Los precios y porcentajes desconocidos van al final en ambas direcciones.
     if (left === null || right === null) return Number(left === null) - Number(right === null);
-    const diff = field === "name" ? left.localeCompare(right, "es", {numeric: true}) : left - right;
+    const diff = field === "name" ? left.localeCompare(right, LOCALE, {numeric: true}) : left - right;
     return ascending ? diff : -diff;
   });
   byId("pfModels").innerHTML = pfListRows("Models", eff.rows, 10, "modelos").map(r => `<tr>
@@ -3776,10 +4161,12 @@ async function pfRenderCard() {
   canvas.width = W * scale; canvas.height = H * scale;
   const ctx = canvas.getContext("2d");
   ctx.scale(scale, scale);
-  const text = (t, x, y, size, color = "#f3f4fa", weight = 400, align = "left") => {
+  const text = (t, x, y, size, color = "#f3f4fa", weight = 400, align = "left", localize = true) => {
+    if (localize) t = tr(t);
     ctx.font = `${weight} ${size}px ${font}`; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(t, x, y);
   };
-  const fit = (t, max, size, weight = 400) => {
+  const fit = (t, max, size, weight = 400, localize = true) => {
+    if (localize) t = tr(t);
     ctx.font = `${weight} ${size}px ${font}`;
     while (t.length > 3 && ctx.measureText(t).width > max) t = t.slice(0, -2) + "…";
     return t;
@@ -3801,7 +4188,7 @@ async function pfRenderCard() {
     text((pfInfo.name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase(), ax, ay + 15, 42, "#efeaff", 700, "center");
   }
   ctx.restore();
-  text(fit(pfInfo.name || "Mi perfil", 560, 40, 700), ax + 90, ay - 8, 40, "#f3f4fa", 700);
+  text(fit(pfInfo.name || "Mi perfil", 560, 40, 700, !pfInfo.name), ax + 90, ay - 8, 40, "#f3f4fa", 700, "left", !pfInfo.name);
   if (pfInfo.handle) text("@" + pfInfo.handle, ax + 90, ay + 26, 20, "#969db4");
   const [, levelName, levelColor] = pfLevel(a.allTime);
   ctx.font = `650 15px ${font}`;
@@ -3957,7 +4344,7 @@ async function pfRenderCard() {
     y += (wrapped.length - 1) * 24;
   }
   y += 46;
-  text(`Generado con ChosToken · ${new Date().toLocaleDateString("es", {day: "numeric", month: "long", year: "numeric"})} · datos locales; valor de API y huella estimados`,
+  text(`Generado con ChosToken · ${new Date().toLocaleDateString(LOCALE, {day: "numeric", month: "long", year: "numeric"})} · datos locales; valor de API y huella estimados`,
     W / 2, y, 13, "#6d7389", 400, "center");
   // Recorta el lienzo a lo que se ha dibujado.
   const out = document.createElement("canvas");
@@ -4429,7 +4816,8 @@ function load(force = false, wait = false) {
   return queuedForce;
 }
 function updateText(el, value) {
-  if (el.textContent !== value) el.textContent = value;
+  const localized = tr(value);
+  if (el.textContent !== localized) el.textContent = localized;
 }
 function refreshState(state, message = "") {
   const status = byId("status");
@@ -4624,7 +5012,7 @@ async function updateRequest(action) {
   if (!res.ok) throw new Error("Sin respuesta del motor.");
   return res.json();
 }
-const updateMB = n => (n / 1048576).toLocaleString("es-ES", {maximumFractionDigits: 1}) + " MB";
+const updateMB = n => (n / 1048576).toLocaleString(LOCALE, {maximumFractionDigits: 1}) + " MB";
 const updateName = (version, revision) => "v" + version + (revision && revision !== "local" ? " · " + revision : "");
 // Notas de la release (Markdown de GitHub). Se pintan con nodos y textContent, nunca con innerHTML:
 // párrafos, listas con «-», «*» o «•», títulos «#» o líneas cortas acabadas en «:», citas «>», **negrita** y `código`.
@@ -4709,7 +5097,7 @@ function renderUpdate(s) {
   page.hidden = !(latest && s.available && !bridge);
   if (latest) page.href = latest.url;
   notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready" && renderUpdateNotes(notes, latest.notes));
-  const installed = "Tienes v" + s.current.version + ".";
+  const installed = pickLanguage("Tienes v", "You have v") + s.current.version + ".";
   if (s.state === "checking") text.textContent = "Buscando la última versión en GitHub…";
   else if (s.state === "downloading") {
     text.textContent = `Descargando ${target.name || target.tag}… ${updateMB(s.received)} de ${updateMB(s.total)}`;
@@ -4731,15 +5119,15 @@ function renderUpdate(s) {
   } else if (s.state === "error") {
     text.textContent = s.message || "No se pudo completar la actualización.";
   } else if (!latest) {
-    text.textContent = installed + " Pulsa el botón para comprobar si hay una versión nueva.";
+    text.textContent = installed + " " + tr("Pulsa el botón para comprobar si hay una versión nueva.");
   } else if (!s.available) {
-    text.textContent = installed + " Es la última versión.";
+    text.textContent = installed + " " + tr("Es la última versión.");
   } else {
-    const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString("es-ES", {day: "numeric", month: "long", year: "numeric"}) : "";
+    const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString(LOCALE, {day: "numeric", month: "long", year: "numeric"}) : "";
     const releaseName = latest.name?.includes(latest.tag) ? latest.name
       : latest.name ? `${latest.name} (${latest.tag})` : latest.tag;
-    text.textContent = notice ? `Disponible: ${latest.tag}${date}. ${installed}`
-      : `Hay una versión nueva: ${releaseName}${date}. ${installed}`;
+    text.textContent = (notice ? pickLanguage("Disponible: ", "Available: ") + latest.tag
+      : pickLanguage("Hay una versión nueva: ", "A new version is available: ") + releaseName) + date + ". " + installed;
     if (s.canInstall) {
       action.hidden = false; action.disabled = false;
       action.textContent = "Descargar actualización";
