@@ -218,6 +218,25 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(len(summary["spend"]["days"]), 50)
         self.assertEqual(len(set(p["name"] for p in summary["projects"])), 2)
 
+    def test_proyectos_por_herramienta_incluyen_los_que_quedan_fuera_del_top_general(self):
+        day = dt.date.today().isoformat()
+        registros = [(day, "anthropic", "Claude · Trabajo", "m", 100, str(self.root / f"claude-{i}"), 0)
+                     for i in range(13)]
+        shared = str(self.root / "compartido")
+        registros.extend([
+            (day, "openai", "Codex · Personal", "m", 30, shared, 0),
+            (day, "gemini", "Antigravity", "m", 20, shared, 0),
+            (day, "openai", "Codex", "m", 10, str(self.root / "codex"), 0),
+        ])
+
+        summary = app.usage_summary([registros])
+        filtered = summary["projectsByTool"]
+        self.assertEqual(summary["projects"], filtered["claude"])
+        self.assertEqual(len(filtered["claude"]), 12)
+        self.assertEqual([p["name"] for p in filtered["codex"]], ["compartido", "codex"])
+        self.assertEqual(filtered["antigravity"], [filtered["codex"][0]])
+        self.assertEqual(filtered["codex"][0]["tokens"], 50)
+
     def test_estado_ilegible(self):
         app.STATE_FILE.write_bytes(b"{")
         with patch.object(app.sys, "stderr"):
@@ -639,6 +658,19 @@ class Auditoria(unittest.TestCase):
             run.side_effect = [run.return_value, app.subprocess.TimeoutExpired("agy", 5)]
             tile = app.antigravity_limits_uncached()[0]
         self.assertIn("no responde", tile["error"])
+
+    def test_agy_windows_solo_resuelve_el_ejecutable_en_segundo_plano(self):
+        wrapper = self.root / "agy.cmd"
+        wrapper.touch()
+        binary = self.root / "AGY.EXE"
+        binary.touch()
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.dict(app.os.environ, {"LOCALAPPDATA": str(self.root / "local")}), \
+                patch.object(app.shutil, "which", return_value=str(wrapper)) as which:
+            self.assertIsNone(app.find_agy())
+            which.assert_called_once_with("agy.exe")
+            which.return_value = str(binary)
+            self.assertEqual(app.find_agy(), str(binary))
 
 
 def pb(number, value):
@@ -1130,30 +1162,45 @@ class Actualizaciones(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
 
-    def windows_zip(self, tag_revision="b" * 40, version="1.1", prefix="ChosToken/Windows/", extra=None):
+    def windows_setup(self, body=b"instalador"):
+        """Un ejecutable PE mínimo: cabecera MZ que apunta a la firma PE."""
+        return b"MZ" + b"\0" * 58 + (64).to_bytes(4, "little") + b"PE\0\0" + body
+
+    def mac_zip(self, tag_revision="b" * 40, version="1.1", prefix="ChosToken/macOS/", extra=None):
         import io
         import zipfile
         buffer = io.BytesIO()
+        app_prefix = prefix + "ChosToken.app/Contents/"
         with zipfile.ZipFile(buffer, "w") as archive:
             archive.writestr("ChosToken/LEEME.txt", "léeme")
-            archive.writestr(prefix + "ChosToken.exe", "exe nuevo")
-            archive.writestr(prefix + "ai_usage.py", "# motor")
-            archive.writestr(prefix + "motor/pythonw.exe", "py")
-            archive.writestr(prefix + "build-info.json", json.dumps({"version": version, "revision": tag_revision}))
-            archive.writestr("__MACOSX/" + prefix + "._ChosToken.exe", "basura")
+            archive.writestr(app_prefix + "MacOS/ChosToken", "binario nuevo")
+            archive.writestr(app_prefix + "Resources/build-info.json",
+                             json.dumps({"version": version, "revision": tag_revision}))
+            archive.writestr("__MACOSX/" + app_prefix + "._Info.plist", "basura")
             for name, body in (extra or {}).items():
                 archive.writestr(name, body)
         return buffer.getvalue()
 
+    def extract_mac(self, body):
+        path = self.root / "mac.zip"
+        path.write_bytes(body)
+        destination = self.root / "ext" / "ChosToken.app"
+        if destination.parent.exists():
+            import shutil
+            shutil.rmtree(destination.parent)
+        app.extract_update(path, "mac", destination)
+        return destination
+
     def release(self, body, tag="v1.1-bbbbbbb", url=None):
         import hashlib
+        setup = "ChosToken-1.1-Windows-Setup.exe"
         return {"tag_name": tag, "name": "ChosToken 1.1", "html_url": app.UPDATE_PREFIX + "releases/tag/" + tag,
                 "published_at": "2026-12-20T10:00:00Z", "body": "Novedades",
                 "assets": [{"name": "ChosToken-1.1-macOS.zip", "size": 10, "digest": "sha256:" + "0" * 64,
                             "browser_download_url": app.UPDATE_PREFIX + "releases/download/x/ChosToken-1.1-macOS.zip"},
-                           {"name": "ChosToken-1.1-Windows.zip", "size": len(body),
+                           {"name": setup, "size": len(body),
                             "digest": "sha256:" + hashlib.sha256(body).hexdigest(),
-                            "browser_download_url": url or app.UPDATE_PREFIX + "releases/download/x/ChosToken-1.1-Windows.zip"}]}
+                            "browser_download_url": url or app.UPDATE_PREFIX + "releases/download/x/" + setup}]}
 
     def fake_http(self, payload, body):
         import io
@@ -1186,8 +1233,8 @@ class Actualizaciones(unittest.TestCase):
         self.assertFalse(app.is_newer_release("ultima", ident))
 
     def test_solo_se_aceptan_descargas_del_repositorio(self):
-        body = self.windows_zip()
-        info = app.release_info(self.release(body, url="https://ejemplo.com/ChosToken-1.1-Windows.zip"), "windows")
+        body = self.windows_setup()
+        info = app.release_info(self.release(body, url="https://ejemplo.com/ChosToken-1.1-Windows-Setup.exe"), "windows")
         self.assertIsNone(info["asset"])
         sin_digest = self.release(body)
         del sin_digest["assets"][1]["digest"]
@@ -1207,26 +1254,38 @@ class Actualizaciones(unittest.TestCase):
                                                       "https://release-assets.githubusercontent.com/zip"))
 
     def test_descarga_comprobada_y_preparada(self):
-        body = self.windows_zip()
+        body = self.windows_setup()
         status = self.run_update(self.release(body), body)
         self.assertEqual(status["state"], "ready", status)
         self.assertEqual(status["staged"], {"tag": "v1.1-bbbbbbb", "version": "1.1"})
-        staged = self.data / "actualizacion" / "ChosToken"
-        self.assertEqual((staged / "ChosToken.exe").read_text(), "exe nuevo")
-        self.assertFalse(any(p.name.startswith("._") for p in staged.rglob("*")))
+        self.assertEqual((self.data / "actualizacion" / app.WINDOWS_SETUP).read_bytes(), body)
         self.assertFalse((self.data / "actualizacion" / "descarga.zip.part").exists())
-        # La app nueva arranca: la copia preparada ya está instalada y se borra.
+        # La app nueva arranca: el instalador preparado ya está instalado y se borra.
         (self.app_dir / "build-info.json").write_text(json.dumps({"version": "1.1", "revision": "b" * 40}))
         with patch.object(app, "VERSION", "1.1"):
             app.clean_installed_update()
         self.assertFalse((self.data / "actualizacion").exists())
 
-    def test_zip_en_la_raiz_tambien_vale(self):
-        body = self.windows_zip(prefix="Windows/")
-        self.assertEqual(self.run_update(self.release(body), body)["state"], "ready")
+    def test_windows_ya_no_acepta_el_zip_portatil(self):
+        body = self.windows_setup()
+        payload = self.release(body)
+        payload["assets"][1]["name"] = "ChosToken-1.1-Windows.zip"
+        self.assertIsNone(app.release_info(payload, "windows")["asset"])
+
+    def test_instalador_que_no_es_un_ejecutable_no_se_prepara(self):
+        body = b"no es un exe" * 10
+        status = self.run_update(self.release(body), body)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("ejecutable", status["message"])
+        self.assertFalse((self.data / "actualizacion").exists())
+        self.assertIsNone(app.staged_update())
+
+    def test_zip_de_mac_en_la_raiz_tambien_vale(self):
+        destination = self.extract_mac(self.mac_zip(prefix=""))
+        self.assertEqual((destination / "Contents/MacOS/ChosToken").read_text(), "binario nuevo")
 
     def test_sha256_distinto_no_instala(self):
-        body = self.windows_zip()
+        body = self.windows_setup()
         payload = self.release(body)
         with self.fake_http(payload, body[:-1] + b"x"):
             app.check_update()
@@ -1239,28 +1298,26 @@ class Actualizaciones(unittest.TestCase):
         self.assertFalse((self.data / "actualizacion").exists())
 
     def test_version_del_zip_distinta_de_la_etiqueta(self):
-        body = self.windows_zip(tag_revision="c" * 40)
-        status = self.run_update(self.release(body), body)
-        self.assertEqual(status["state"], "error")
-        self.assertIn("etiqueta", status["message"])
+        destination = self.extract_mac(self.mac_zip(tag_revision="c" * 40))
+        with self.assertRaisesRegex(app.UpdateError, "etiqueta"):
+            app.verify_staged("mac", destination, {"tag": "v1.1-bbbbbbb"})
 
     def test_rutas_peligrosas_y_enlaces(self):
-        for extra in ({"ChosToken/Windows/../../fuera.txt": "x"}, {"/absoluta.txt": "x"},
-                      {"ChosToken/Otra/ChosToken.exe": "segunda app"}):
+        for extra in ({"ChosToken/macOS/../../fuera.txt": "x"}, {"/absoluta.txt": "x"},
+                      {"ChosToken/Otra/ChosToken.app/Contents/MacOS/ChosToken": "segunda app"}):
             with self.subTest(extra=extra):
-                body = self.windows_zip(extra=extra)
-                status = self.run_update(self.release(body), body)
-                self.assertEqual(status["state"], "error")
+                with self.assertRaises(app.UpdateError):
+                    self.extract_mac(self.mac_zip(extra=extra))
                 self.assertFalse((self.root / "fuera.txt").exists())
         import io
         import zipfile
-        buffer = io.BytesIO(self.windows_zip())
+        buffer = io.BytesIO(self.mac_zip())
         with zipfile.ZipFile(buffer, "a") as archive:
-            link = zipfile.ZipInfo("ChosToken/Windows/enlace")
+            link = zipfile.ZipInfo("ChosToken/macOS/ChosToken.app/Contents/enlace")
             link.external_attr = (0o120777 << 16)
             archive.writestr(link, "/etc/passwd")
-        body = buffer.getvalue()
-        self.assertEqual(self.run_update(self.release(body), body)["state"], "error")
+        with self.assertRaises(app.UpdateError):
+            self.extract_mac(buffer.getvalue())
 
     def test_permisos_de_ejecucion_en_mac(self):
         import io
@@ -1280,7 +1337,7 @@ class Actualizaciones(unittest.TestCase):
         self.assertFalse((self.root / "ext/ChosToken.app/._Contents").exists())
 
     def test_comprobacion_automatica_espaciada(self):
-        body = self.windows_zip()
+        body = self.windows_setup()
         with self.fake_http(self.release(body), body) as http:
             self.assertTrue(app.auto_check_update()["available"])
             self.assertTrue(app.auto_check_update()["available"])
@@ -1291,7 +1348,7 @@ class Actualizaciones(unittest.TestCase):
 
     def test_proyecto_solo_avisa(self):
         (self.app_dir / "ChosToken.exe").unlink()
-        body = self.windows_zip()
+        body = self.windows_setup()
         with self.fake_http(self.release(body), body):
             status = app.check_update()
         self.assertIsNone(status["kind"])
