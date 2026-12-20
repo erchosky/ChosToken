@@ -7,8 +7,8 @@ Este archivo es para quien programa.
 
 ## Reglas del proyecto
 
-1. **Sin dependencias.** `ai_usage.py` usa solo la biblioteca estándar de Python 3.9+. No
-   añadas paquetes de pip. El panel es un único `dashboard.html` sin frameworks ni CDN.
+1. **Sin dependencias.** `ai_usage.py` y el paquete `chostoken/` usan solo la biblioteca estándar de Python 3.9+. No
+   añadas paquetes de pip en tiempo de ejecución. El panel (`dashboard.html` y `web/`) usa HTML, CSS y módulos ES nativos sin frameworks, sin paso de build ni CDN. Playwright se instala únicamente en CI (o en un entorno virtual local aparte) para `tests/e2e/run_e2e.py`.
 2. **Privacidad.** Nunca envíes correos al panel ni los guardes en disco: se muestran
    nombres (`nombres.json`) o, si no hay, las 4 primeras letras del correo (`email_tag`, hasta 6
    para distinguir dos correos que empiezan igual), nunca el correo entero ni el dominio. Nunca imprimas un token ni lo guardes fuera de donde lo guarda su CLI.
@@ -19,6 +19,7 @@ Este archivo es para quien programa.
    refresh rechazado no se reintenta. Gemini se renueva **en memoria** y no se guarda.
 3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Toda ruta `/api/*` exige la clave temporal de la instancia en la
    cabecera `X-ChosToken`. El panel la recibe en el fragmento y la retira de la URL.
+   Los activos estáticos del panel se sirven bajo `/web/<ruta>` solo para extensiones permitidas (`.css`, `.js`, `.png`, `.svg`, `.json`) con contención estricta dentro de `web/` (sin recorrido de directorios) y `Cache-Control: no-store`.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
@@ -34,10 +35,12 @@ Este archivo es para quien programa.
 
 ```bash
 python3 -m py_compile ai_usage.py              # sintaxis
-python3 -m unittest -q
-python3 ai_usage.py --json | python3 -c 'import json,sys;s=sys.stdin.read();json.loads(s);assert "@" not in s' 
-python3 ai_usage.py --no-open                   # servidor en http://127.0.0.1:8787/
-./crear-app-mac.sh                              # recompila "ChosToken.app" (macOS, necesita swiftc)
+python3 -B probar_offline.py                   # suite offline (incluye test_i18n.py y test_backend_features.py)
+python3 -B -m unittest test_i18n -v            # paridad ES/EN de web/js/i18n.js
+python3 ai_usage.py --json | python3 -c 'import json,sys;s=sys.stdin.read();json.loads(s);assert "@" not in s'
+python3 ai_usage.py --no-open                  # servidor en http://127.0.0.1:8787/
+./crear-app-mac.sh                             # recompila "ChosToken.app" (macOS, necesita swiftc)
+python3 -B tests/e2e/run_e2e.py                # suite E2E con Playwright (solo en CI o venv aparte)
 ```
 
 Comprueba siempre que la salida de `--json` no contiene `@`, es decir, ningún correo.
@@ -45,14 +48,36 @@ Comprueba siempre que la salida de `--json` no contiene `@`, es decir, ningún c
 ## Arquitectura
 
 ```
-ai_usage.py   lectores de datos → collect() → JSON en /api/usage (+ servidor HTTP)
-dashboard.html  pinta el JSON (anillos, gráfico, tablas, botón € / $)
-windows/ChosToken.cs  ventana WinForms con WebView2 y bandeja del sistema
-distribuir.py  empaquetado con lista de archivos permitidos y hashes de los SDK
-macos/AIUsageBar.swift  app de la barra de menús: arranca ai_usage.py y lo muestra en un popover
+ai_usage.py                 fachada compatible hacia atrás y punto de entrada CLI (re-exporta chostoken)
+chostoken/                  paquete del motor en Python 3.9+ (solo stdlib)
+  __init__.py               punto de entrada del paquete
+  utils.py                  rutas, FileCache, caché en disco, privacidad, HTTP y renovación OAuth
+  state.py                  estado en disco, PREFS, tileAliases (+ nombres.json), tarjetas, previsión y perfiles
+  pricing.py                tarifas LiteLLM y tipos de cambio
+  impact.py                 huella ambiental estimada (Wh y mL)
+  providers/
+    __init__.py
+    claude.py               Claude Code (registros JSONL, actividad y cuotas)
+    codex.py                Codex (registros JSONL, actividad y cuotas)
+    antigravity.py          Antigravity (SQLite protobuf y agy usage)
+    gemini.py               Gemini CLI y app de Gemini para macOS
+  profile.py                agregación de Perfil, gamas de modelos, ahorro de caché y exportación PNG
+  notifications.py          motor de avisos proactivos bilingües (cuota baja y reinicio)
+  updater.py                comprobación, verificación SHA-256 y preparación de releases
+  server.py                 collect(), usage_summary(), servidor HTTP local (/api/* y /web/*) y main()
+dashboard.html              esqueleto HTML del panel (sin frameworks ni build)
+web/
+  css/                      tokens.css (temas claro/oscuro/sistema), base.css, profile.css
+  js/                       i18n.js (claves ES/EN), api.js, state.js, tiles.js, charts.js, projects.js,
+                            accounts.js, profile.js, profile-export.js, prefs.js, updater.js, app.js
+windows/ChosToken.cs        ventana WinForms sin marco con WebView2, bandeja del sistema y avisos nativos
+distribuir.py               empaquetado de chostoken/, web/ y lanzadores con verificación SHA-256 de SDK
+macos/AIUsageBar.swift      app de la barra de menús: arranca ai_usage.py, popover y notificaciones nativas
+macos/AppIcon.swift         generador de icono cuadrado desde el logo
+tests/e2e/run_e2e.py        pruebas E2E con Playwright y fixtures sintéticos locales
 ```
 
-### Fuentes de datos (en `ai_usage.py`)
+### Fuentes de datos (en `chostoken/providers/` y re-exportadas en `ai_usage.py`)
 
 | Fuente | Tokens | Límites |
 | --- | --- | --- |
@@ -84,8 +109,23 @@ por su `key` (o por su nombre si no tiene) en `.ai-usage-state.json`. `forecast_
 (`quotaHistory`, solo números) y añade `forecast: {ratePerHour, exhaustsAt | leftAtReset}` a las ventanas en vivo.
 Las tarjetas ocultas (`hiddenTiles`) también van por `key`. `spend.days`, `cost.byDay` e `impact.byDay` llevan todo el
 historial (el panel elige 7/30/90 días o todo); los totales y las tablas son de 30 días. Las preferencias del panel
-(`currency`, `waterScope`, `period`) se guardan en el motor con `/api/prefs` para seguir mostrándola si cambias de sesión (`offline`) o si falla la
-consulta (`stale`).
+(`currency`, `waterScope`, `period`, `profilePeriod`, `lang`, `theme`, `notifyEnabled`, `notifyLowPercent`, `notifyReset`)
+se guardan en el motor con `GET/POST /api/prefs` (con validación estricta `bool` frente a `int`).
+
+### Preferencias, alias de cuentas e i18n
+
+- **Alias desde el panel (`GET/POST /api/aliases`):** exige `X-ChosToken`. `GET` devuelve `{"aliases": {<key>: <nombre>}, "accounts": [{"key", "name", "defaultName", "customName", "service"}]}`. `POST` recibe `{"key", "name"}` (vacío o `null` borra el alias), rechaza `@`, dominios/correos, caracteres de control y longitudes > 32 con HTTP 400, persiste en `tileAliases` del estado (manteniendo compatibilidad con `nombres.json`) y lanza refresco de instantánea.
+- **Diálogo de Preferencias (`#prefsDialog` en `web/js/prefs.js`):** botón `#prefsOpen` en la cabecera con tema (`#prefTheme`: `system|dark|light`, persistido en `localStorage` para arranque sin parpadeo y en `/api/prefs`), idioma en vivo (`#prefLang`: `auto|es|en`), avisos proactivos (`#prefNotifyEnabled`, `#prefNotifyLowPercent`, `#prefNotifyReset`) y renombre de cuentas (`#prefAliasesList`).
+- **i18n por claves (`web/js/i18n.js`):** `STRINGS = { es, en }` con `t(key, params)` y `applyI18n(root)` sobre `data-i18n`, `data-i18n-aria`, `data-i18n-title` y `data-i18n-placeholder`, con cambio de idioma en vivo sin recarga y soporte de `?lang=es`/`?lang=en`. `test_i18n.py` exige 100 % de paridad de claves, parámetros y referencias.
+
+### Notificaciones proactivas (`chostoken/notifications.py`)
+
+Evalúa las tarjetas en vivo (excluyendo ocultas, antiguas, sin conexión y en pausa) tras cada recolección, solo después de establecer la línea base de la sesión para no disparar avisos al arrancar:
+- `type: "low"`: porcentaje restante (`100 - usedPercent`) ≤ `notifyLowPercent` (incluye `exhaustsInMinutes` si hay previsión).
+- `type: "reset"`: cuando `notifyReset` está activo y una ventana previamente en cuota baja recupera ≥ 90 % libre.
+- Deduplicación por ventana con cubo de reinicio de 120 s y tope de 20 alertas recientes en sesión.
+- Cada alerta lleva título y cuerpo bilingües (`{"es": ..., "en": ...}`) y se expone junto a `notifyEnabled` y `lang` tanto en `GET /api/usage` como en `GET /api/usage?compact=1` (`{"bar": [...], "notifyEnabled", "lang", "alerts"}`; `?bar=1` conserva el array heredado).
+- Los lanzadores nativos consumen `/api/usage?compact=1`: `macos/AIUsageBar.swift` usa `UNUserNotificationCenter` solo dentro de un paquete `.app` y `windows/ChosToken.cs` usa `NotifyIcon.ShowBalloonTip`.
 
 ### Perfil (`profile` en el JSON)
 
@@ -156,11 +196,11 @@ guardando los archivos que sustituye, deshace si falla y abre la app. Al arranca
 
 ## Añadir una herramienta nueva
 
-1. Un `parse_x(path)` envuelto en `FileCache` que devuelva registros con su desglose.
-2. Una función que convierta esos registros al formato de arriba, con `cost_of(modelo, desglose)`.
-3. Si tiene límites, una función que devuelva tarjetas. Llámala desde el `ThreadPoolExecutor` de `collect()`.
-4. Añade su color en `toolColor()` / `Brand` (`keyOf`, `colorOf`) de `dashboard.html`.
-5. Sube `CACHE_VERSION` y documéntala en `LEEME.md` y en la tabla de arriba.
+1. Crea `chostoken/providers/<proveedor>.py` con un `parse_x(path)` envuelto en `FileCache` que devuelva registros con su desglose.
+2. Convierte esos registros al formato de arriba con `cost_of(modelo, desglose)` e `impact_of(...)` y re-expórtalo en `ai_usage.py` si forma parte de la fachada pública.
+3. Si tiene límites, devuelve tarjetas con `tile_key()` anónimo y llámalo desde el `ThreadPoolExecutor` de `collect()` en `chostoken/server.py`.
+4. Añade su color/marca en `web/js/state.js` y sus textos en español e inglés en `web/js/i18n.js` (verifica con `test_i18n.py`).
+5. Sube `CACHE_VERSION`, comprueba que `distribuir.py` empaqueta el nuevo archivo y documéntala en `LEEME.md`, `README.md`, `README.en.md` y en la tabla de arriba.
 
 ## Archivos generados (no editar ni subir)
 
