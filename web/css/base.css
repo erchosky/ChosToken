@@ -44,7 +44,10 @@ header { background: var(--header-bg); border-bottom: 1px solid var(--border); }
 #connect #feedback { color: var(--codex); }
 #connect #feedback.warn { color: var(--warn); }
 #connect #feedback:empty { margin: 0; }
-.version-line { margin-top: 8px; }
+/* Pie de versión: una fila flex para que etiqueta, «·», LED y enlace compartan línea media y huecos iguales. */
+.version-line { margin-top: 8px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px; }
+.version-line .link { gap: 6px; line-height: inherit; vertical-align: baseline; }
+.version-line .update-led { margin-right: 0; vertical-align: 0; }
 .link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 500; font-size: inherit; }
 .link:hover { background: none; color: var(--text-strong); text-decoration: underline; }
 /* LED del pie: verde si estás al día, rojo si hay una versión nueva. Se enciende sin tener que pulsar. */
