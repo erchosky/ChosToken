@@ -1,4 +1,6 @@
 """Compila en macOS o Windows los paquetes portátiles de ChosToken. Sin paquetes de pip."""
+from __future__ import annotations
+
 import argparse
 import hashlib
 import json
