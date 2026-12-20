@@ -30,6 +30,16 @@ private final class PanelMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
+// Conserva el último clic izquierdo para iniciar el arrastre nativo de la ventana desde la barra integrada.
+private final class PanelWebView: WKWebView {
+    private(set) var lastMouseDown: NSEvent?
+
+    override func mouseDown(with event: NSEvent) {
+        lastMouseDown = event
+        super.mouseDown(with: event)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
@@ -37,6 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var releaseTimer: Timer?
     private var updatingTitle = false
     private var window: NSWindow?
+    private var lastChromeState: String?
     private var server: Process?
     private var baseURL: URL?
     private var timer: Timer?
@@ -224,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if let embedded = embedURL(from: url) {
             webView?.load(URLRequest(url: embedded))
         }
-        (window?.contentView as? WKWebView)?.load(URLRequest(url: url))
+        (window?.contentView as? WKWebView)?.load(URLRequest(url: windowURL(from: url) ?? url))
         updateTitle()
         if wantWindow {
             wantWindow = false
@@ -252,6 +263,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private func embedURL(from url: URL) -> URL? {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         parts?.queryItems = [URLQueryItem(name: "embed", value: "1")]
+        return parts?.url
+    }
+
+    private func windowURL(from url: URL) -> URL? {
+        var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        parts?.queryItems = [URLQueryItem(name: "mac", value: "1")]
         return parts?.url
     }
 
@@ -448,7 +465,74 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     func windowWillClose(_ notification: Notification) {
-        if notification.object as? NSWindow === window { window = nil }
+        if notification.object as? NSWindow === window {
+            window = nil
+            lastChromeState = nil
+        }
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        if notification.object as? NSWindow === window { syncWindowChrome() }
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if notification.object as? NSWindow === window { syncWindowChrome() }
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        if notification.object as? NSWindow === window { syncWindowChrome() }
+    }
+
+    func windowWillEnterFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === window { syncWindowChrome(fullScreenOverride: true) }
+    }
+
+    func windowDidEnterFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === window {
+            syncWindowChrome(fullScreenOverride: true)
+            DispatchQueue.main.async { [weak self] in self?.syncWindowChrome(fullScreenOverride: true) }
+        }
+    }
+
+    func windowWillExitFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === window { syncWindowChrome(fullScreenOverride: false) }
+    }
+
+    func windowDidExitFullScreen(_ notification: Notification) {
+        if notification.object as? NSWindow === window {
+            syncWindowChrome(fullScreenOverride: false)
+            DispatchQueue.main.async { [weak self] in self?.syncWindowChrome(fullScreenOverride: false) }
+        }
+    }
+
+    /// Mide los semáforos de macOS para alinear la barra integrada en cualquier versión del sistema.
+    private func syncWindowChrome(fullScreenOverride: Bool? = nil, force: Bool = false) {
+        guard let w = window, let view = w.contentView as? WKWebView else { return }
+        let fullScreen = fullScreenOverride ?? w.styleMask.contains(.fullScreen)
+        let active = w.isKeyWindow
+        var left = 18
+        var height = 52
+        if !fullScreen,
+           let close = w.standardWindowButton(.closeButton),
+           let zoom = w.standardWindowButton(.zoomButton) {
+            let closeRect = close.convert(close.bounds, to: nil)
+            let zoomRect = zoom.convert(zoom.bounds, to: nil)
+            let centerY = w.frame.height - closeRect.midY
+            if centerY > 10 && centerY < 60 {
+                height = max(48, Int(round(centerY * 2)))
+            }
+            if zoomRect.maxX > 20 && zoomRect.maxX < 200 {
+                left = max(84, Int(ceil(zoomRect.maxX)) + 18)
+            } else {
+                left = 96
+            }
+        }
+        let state = "\(left),\(height),\(fullScreen),\(active)"
+        if !force && state == lastChromeState { return }
+        lastChromeState = state
+        view.evaluateJavaScript(
+            "typeof setMacChrome === 'function' && setMacChrome(\(left), \(height), \(fullScreen), \(active))"
+        )
     }
 
     private func showMenu() {
@@ -487,21 +571,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if window == nil {
             let frame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1450, height: 960)
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: min(1400, frame.width - 50), height: min(900, frame.height - 60)),
-                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
             w.title = "ChosToken"
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.titlebarSeparatorStyle = .none
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(srgbRed: 19 / 255, green: 21 / 255, blue: 29 / 255, alpha: 1)
+            w.minSize = NSSize(width: 680, height: 480)
+            // Barra de herramientas vacía en estilo unificado para centrar los semáforos con las esquinas modernas de macOS.
+            let toolbar = NSToolbar(identifier: "ChosToken.Barra")
+            toolbar.displayMode = .iconOnly
+            toolbar.allowsUserCustomization = false
+            w.toolbar = toolbar
+            w.toolbarStyle = .unified
             w.delegate = self
             w.isReleasedWhenClosed = false
-            let view = makeWebView(frame: w.contentLayoutRect)
+            let view = makeWebView(frame: w.contentView?.bounds ?? w.contentLayoutRect)
             view.navigationDelegate = self
             view.uiDelegate = self
+            view.setValue(false, forKey: "drawsBackground")
             view.autoresizingMask = [.width, .height]
-            view.load(URLRequest(url: base))
+            view.load(URLRequest(url: windowURL(from: base) ?? base))
             w.contentView = view
             w.center()
             window = w
         }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        syncWindowChrome()
     }
 
     @objc private func refreshNow() {
@@ -546,19 +644,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     // un proceso aparte espera a que se cierre, la cambia (conservando la anterior si algo falla) y la abre.
     private var updateFolder: URL { projectFolder.appendingPathComponent("actualizacion", isDirectory: true) }
 
-    private func makeWebView(frame: NSRect) -> WKWebView {
+    private func makeWebView(frame: NSRect) -> PanelWebView {
         let config = WKWebViewConfiguration()
         config.userContentController.add(PanelMessages(owner: self), name: "chostoken")
-        return WKWebView(frame: frame, configuration: config)
+        return PanelWebView(frame: frame, configuration: config)
     }
 
     fileprivate func panelMessage(_ message: WKScriptMessage) {
-        // Solo el panel de este motor, en su marco principal, puede pedir la instalación.
+        // Solo el panel de este motor, en su marco principal, puede enviar órdenes a la app.
         guard message.frameInfo.isMainFrame, let base = baseURL,
               message.frameInfo.securityOrigin.host == base.host,
               message.frameInfo.securityOrigin.port == base.port ?? 0,
-              message.body as? String == "instalar-actualizacion" else { return }
-        installUpdate()
+              let action = message.body as? String else { return }
+        switch action {
+        case "instalar-actualizacion":
+            installUpdate()
+        case "arrastrar-ventana":
+            guard let w = window, message.webView === w.contentView,
+                  let web = message.webView as? PanelWebView,
+                  let event = web.lastMouseDown,
+                  ProcessInfo.processInfo.systemUptime - event.timestamp < 0.35,
+                  (NSEvent.pressedMouseButtons & 1) != 0 else { return }
+            w.performDrag(with: event)
+        case "doble-clic-barra":
+            guard let w = window, message.webView === w.contentView else { return }
+            let pref = UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize"
+            if pref == "Minimize" {
+                w.miniaturize(nil)
+            } else if pref != "None" {
+                w.performZoom(nil)
+            }
+        default:
+            break
+        }
     }
 
     private func updateReady() -> Bool {
@@ -617,6 +735,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return
         }
         NSApp.terminate(nil)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if webView === window?.contentView {
+            syncWindowChrome(force: true)
+        }
     }
 
     // La ventana de la aplicación solo navega por su propio servidor local.
