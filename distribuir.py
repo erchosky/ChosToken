@@ -105,7 +105,7 @@ PROJECT_FILES = PANEL + LAUNCHERS + (
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest",
     "test_ai_usage.py", "test_cost_impact.py", "test_distribuir.py",
-    "test_ingestion_regression.py", "probar_offline.py",
+    "test_ingestion_regression.py", "test_perfil.py", "probar_offline.py",
 )
 
 

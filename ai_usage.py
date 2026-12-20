@@ -26,6 +26,7 @@ import hashlib
 import signal
 import socket
 import base64
+import binascii
 import datetime as dt
 import glob
 import io
@@ -195,7 +196,7 @@ def family_of(model: str, fallback: str) -> str:
     return fallback
 
 
-CACHE_VERSION = 14  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 16  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
@@ -260,13 +261,17 @@ def tree_files(root: Path, endings=(".jsonl",)):
                     if entry.name.startswith("."):
                         continue
                     try:
+                        # En árboles mixtos se descartan los archivos ajenos sin pedir sus metadatos.
+                        wanted = entry.name.lower().endswith(endings)
+                        if not wanted and not entry.is_dir(follow_symlinks=False):
+                            continue
                         info = entry.stat(follow_symlinks=False)
                         if is_reference(info):
                             continue
                         if stat.S_ISDIR(info.st_mode):
                             if depth < 16:
                                 children.append((entry.path, depth + 1))
-                        elif stat.S_ISREG(info.st_mode) and entry.name.lower().endswith(endings):
+                        elif wanted and stat.S_ISREG(info.st_mode):
                             files.append((entry.path, (info.st_mtime, info.st_size)))
                     except OSError:
                         continue
@@ -276,10 +281,46 @@ def tree_files(root: Path, endings=(".jsonl",)):
     return files
 
 
-def inventory(pattern: Path):
-    """Conserva el orden de lectura, incluyendo altas y bajas entre consultas."""
-    return tuple((path, file_stamp(path)) for path in glob.iglob(str(pattern))
-                 if local_source(path, root=pattern.parent))
+def local_entries(folder, *, directories=False, prefix="", endings=(), hidden=False):
+    """Un nivel de una carpeta ya validada. Cada hijo se comprueba antes de abrirlo."""
+    accepts = stat.S_ISDIR if directories else stat.S_ISREG
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = entry.name
+                if not hidden and name.startswith("."):
+                    continue
+                if not name.startswith(prefix) or (endings and not os.path.normcase(name).endswith(endings)):
+                    continue
+                try:
+                    info = entry.stat(follow_symlinks=False)
+                except OSError:
+                    continue
+                if not is_reference(info) and accepts(info.st_mode):
+                    yield entry, (info.st_mtime, info.st_size)
+    except OSError:
+        return
+
+
+def conversation_files(base):
+    """Valida la carpeta una vez y revisa también los auxiliares de cada SQLite."""
+    folder = base / "conversations"
+    if not local_source(folder, root=base):
+        return
+    for entry, stamp in local_entries(folder, endings=(".db",)):
+        for suffix in ("-wal", "-shm", "-journal"):
+            try:
+                info = os.lstat(entry.path + suffix)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                break
+            if is_reference(info) or not stat.S_ISREG(info.st_mode):
+                break
+            if suffix == "-wal" and info.st_size:
+                stamp += (info.st_mtime, info.st_size)
+        else:
+            yield entry.path, stamp
 
 
 def safe_sqlite_source(path, *, root=None):
@@ -363,7 +404,7 @@ class FileCache:
 
     def has_failures(self, paths=None):
         with self.lock:
-            if paths is not None:
+            if self.failures and paths is not None:
                 self.failures.intersection_update(paths)
             return bool(self.failures)
 
@@ -930,6 +971,102 @@ def parse_claude_file(path: str):
 
 claude_files = FileCache(parse_claude_file)
 
+# ---------------------------------------------------------------- actividad (sección Perfil)
+#
+# Solo se guardan recuentos, instantes, nombres de herramientas y servidores MCP y un hash corto de cada
+# archivo editado: nunca el texto de los prompts, las órdenes ni las rutas.
+
+EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+_NOT_PROMPTS = ("<local-command-stdout>", "<local-command-stderr>", "[Request interrupted")
+
+
+def file_mark(path) -> str | None:
+    """Identificador anónimo de un archivo: permite contar archivos distintos sin guardar su ruta."""
+    if not isinstance(path, str) or not path.strip():
+        return None
+    return hashlib.sha256(normalize_project_path(path.strip()).encode()).hexdigest()[:12]
+
+
+def prompt_text(content) -> bool:
+    """¿Es una instrucción escrita por la persona (no un resultado de herramienta ni un aviso del sistema)?"""
+    if isinstance(content, str):
+        text = content.strip()
+        return bool(text) and not text.startswith(_NOT_PROMPTS)
+    if not isinstance(content, list):
+        return False
+    kinds = {block.get("type") for block in content if isinstance(block, dict)}
+    if "tool_result" in kinds or not kinds & {"text", "image"}:
+        return False
+    texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return "image" in kinds or any(t.strip() and not t.strip().startswith(_NOT_PROMPTS) for t in texts)
+
+
+def tool_label(name: str) -> tuple[str, str | None]:
+    """mcp__servidor__herramienta → ("MCP · servidor", "servidor"); el resto, tal cual."""
+    if name.startswith("mcp__"):
+        parts = name.split("__")
+        server = parts[1] if len(parts) > 2 and parts[1] else "mcp"
+        return "MCP · " + server, server
+    return name, None
+
+
+def parse_claude_activity(path: str):
+    """Prompts, llamadas a herramientas, archivos editados, compactaciones y límites de una sesión de Claude Code.
+
+    Clave de cada evento: (tipo, id) para no contar dos veces lo que se repite al reanudar una sesión."""
+    key = path + "#actividad"
+    try:
+        with open(path, "rb") as handle:
+            prior = resume_log(handle, key)
+            session, agent, events = (prior[0], prior[1], dict(prior[2])) if prior else ("", "", {})
+            for raw in handle:
+                if b'"tool_result"' in raw or not (b'"user"' in raw or b'"tool_use"' in raw
+                                                   or b"compact_boundary" in raw or b'"rate_limit"' in raw):
+                    continue
+                row = json_object(raw)
+                if row is None:
+                    continue
+                moment = parse_time(row.get("timestamp"))
+                uid = stable_event_id(row.get("uuid"))
+                if not moment or not uid:
+                    continue
+                epoch = int(moment.timestamp())
+                session = safe_label(row.get("sessionId")) or session
+                if row.get("isSidechain") and isinstance(row.get("agentId"), str):
+                    agent = safe_label(row["agentId"]) or agent
+                kind = row.get("type")
+                message = row.get("message") if isinstance(row.get("message"), dict) else {}
+                if kind == "user":
+                    if not (row.get("isSidechain") or row.get("isMeta") or row.get("isCompactSummary")) \
+                            and prompt_text(message.get("content")):
+                        events[("p", uid)] = (epoch, None)
+                elif kind == "system":
+                    if row.get("subtype") == "compact_boundary":
+                        events[("c", uid)] = (epoch, None)
+                elif kind == "assistant":
+                    if row.get("error") == "rate_limit":
+                        events[("l", uid)] = (epoch, None)
+                    for block in message.get("content") if isinstance(message.get("content"), list) else ():
+                        if not isinstance(block, dict) or block.get("type") != "tool_use":
+                            continue
+                        name, tool_id = safe_label(block.get("name")), stable_event_id(block.get("id"))
+                        if not name or not tool_id:
+                            continue
+                        label, server = tool_label(name)
+                        target = None
+                        if name in EDIT_TOOLS and isinstance(block.get("input"), dict):
+                            values = block["input"]
+                            target = file_mark(values.get("file_path") or values.get("notebook_path"))
+                        events[("t", tool_id)] = (epoch, (label, server, (target,) if target else ()))
+            mark_log(handle, key, (session, agent, events))
+    except OSError:
+        return None
+    return session, agent, events
+
+
+claude_activity_files = FileCache(parse_claude_activity)
+_activity: dict[str, list] = {}  # fuente → eventos por cuenta; lo rellenan los lectores al reconstruir
+
 
 def desktop_sessions() -> dict[str, str]:
     """Sesión → cuenta, según la app de escritorio de Claude.
@@ -943,12 +1080,18 @@ def desktop_sessions() -> dict[str, str]:
     else:
         base = HOME / ".config" / "Claude"
     owners = {}
-    paths = [path for path in glob.glob(str(base / "claude-code-sessions" / "*" / "*" / "*.json"))
-             if local_source(path, root=base)]
-    for path in paths:
-        account = Path(path).parent.parent.name
-        for session in desktop_files.get(path) or ():
-            owners[session] = account
+    # La lista de plugins de la cuenta comparte carpeta con las sesiones.
+    folder = base / "claude-code-sessions"
+    paths = []
+    if local_source(folder, root=base):
+        for account, _ in local_entries(folder, directories=True):
+            for org, _ in local_entries(account.path, directories=True):
+                for entry, stamp in local_entries(org.path, endings=(".json",)):
+                    if entry.name == "account-plugins-sent.json":
+                        continue
+                    paths.append(entry.path)
+                    for session in desktop_files.get(entry.path, stamp) or ():
+                        owners[session] = account.name
     desktop_files.has_failures(paths)
     return owners
 
@@ -1076,12 +1219,22 @@ def claude_records(profiles: list) -> tuple[list, list]:
 def claude_records_uncached(files: list, owners: dict, timeline: dict | None = None) -> tuple[list, list]:
     """Registros locales y el resumen histórico por cuenta de Claude."""
     merged: dict = {}
+    raw_activity = []
     for profile, paths in files:
         default_owner = profile["account"] if profile["label"] else None
         entries = (timeline or {}).get(profile_key(profile["dir"]))
         for path, stamp in paths:
             parts = Path(path).parts
             path_owner = next((owners[part] for part in parts if part in owners), None) or owners.get(Path(path).stem)
+            # Los subagentes de Claude Code se guardan en <sesión>/subagents/agent-<id>.jsonl
+            agent = Path(path).stem if "subagents" in parts else ""
+            activity = claude_activity_files.get(path, stamp)
+            if activity:
+                act_session, act_agent, act_events = activity
+                for (kind, uid), (epoch, extra) in act_events.items():
+                    owner = (owners.get(act_session) or path_owner
+                             or (timeline_owner(entries, epoch) if entries else None) or default_owner)
+                    raw_activity.append((owner, kind, epoch, extra, uid, bool(agent or act_agent)))
             for key, row in (claude_files.get(path, stamp) or {}).items():
                 day, family, model, tokens, session, cwd, breakdown = row[:7]
                 owner = (owners.get(session) or path_owner
@@ -1089,13 +1242,15 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
                 previous = merged.get(key)
                 if previous and (previous[3], previous[4] is not None) > (tokens, owner is not None):
                     continue
-                merged[key] = (day, family, model, tokens, owner, cwd, breakdown)
+                merged[key] = (day, family, model, tokens, owner, cwd, breakdown,
+                               row[7] if len(row) > 7 else None,
+                               activity_session(f"claude:{session or path}:{agent}"), bool(agent))
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
     named = {value[4] for value in merged.values() if value[4]}
     several = len(named) > 1
     records, accounts, labels = [], {}, {}
-    for day, family, model, tokens, owner, cwd, breakdown in merged.values():
+    for day, family, model, tokens, owner, cwd, breakdown, moment, session_key, subagent in merged.values():
         if owner not in labels:
             labels[owner] = profile_name(next((p for p, _ in files if p["account"] == owner), None),
                                          ACCOUNT_NAMES.get(owner or ""), owner)
@@ -1103,7 +1258,8 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
         tool = f"Claude · {name}" if several or not owner else "Claude Code"
         cost = cost_of(model, breakdown)
         impact = impact_of(family, model, breakdown, tokens)
-        records.append((day, family, tool, model, tokens, cwd, cost, impact))
+        records.append((day, family, tool, model, tokens, cwd, cost, impact,
+                        activity_meta(moment, session_key, breakdown, subagent)))
         entry = accounts.setdefault(owner or "", {"account": owner, "name": name,
                                                   "today": 0, "days30": 0, "total": 0,
                                                   "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
@@ -1116,6 +1272,12 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
             entry["days30"] += tokens
         if day == today:
             entry["today"] += tokens
+    for owner in {item[0] for item in raw_activity}:
+        if owner not in labels:
+            labels[owner] = profile_name(next((p for p, _ in files if p["account"] == owner), None),
+                                         ACCOUNT_NAMES.get(owner or ""), owner)
+    _activity["claude"] = [(f"Claude · {labels[owner]}" if several or not owner else "Claude Code", *rest)
+                           for owner, *rest in raw_activity]
     summary = []
     for entry in sorted(accounts.values(), key=lambda e: (e["account"] is None, -e["total"])):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
@@ -1200,6 +1362,7 @@ def claude_credentials(profiles: list) -> list[dict]:
         seen.add(account)
         sessions.append({"token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
                          "account": account, "plan": oauth.get("subscriptionType"),
+                         "tier": oauth.get("rateLimitTier") if isinstance(oauth.get("rateLimitTier"), str) else None,
                          "refresh": oauth.get("refreshToken"), "store": store})
     return sessions
 
@@ -1554,8 +1717,7 @@ _profile_info: dict = {}
 def claude_profile_info(token: str) -> dict:
     """Email y tipo de plan de una sesión (solo lectura)."""
     request = urllib.request.Request(
-        CLAUDE_OAUTH[0], CODEX_OAUTH[0],
-    "https://api.anthropic.com/api/oauth/profile",
+        "https://api.anthropic.com/api/oauth/profile",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
@@ -1720,8 +1882,12 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
                 and hit[1].get("status") == "ok" and hit[2] == secret_mark(session["token"])):
             return account, False, dict(hit[1], name=name)
         plan = session.get("plan") or ""
+        plan = PLAN_NAMES.get(plan.lower(), plan.title()) if isinstance(plan, str) else ""
+        tier = (session.get("tier") or "").lower()
+        if plan == "Max":  # el nivel dice si es Max 5x o Max 20x
+            plan += " 20x" if "20x" in tier else " 5x" if "5x" in tier else ""
         tile = {"name": name, "key": tile_key("claude", account), "status": "ok", "windows": [],
-                "plan": PLAN_NAMES.get(plan.lower(), plan.title()) or None}
+                "plan": plan or None}
         if expired:
             windows, message = None, "Sesión caducada. Abre Claude Code con este perfil."
         else:
@@ -1825,7 +1991,7 @@ def parse_codex_file(path: str):
                                          delta["output_tokens"], delta["cached_input_tokens"],
                                          delta["cache_write_input_tokens"])
                         records.append((local_day(moment), family_of(model, "openai"), "Codex", model,
-                                        total, cwd, breakdown))
+                                        total, cwd, breakdown, int(moment.timestamp())))
                         previous_total, previous = counts["total_tokens"], counts
                 limits = payload.get("rate_limits")
                 if isinstance(limits, dict) and moment:
@@ -1846,6 +2012,79 @@ def parse_codex_file(path: str):
 
 
 codex_files = FileCache(parse_codex_file)
+
+_CODEX_SILENT = {"UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "SubAgentActivity"}
+_CODEX_TOOLS = {"CommandExecution": "Terminal", "FileChange": "Editar archivos", "ImageView": "Ver imagen",
+                "WebSearch": "Búsqueda web", "Extension": "Extensión"}
+
+
+def parse_codex_activity(path: str):
+    """Actividad de una sesión de Codex: prompts, herramientas, MCP, archivos, compactaciones y límites agotados."""
+    key = path + "#actividad"
+    try:
+        with open(path, "rb") as handle:
+            prior = resume_log(handle, key)
+            subagent, events, compacted = (prior[0], dict(prior[1]), prior[2]) if prior else (False, {}, 0)
+            for raw in handle:
+                if not any(m in raw for m in (b"item_completed", b'"session_meta"', b'"compacted"', b'"rate_limits"')):
+                    continue
+                row = json_object(raw)
+                payload = row.get("payload") if row else None
+                if not isinstance(payload, dict):
+                    continue
+                moment = parse_time(row.get("timestamp"))
+                epoch = int(moment.timestamp()) if moment else None
+                kind = row.get("type")
+                if kind == "session_meta":
+                    source = payload.get("source")
+                    subagent = subagent or (isinstance(source, dict) and "subagent" in source)
+                    continue
+                if kind == "compacted":
+                    compacted += 1
+                    if epoch:
+                        events[("cx", str(compacted))] = (epoch, None)
+                    continue
+                if epoch is None:
+                    continue
+                if payload.get("type") == "item_completed" and isinstance(payload.get("item"), dict):
+                    item = payload["item"]
+                    item_type, item_id = safe_label(item.get("type")), stable_event_id(item.get("id"))
+                    if not item_type or not item_id:
+                        continue
+                    if item_type == "UserMessage":
+                        events[("p", item_id)] = (epoch, None)
+                    elif item_type == "ContextCompaction":
+                        events[("c", item_id)] = (epoch, None)
+                    elif item_type == "McpToolCall":
+                        server = safe_label(item.get("server")) or "mcp"
+                        events[("t", item_id)] = (epoch, ("MCP · " + server, server, ()))
+                    elif item_type not in _CODEX_SILENT:
+                        targets = ()
+                        if item_type == "FileChange" and isinstance(item.get("changes"), dict):
+                            targets = tuple(filter(None, (file_mark(p) for p in item["changes"])))
+                        events[("t", item_id)] = (epoch, (_CODEX_TOOLS.get(item_type, item_type), None, targets))
+                    continue
+                limits = payload.get("rate_limits")
+                if payload.get("type") == "token_count" and isinstance(limits, dict):
+                    for slot in ("primary", "secondary"):
+                        part = limits.get(slot)
+                        used = part.get("used_percent") if isinstance(part, dict) else None
+                        if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 100:
+                            # Una vez por ventana: el mismo límite agotado se repite en cada aviso.
+                            window = f"{slot}:{part.get('resets_at') or part.get('window_minutes')}"
+                            events.setdefault(("l", window), (epoch, None))
+            mark_log(handle, key, (subagent, events, compacted))
+    except OSError:
+        return None
+    # «compacted» y ContextCompaction describen lo mismo: solo se usa el primero si falta el segundo.
+    if any(k[0] == "c" for k in events):
+        events = {k: v for k, v in events.items() if k[0] != "cx"}
+    else:
+        events = {(("c", k[1]) if k[0] == "cx" else k): v for k, v in events.items()}
+    return subagent, events
+
+
+codex_activity_files = FileCache(parse_codex_activity)
 
 
 def jwt_claims(token: str) -> dict:
@@ -1993,15 +2232,24 @@ def codex_history(profiles, files, image_files):
             # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
             score = (sum(row[4] for row in records), sum(row[6] is not None for row in records),
                      len(records), account is not None, stamp[0] if stamp else 0, str(path))
-            copies.setdefault(session_id, []).append((score, records, limits, account, default_account))
+            copies.setdefault(session_id, []).append((score, records, limits, account, default_account,
+                                                      codex_activity_files.get(path, stamp)))
 
+    activity = {}
     for session_id, variants in copies.items():
-        _, records, _, _, _ = max(variants, key=lambda variant: variant[0])
+        records = max(variants, key=lambda variant: variant[0])[1]
         owners = {v[3] for v in variants if v[3]} or {v[4] for v in variants if v[4]}
         # Si las copias discrepan en su propietario no atribuimos sus tokens a otro perfil.
         account = next(iter(owners)) if len(owners) == 1 else None
         sessions[session_id] = (records, account)
-        for _, _, limits, explicit, default in variants:
+        # Las copias de una sesión reanudada repiten eventos: se unen por su id.
+        merged_events, subagent = {}, False
+        for variant in variants:
+            if variant[5]:
+                subagent = subagent or variant[5][0]
+                merged_events.update(variant[5][1])
+        activity[session_id] = (subagent, merged_events)
+        for _, _, limits, explicit, default, _ in variants:
             if limits and (explicit or default) == account and (
                     account not in newest or limits[0] > newest[account][0]):
                 newest[account] = limits
@@ -2027,12 +2275,19 @@ def codex_history(profiles, files, image_files):
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = period_start()
     out, summary = [], {}
-    for records, account in sessions.values():
+    codex_events = []
+    for session_id, (records, account) in sessions.items():
         tool = f"Codex · {labels[account]}" if several else "Codex"
-        for day, family, _, model, tokens, cwd, breakdown in records:
+        session_key = activity_session(f"codex:{session_id}")
+        subagent, events = activity.get(session_id, (False, {}))
+        for (kind, uid), (epoch, extra) in events.items():
+            codex_events.append((tool, kind, epoch, extra, f"{session_id}:{uid}", subagent))
+        for row in records:
+            day, family, _, model, tokens, cwd, breakdown = row[:7]
             cost = cost_of(model, breakdown)
             impact = impact_of(family, model, breakdown, tokens)
-            out.append((day, family, tool, model, tokens, cwd, cost, impact))
+            out.append((day, family, tool, model, tokens, cwd, cost, impact,
+                        activity_meta(row[7] if len(row) > 7 else None, session_key, breakdown, subagent)))
             entry = summary.setdefault(account, {"service": "Codex", "account": account, "name": labels[account],
                                                  "plan": (names.get(account) or {}).get("plan"),
                                                  "today": 0, "days30": 0, "total": 0,
@@ -2053,6 +2308,7 @@ def codex_history(profiles, files, image_files):
         entry["images"] = {"total": len(days), "days30": sum(d >= cutoff for d in days),
                            "today": sum(d == today for d in days)}
 
+    _activity["codex"] = codex_events
     accounts_out = []
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
         top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
@@ -2259,6 +2515,7 @@ def read_antigravity_rows(connection, path):
     known = next((r[0] for r in records if r[0]), None) or fallback
     for record in records:
         known = record[0] = record[0] or known
+        record.append(int(record[0].timestamp()))  # 8.º campo: instante, para el perfil
         record[0] = local_day(record[0])
     records = [tuple(r) for r in records]
     keep_recent(_ag_steps, path, (inode, last, media), 256)
@@ -2273,8 +2530,7 @@ _antigravity_memo = LastResult()
 
 
 def antigravity_data():
-    files = tuple(item for base in ANTIGRAVITY_DIRS for item in inventory(base / "conversations" / "*.db")
-                  if safe_sqlite_source(item[0], root=base))
+    files = tuple(item for base in ANTIGRAVITY_DIRS for item in conversation_files(base))
     result = _antigravity_memo.get(files, lambda: antigravity_summary(*antigravity_raw(files)))
     if antigravity_files.has_failures(path for path, _ in files):
         _antigravity_memo.key = None  # reintentar las bases bloqueadas en la siguiente lectura
@@ -2288,7 +2544,8 @@ def antigravity_raw(files) -> tuple[list, list]:
         parsed = antigravity_files.get(path, stamp)
         if parsed is None:
             parsed = antigravity_files.entries.get(path, (None, {}))[1]
-        records.extend(parsed.get("tokens", []))
+        session_key = activity_session(f"antigravity:{path}")
+        records.extend(tuple(row) + (session_key,) for row in parsed.get("tokens", []))
         media.extend(parsed.get("media", []))
     return records, media
 
@@ -2345,7 +2602,7 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
         elif row[1] in ("anthropic", "openai"):
             excluded[row[1]] += row[4]
     raw = confirmed
-    for _, _, model, display, tokens, _, _ in raw:
+    for _, _, model, display, tokens, _, _ in (row[:7] for row in raw):
         if model and display:
             base = re.sub(r"\s*\(.*\)$", "", display)
             seen.setdefault(model, {}).setdefault(base, 0)
@@ -2355,7 +2612,8 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
     records, models, months = [], {}, {}
     cost_total = {"cost": 0.0, "cost30": 0.0, "costToday": 0.0}
     first = None
-    for day, family, model, display, tokens, workspace, breakdown in raw:
+    for row in raw:
+        day, family, model, display, tokens, workspace, breakdown = row[:7]
         match = re.match(r"^(.*?)\s*\((.*)\)$", display)
         base = match.group(1) if match else display
         effort = match.group(2) if match else ""
@@ -2388,7 +2646,9 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
             entry["days30"] += tokens
         records.append((day, family, "Antigravity", base, tokens, workspace, cost,
                         # Con un id opaco («MODEL_PLACEHOLDER_…») el nombre visible dice si es Flash o Pro.
-                        impact_of(family, f"{model} {base}".strip(), breakdown, tokens)))
+                        impact_of(family, f"{model} {base}".strip(), breakdown, tokens),
+                        activity_meta(row[7] if len(row) > 7 else None, row[8] if len(row) > 8 else "",
+                                      breakdown)))
         if day == today:
             entry["today"] += tokens
     summary = {
@@ -2598,10 +2858,11 @@ def gemini_app_data() -> tuple[list, dict | None]:
     memory["image"] = image_keys
     quota = []
     counts = collections.Counter()
-    paths = sorted(path for path in glob.glob(str(GEMINI_APP_CACHE / "Logs" / "*.log"))
-                   if local_source(path, root=GEMINI_APP_CACHE))
-    for path in paths:
-        events = gemini_app_logs.get(path) or {}
+    logs = GEMINI_APP_CACHE / "Logs"
+    paths = sorted((entry.path, stamp) for entry, stamp in local_entries(logs, endings=(".log",))) \
+        if local_source(logs, root=GEMINI_APP_CACHE) else []
+    for path, stamp in paths:
+        events = gemini_app_logs.get(path, stamp) or {}
         for kind in ("video", "music"):
             for when in events.get(kind, []):
                 counts[kind, when] += 1
@@ -2611,7 +2872,7 @@ def gemini_app_data() -> tuple[list, dict | None]:
                     memory[kind][key] = when[:10]
                     changed = True
         quota += events.get("quota", [])
-    gemini_app_logs.has_failures(paths)
+    gemini_app_logs.has_failures(path for path, _ in paths)
     stamp = file_stamp(GEMINI_APP_CACHE / "Cache.db")
     images = safe("imágenes de la app de Gemini", {}, _gemini_images.get, stamp, gemini_app_images)
     for image_id, day in images.items():
@@ -2725,11 +2986,45 @@ def parse_gemini_file(path: str):
         identifier = stable_event_id(message.get("id")) or f"{profile_key(path)}:{len(seen)}"
         if identifier not in seen or seen[identifier][4] <= total:
             seen[identifier] = (local_day(moment), family_of(model, "gemini"), "Gemini CLI", model,
-                                total, project, breakdown)
+                                total, project, breakdown, int(moment.timestamp()))
     return None if malformed and not seen else seen
 
 
 gemini_files = FileCache(parse_gemini_file)
+
+GEMINI_EDIT_TOOLS = {"write_file", "replace", "edit", "write", "edit_file"}
+
+
+def parse_gemini_activity(path: str):
+    """Prompts, herramientas y archivos editados de una sesión de Gemini CLI."""
+    messages = gemini_messages(path)
+    if messages is None:
+        return None
+    events = {}
+    for index, message in enumerate(messages):
+        if not isinstance(message, dict):
+            continue
+        moment = parse_time(message.get("timestamp"))
+        if not moment:
+            continue
+        epoch = int(moment.timestamp())
+        uid = stable_event_id(message.get("id")) or str(index)
+        content = message.get("content")
+        if isinstance(content, list):  # Gemini guarda partes {"text": ...} sin tipo
+            content = " ".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+        if message.get("type") == "user" and prompt_text(content):
+            events[("p", uid)] = (epoch, None)
+        for number, call in enumerate(message.get("toolCalls") or ()):
+            if not isinstance(call, dict):
+                continue
+            name = safe_label(call.get("name")) or "herramienta"
+            args = call.get("args") if isinstance(call.get("args"), dict) else {}
+            target = file_mark(args.get("file_path") or args.get("absolute_path")) if name in GEMINI_EDIT_TOOLS else None
+            events[("t", stable_event_id(call.get("id")) or f"{uid}:{number}")] = (epoch, (name, None, (target,) if target else ()))
+    return events
+
+
+gemini_activity_files = FileCache(parse_gemini_activity)
 
 
 def gemini_profiles():
@@ -2741,25 +3036,35 @@ def gemini_profiles():
             yield folder / ".gemini", "Gemini CLI · " + label.capitalize()
 
 
-_gemini_paths = {}
 _gemini_memo = LastResult()
 
 
-def gemini_cli_records(force=False) -> list:
-    now = time.monotonic()
-    files = []
-    for root, name in gemini_profiles():
-        stamp, paths = _gemini_paths.get(root, (-301, []))
-        if force or now - stamp >= 300:
-            paths = [str(p) for p in (root / "tmp").glob("*/chats/session-*.json*")
-                     if p.suffix in (".json", ".jsonl") and local_source(p, root=root)]
-            _gemini_paths[root] = (now, paths)
-        for path in paths:
-            if not local_source(path, root=root):
-                continue
-            project = Path(path).parent.parent / ".project_root"
-            project_stamp = file_stamp(project) if local_source(project, root=root) else None
-            files.append((name, path, file_stamp(path), project_stamp))
+def gemini_session_files(root, name):
+    """Detecta sesiones nuevas en cada pasada y consulta .project_root una vez por proyecto."""
+    folder = root / "tmp"
+    if not local_source(folder, root=root):
+        return
+    for project, _ in local_entries(folder, directories=True, hidden=True):
+        chats = os.path.join(project.path, "chats")
+        try:
+            info = os.lstat(chats)
+        except OSError:
+            continue
+        if is_reference(info) or not stat.S_ISDIR(info.st_mode):
+            continue
+        project_stamp = None
+        try:
+            marker = os.lstat(os.path.join(project.path, ".project_root"))
+            if not is_reference(marker) and stat.S_ISREG(marker.st_mode):
+                project_stamp = (marker.st_mtime, marker.st_size)
+        except OSError:
+            pass
+        for entry, stamp in local_entries(chats, prefix="session-", endings=(".json", ".jsonl")):
+            yield name, entry.path, stamp, project_stamp
+
+
+def gemini_cli_records() -> list:
+    files = [item for root, name in gemini_profiles() for item in gemini_session_files(root, name)]
 
     def build():
         merged = {}
@@ -2767,11 +3072,20 @@ def gemini_cli_records(force=False) -> list:
             if stamp:
                 for key, record in (gemini_files.get(path, (stamp, project_stamp)) or {}).items():
                     identity = (name, key)
-                    if identity not in merged or merged[identity][4] <= record[4]:
-                        merged[identity] = record
-        return [(day, family, name, model, total, project, cost_of(model, breakdown),
-                 impact_of(family, model, breakdown, total))
-                for (name, _), (day, family, _, model, total, project, breakdown) in merged.items()]
+                    if identity not in merged or merged[identity][1][4] <= record[4]:
+                        merged[identity] = (activity_session(f"gemini:{path}"), record)
+        events = {}
+        for name, path, stamp, _ in files:
+            for (kind, uid), (epoch, extra) in ((gemini_activity_files.get(path, stamp) or {}).items() if stamp else ()):
+                events[(name, kind, uid)] = (name, kind, epoch, extra, f"{path}:{uid}", False)
+        _activity["gemini"] = list(events.values())
+        out = []
+        for (name, _), (session_key, record) in merged.items():
+            day, family, _, model, total, project, breakdown = record[:7]
+            out.append((day, family, name, model, total, project, cost_of(model, breakdown),
+                        impact_of(family, model, breakdown, total),
+                        activity_meta(record[7] if len(record) > 7 else None, session_key, breakdown)))
+        return out
     result = _gemini_memo.get(files, build)
     if gemini_files.has_failures(path for _, path, stamp, _ in files if stamp):
         _gemini_memo.key = None
@@ -3060,7 +3374,6 @@ def forget_profile_tiles(provider: str, alias: str):
         _profile_info.clear()
     _codex_live_cache.update(at=0.0, value={}, profiles=None)
     _gemini_caches.clear()
-    _gemini_paths.clear()
     _claude_memo.key = None
     _codex_memo.key = None
     _gemini_memo.key = None
@@ -3302,7 +3615,7 @@ def collect(force: bool = False) -> dict:
             antigravity_records, antigravity = read_source(
                 "Antigravity", ([], {"models": [], "months": [], "total": 0, "cost": 0, "media": {}}),
                 antigravity_data)
-            gemini_records = read_source("Gemini CLI", [], gemini_cli_records, force)
+            gemini_records = read_source("Gemini CLI", [], gemini_cli_records)
             codex_records, codex_tiles, codex_accounts = read_source(
                 "Codex", ([], [], []), codex_data, codex_live_job)
             # Los límites de Claude traen el email de cada cuenta: hacen falta para nombrar sus tokens.
@@ -3327,11 +3640,22 @@ def collect(force: bool = False) -> dict:
         sources = (records, codex_records, antigravity_records, gemini_records)
         # Los lectores entregan listas nuevas al cambiar. Nunca se modifican las listas reutilizadas.
         summary = _summary_memo.get(sources, lambda: usage_summary(sources))
+        # Cada fuente con su actividad: al usar una herramienta solo se recalcula su parte del perfil.
+        parts = (("claude", records), ("codex", codex_records), ("antigravity", antigravity_records),
+                 ("gemini", gemini_records))
+        profile = safe("perfil", {"streams": []}, lambda: merge_profile_parts([
+            _profile_memo[name].get((rows, _activity.get(name, ())),
+                                    lambda rows=rows, name=name: profile_part(rows, _activity.get(name, ())))
+            for name, rows in parts]))
+        plans = {tile.get("name"): tile.get("plan") for tile in providers
+                 if isinstance(tile, dict) and tile.get("plan") and tile.get("name")}
+        profile = dict(profile, plans=plans)
         result = {
             "refreshedAt": iso(dt.datetime.now(dt.timezone.utc)),
             "providers": providers,
             **summary,
             "antigravity": antigravity,
+            "profile": profile,
             "geminiApp": gemini_app,
             "dataWarnings": data_warnings,
             "platform": SYSTEM,
@@ -3521,6 +3845,503 @@ def usage_summary(sources):
     }
 
 
+# ---------------------------------------------------------------- perfil
+
+ACTIVE_GAP_SECONDS = 30 * 60  # una pausa más larga no cuenta como tiempo activo de la sesión
+
+
+@lru_cache(maxsize=65536)
+def activity_session(source: str) -> str:
+    """Identificador anónimo de una sesión: solo sirve para agruparla, nunca sale del motor."""
+    return profile_key(source)
+
+
+def activity_meta(moment, session: str, breakdown, subagent: bool = False) -> tuple:
+    """9.º campo de un registro: (instante epoch | None, sesión, desglose de 4 | None, ¿subagente?) para el perfil."""
+    if breakdown and len(breakdown) >= 4:
+        # Claude separa la escritura de caché de 5 min y de 1 h; el perfil las suma.
+        breakdown = (breakdown[0], breakdown[1], breakdown[2], sum(breakdown[3:]))
+    else:
+        breakdown = None
+    return (int(moment) if isinstance(moment, (int, float)) else None, session, breakdown, bool(subagent))
+
+
+def service_of(tool: str) -> str:
+    if tool.startswith("Claude"):
+        return "claude"
+    if tool.startswith("Codex"):
+        return "codex"
+    if tool.startswith("Antigravity"):
+        return "antigravity"
+    return "gemini"
+
+
+@lru_cache(maxsize=1024)
+def model_display(model: str) -> str:
+    """claude-opus-5-5-20261101 → Opus 5.5 · gpt-5.5-codex → GPT-5.5 Codex · gemini-3-pro → Gemini 3 Pro."""
+    text = (model or "").strip()
+    if not text:
+        return "Modelo sin nombre"
+    if " " in text or text[:1].isupper():
+        return text  # ya es un nombre visible (Antigravity)
+    low = text.lower().split("/")[-1]
+    found = re.match(r"claude-(?:(\d{1,2})(?:-(\d{1,2}))?-)?([a-z]+)(?:-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?)?", low)
+    if found:
+        major, minor = (found[4], found[5]) if found[4] else (found[1], found[2])
+        version = f"{major}.{minor}" if major and minor else major or ""
+        return f"{found[3].capitalize()} {version}".strip()
+    words = [w for w in low.split("-") if w and not (w.isdigit() and len(w) >= 4)]
+    if words and words[0] == "gpt" and len(words) > 1:
+        return "GPT-" + words[1] + "".join(" " + w.capitalize() for w in words[2:])
+    if re.fullmatch(r"o\d.*", low):
+        return low
+    return pretty_model(low)
+
+
+AGENT_SLOT_SECONDS = 300  # agentes «a la vez»: con actividad en el mismo intervalo de 5 minutos
+LIMIT_EPISODE_SECONDS = 3600  # avisos de límite seguidos cuentan como una sola vez
+# Qué mide cada herramienta además de los tokens (Antigravity guarda el resto en un formato cerrado).
+PROFILE_MEASURES = {
+    "claude": ["prompts", "tools", "mcp", "files", "compactions", "limits", "subagents"],
+    "codex": ["prompts", "tools", "mcp", "files", "compactions", "limits", "subagents"],
+    "gemini": ["prompts", "tools", "files"],
+    "antigravity": [],
+}
+
+
+@lru_cache(maxsize=4096)
+def profile_project(folder: str) -> str:
+    clean = normalize_project_path(folder or "")
+    return project_name(clean) if clean else "Sin carpeta"
+
+
+# Gama de cada modelo: primero lo que dice su nombre; si no lo dice, su precio de salida real (USD por millón).
+TIER_WORDS = (("rápidos", re.compile(r"haiku|flash|lite|(^|[\s-])(mini|nano)\b|spark|gemma")),
+              ("avanzados", re.compile(r"opus|\bpro\b|ultra|\bo[134]\b")),
+              ("equilibrados", re.compile(r"sonnet")))
+TIER_PRICES = ((6.0, "rápidos"), (20.0, "equilibrados"))  # salida < 6 $/M rápidos, < 20 equilibrados, el resto avanzados
+
+
+def output_price(models) -> float | None:
+    for model in models:
+        rates = rates_for(model)
+        if rates and rates[1] is not None:
+            return rates[1] * 1e6
+    return None
+
+
+def model_tiers(raw_by_name: dict) -> dict:
+    """{nombre visible: {"tier", "by": "nombre"|"precio"|"precio de otra versión", "price"}}."""
+    tiers, prices = {}, {}
+    for name, raws in raw_by_name.items():
+        prices[name] = output_price([name, *sorted(raws)])
+    # Mismo modelo con otra versión («Gemini Neon» / «Gemini 4 Neon»): comparten el nombre sin números.
+    family = {}
+    for name, price in prices.items():
+        if price is not None:
+            family.setdefault(re.sub(r"[\d.]+", " ", name.lower()).split().__str__(), []).append(price)
+    for name in raw_by_name:
+        low = name.lower()
+        word = next((tier for tier, pattern in TIER_WORDS if pattern.search(low)), None)
+        price, by = prices[name], "precio"
+        if price is None:
+            kin = family.get(re.sub(r"[\d.]+", " ", low).split().__str__())
+            if kin:
+                price, by = max(kin), "precio de otra versión"
+        if word:
+            tiers[name] = {"tier": word, "by": "nombre", "price": price}
+        elif price is not None:
+            tier = next((t for limit, t in TIER_PRICES if price < limit), "avanzados")
+            tiers[name] = {"tier": tier, "by": by, "price": round(price, 2)}
+        else:
+            tiers[name] = {"tier": "sin datos", "by": "sin precio ni gama en el nombre", "price": None}
+    return tiers
+
+
+def cache_saving(model: str, cache_read: int) -> float | None:
+    """Lo que habría costado leer como entrada normal los tokens que vinieron de caché."""
+    rates = rates_for(model) if cache_read else None
+    if not rates or rates[2] is None:
+        return None
+    saving = cache_read * (rates[0] - rates[2])
+    return saving if valid_rate(saving) and saving >= 0 else None
+
+
+def profile_summary(sources, activity=()) -> dict:
+    """Actividad por cuenta y día para la sección Perfil: el panel filtra por herramienta y periodo.
+
+    Por día: [tokens, mensajes, coste USD, tokens sin precio, Wh, agua directa mL, agua total mL,
+    entrada, salida, caché leída, caché escrita, tokens sin desglose, ahorro de caché USD,
+    caché leída sin precio]. Solo números, nombres de modelo, de proyecto y de herramienta."""
+    return merge_profile_parts([profile_part(chain.from_iterable(sources), activity)])
+
+
+def merge_profile_parts(parts) -> dict:
+    """Une los perfiles de cada fuente. Sus herramientas no se repiten entre fuentes, así que el
+    resultado es el mismo que calcularlo todo de una vez (mismo orden incluso con empates)."""
+    today = dt.datetime.now().strftime("%Y-%m-%d")
+    ranked, raw_by_name = [], {}
+    for source, (streams, raws) in enumerate(parts):
+        for index, (from_activity, stream) in enumerate(streams):
+            ranked.append(((from_activity, source, index), stream))
+        for name, models in raws.items():
+            raw_by_name.setdefault(name, set()).update(models)
+    ranked.sort(key=lambda item: (-item[1]["tokens"], item[0]))
+    return {"today": today, "streams": [stream for _, stream in ranked], "modelTiers": model_tiers(raw_by_name)}
+
+
+def profile_part(rows, activity=()) -> tuple[list, dict]:
+    """Perfil de una fuente: ([(¿solo actividad?, herramienta)], {modelo visible: nombres reales})."""
+    today = dt.datetime.now().strftime("%Y-%m-%d")
+    streams: dict[str, dict] = {}
+    raw_by_name: dict[str, set] = {}
+    from_records: set = set()
+    # Las zonas horarias van por cuartos de hora: la hora y el día locales son los mismos en cada tramo de 15 min.
+    local_hours: dict[int, int] = {}
+    local_days: dict[int, str] = {}
+    savings: dict[str, tuple] = {}
+
+    def hour_of(moment):
+        quarter = moment // 900
+        hour = local_hours.get(quarter)
+        if hour is None:
+            hour = local_hours[quarter] = time.localtime(moment).tm_hour
+        return hour
+
+    def day_of(moment):
+        quarter = moment // 900
+        day = local_days.get(quarter)
+        if day is None:
+            day = local_days[quarter] = time.strftime("%Y-%m-%d", time.localtime(moment))
+        return day
+
+    def saving_of(model, cache_read):
+        """cache_saving() con las tarifas de cada modelo buscadas una sola vez."""
+        rates = savings.get(model)
+        if rates is None:
+            found = rates_for(model)
+            rates = savings[model] = (found[0], found[2]) if found and found[2] is not None else ()
+        if not cache_read or not rates:
+            return None
+        saving = cache_read * (rates[0] - rates[1])
+        return saving if valid_rate(saving) and saving >= 0 else None
+
+    def stream_for(tool):
+        stream = streams.get(tool)
+        if stream is None:
+            stream = streams[tool] = {"name": tool, "service": service_of(tool), "days": {}, "models": {},
+                                      "hours": {}, "hourTokens": {}, "sessions": {}, "projects": {}, "acts": {}}
+        return stream
+
+    for row in rows:
+        if len(row) < 9:
+            continue
+        day = row[0]
+        if not day or day > today:
+            continue
+        _, family, tool, model, tokens, folder, cost, impact, meta = row[:9]
+        moment, session, breakdown = meta[:3]
+        subagent = bool(meta[3]) if len(meta) > 3 else False
+        stream = stream_for(tool)
+        from_records.add(tool)
+        daily = stream["days"].get(day)
+        if daily is None:
+            daily = stream["days"][day] = [0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.0, 0]
+        daily[0] += tokens
+        daily[1] += 1
+        if cost is None:
+            daily[3] += tokens
+        else:
+            daily[2] += cost
+        if impact is None:
+            impact = impact_of(family, model, None, tokens)
+        daily[4] += impact[0]
+        daily[5] += impact[1]
+        daily[6] += impact[2]
+        if breakdown:
+            daily[7] += breakdown[0]
+            daily[8] += breakdown[1]
+            daily[9] += breakdown[2]
+            daily[10] += breakdown[3]
+            saving = saving_of(model, breakdown[2])
+            if saving is None:
+                daily[13] += breakdown[2]
+            else:
+                daily[12] += saving
+        else:
+            daily[11] += tokens
+        # Por modelo y día: [tokens, entrada, salida, caché leída, caché escrita, coste USD, tokens sin precio]
+        models = stream["models"].setdefault(day, {})
+        name = model_display(model)
+        per_model = models.get(name)
+        if per_model is None:
+            per_model = models[name] = [0, 0, 0, 0, 0, 0.0, 0]
+            raw_by_name.setdefault(name, set()).add(model)
+        per_model[0] += tokens
+        if breakdown:
+            for index in range(4):
+                per_model[index + 1] += breakdown[index]
+        if cost is None:
+            per_model[6] += tokens
+        else:
+            per_model[5] += cost
+        # Por proyecto y día: [tokens, coste USD, tokens sin precio]
+        projects = stream["projects"].setdefault(day, {})
+        project = profile_project(folder)
+        per_project = projects.get(project)
+        if per_project is None:
+            per_project = projects[project] = [0, 0.0, 0]
+        per_project[0] += tokens
+        if cost is None:
+            per_project[2] += tokens
+        else:
+            per_project[1] += cost
+        if moment:
+            hour = hour_of(moment)
+            hours = stream["hours"].get(day)
+            if hours is None:
+                hours = stream["hours"][day] = [0] * 24
+                stream["hourTokens"][day] = [0] * 24
+            hours[hour] += 1
+            stream["hourTokens"][day][hour] += tokens
+            by_day = stream["sessions"].setdefault((session, subagent), {})
+            entry = by_day.get(day)
+            if entry is None:
+                entry = by_day[day] = [[], 0, {}]
+            entry[0].append(moment)
+            entry[1] += tokens
+            entry[2][name] = entry[2].get(name, 0) + tokens
+
+    # Actividad: prompts, herramientas, MCP, archivos, compactaciones y límites, sin repetir eventos.
+    seen = set()
+    limit_moments: dict[str, list] = {}
+    for tool, kind, epoch, extra, uid, subagent in activity:
+        if not epoch or (tool, kind, uid) in seen:
+            continue
+        seen.add((tool, kind, uid))
+        day = day_of(epoch)
+        if day > today:
+            continue
+        stream = stream_for(tool)
+        if kind == "l":
+            limit_moments.setdefault(tool, []).append(epoch)
+            continue
+        if kind == "p" and subagent:
+            continue  # lo que un agente le encarga a un subagente no es un prompt de la persona
+        acts = stream["acts"].setdefault(day, {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []})
+        if kind in ("p", "c"):
+            acts[kind] += 1
+        elif kind == "t" and extra:
+            label, server, targets = extra
+            acts["t"] += 1
+            acts["tools"][label] = acts["tools"].get(label, 0) + 1
+            if server:
+                acts["mcp"][server] = acts["mcp"].get(server, 0) + 1
+            acts["files"].extend(targets)
+    for tool, moments in limit_moments.items():
+        moments.sort()
+        last = None
+        for epoch in moments:
+            if last is None or epoch - last > LIMIT_EPISODE_SECONDS:
+                day = day_of(epoch)
+                acts = streams[tool]["acts"].setdefault(day, {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []})
+                acts["l"] += 1
+            last = epoch
+
+    out = []
+    for stream in streams.values():
+        sessions, slots = [], collections.Counter()
+        for (_, subagent), by_day in stream["sessions"].items():
+            # Solo las sesiones de varios días necesitan desglose para recortarlas al periodo.
+            parts, used, occupied = [], collections.Counter(), set()
+            active = tokens = messages = 0
+            last = None
+            for day, (moments, count, models) in sorted(by_day.items()):
+                moments.sort()
+                elapsed = sum(b - a for a, b in zip(moments, moments[1:]) if b - a <= ACTIVE_GAP_SECONDS)
+                gap = moments[0] - last if last is not None else 0
+                bridge = gap if 0 < gap <= ACTIVE_GAP_SECONDS else 0
+                last = moments[-1]
+                parts.append([day, moments[0], last, elapsed, bridge, len(moments), models])
+                active += elapsed + bridge
+                tokens += count
+                messages += len(moments)
+                used.update(models)
+                if stream["service"] != "antigravity":  # hereda las horas entre pasos
+                    occupied.update(moment // AGENT_SLOT_SECONDS for moment in moments)
+            slots.update(occupied)
+            day, start = parts[0][:2]
+            summary = [day, start, active, last - start, tokens, messages, max(used, key=used.get), int(subagent)]
+            if len(parts) > 1:
+                summary.append(parts)
+            sessions.append(summary)
+        sessions.sort(key=lambda item: item[1])
+        # Agentes activos por intervalo de 5 minutos, agrupados por día local: el panel suma las cuentas elegidas.
+        agents: dict[str, list] = {}
+        for slot, count in sorted(slots.items()):
+            local = time.localtime(slot * AGENT_SLOT_SECONDS)
+            agents.setdefault(time.strftime("%Y-%m-%d", local), []).append(
+                [(local.tm_hour * 60 + local.tm_min) // 5, count])
+        days = {day: [round(v, 6) if isinstance(v, float) else v for v in values]
+                for day, values in sorted(stream["days"].items())}
+        models = {day: {name: [round(v, 6) if isinstance(v, float) else v for v in values]
+                        for name, values in by_model.items()} for day, by_model in stream["models"].items()}
+        projects = {day: {name: [values[0], round(values[1], 6), values[2]] for name, values in by_project.items()}
+                    for day, by_project in stream["projects"].items()}
+        acts = {day: dict(values, files=sorted(set(values["files"]))) for day, values in sorted(stream["acts"].items())}
+        out.append({"name": stream["name"], "service": stream["service"], "days": days,
+                    "models": models, "hours": stream["hours"], "hourTokens": stream["hourTokens"],
+                    "sessions": sessions, "projects": projects, "acts": acts, "agents": agents,
+                    "measures": PROFILE_MEASURES.get(stream["service"], []),
+                    "tokens": sum(values[0] for values in days.values())})
+    return [(item["name"] not in from_records, item) for item in out], raw_by_name
+
+
+_profile_memo = {name: LastResult() for name in ("claude", "codex", "antigravity", "gemini")}
+PROFILE_FILE = DATA / ".perfil.json"
+PROFILE_IMAGE_TYPES = {"image/jpeg": b"\xff\xd8\xff", "image/png": b"\x89PNG\r\n\x1a\n",
+                       "image/webp": b"RIFF"}
+PROFILE_IMAGE_MAX = 400 * 1024
+PROFILE_BODY_MAX = 600 * 1024
+EXPORT_BODY_MAX = 8 * 1024 * 1024
+
+
+def clean_profile_text(value, limit: int) -> str:
+    """Nombre o alias elegido por quien usa la app. Nunca un correo."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError
+    text = " ".join(value.split())
+    if len(text) > limit or "@" in text or any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 for c in text):
+        raise ValueError
+    return text
+
+
+def clean_avatar(value) -> str | None:
+    """Foto de perfil como data URL; se valida el tipo real y el tamaño. Solo se guarda en local."""
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise ValueError
+    found = re.fullmatch(r"data:(image/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)", value)
+    if not found:
+        raise ValueError
+    raw = base64.b64decode(found.group(2), validate=True)
+    if not raw or len(raw) > PROFILE_IMAGE_MAX or not raw.startswith(PROFILE_IMAGE_TYPES[found.group(1)]):
+        raise ValueError
+    if found.group(1) == "image/webp" and raw[8:12] != b"WEBP":
+        raise ValueError
+    return value
+
+
+def clean_plans(value) -> dict:
+    """Lo que paga cada cuenta al mes: {cuenta: {"label", "price", "currency"}}. Solo números y nombres."""
+    if value is None:
+        return {}
+    if not isinstance(value, dict) or len(value) > 24:
+        raise ValueError
+    out = {}
+    for name, plan in value.items():
+        if not isinstance(name, str) or not 0 < len(name) <= 80 or "@" in name:
+            raise ValueError
+        if plan is None:
+            continue
+        if not isinstance(plan, dict):
+            raise ValueError
+        price = plan.get("price")
+        if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 <= price <= 10000 \
+                or not math.isfinite(price):
+            raise ValueError
+        currency = plan.get("currency", "USD")
+        if currency not in ("EUR", "USD"):
+            raise ValueError
+        out[name] = {"label": clean_profile_text(plan.get("label") or "", 40), "price": round(float(price), 2),
+                     "currency": currency}
+    return out
+
+
+def read_profile() -> dict:
+    try:
+        data = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"name": "", "handle": "", "avatar": None, "plans": {}}
+    if not isinstance(data, dict):
+        data = {}
+    out = {}
+    for key, limit in (("name", 40), ("handle", 24)):
+        try:
+            out[key] = clean_profile_text(data.get(key), limit)
+        except ValueError:
+            out[key] = ""
+    try:
+        out["avatar"] = clean_avatar(data.get("avatar"))
+    except (ValueError, binascii.Error):
+        out["avatar"] = None
+    try:
+        out["plans"] = clean_plans(data.get("plans"))
+    except ValueError:
+        out["plans"] = {}
+    return out
+
+
+def save_profile(payload: dict) -> dict:
+    current = read_profile()
+    if "name" in payload:
+        current["name"] = clean_profile_text(payload["name"], 40)
+    if "handle" in payload:
+        raw = payload["handle"]
+        handle = clean_profile_text(raw.strip().lstrip("@") if isinstance(raw, str) else raw, 24)
+        if handle and not re.fullmatch(r"[\w.-]{1,24}", handle):
+            raise ValueError
+        current["handle"] = handle
+    if "avatar" in payload:
+        try:
+            current["avatar"] = clean_avatar(payload["avatar"])
+        except binascii.Error:
+            raise ValueError from None
+    if "plans" in payload:
+        current["plans"] = clean_plans(payload["plans"])
+    PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(PROFILE_FILE, lambda f: f.write(json.dumps(current).encode()))
+    try:
+        os.chmod(PROFILE_FILE, 0o600)
+    except OSError:
+        pass
+    return current
+
+
+def export_folder() -> Path:
+    for folder in (HOME / "Downloads", HOME / "Descargas", HOME / "Desktop", HOME):
+        if folder.is_dir():
+            return folder
+    return HOME
+
+
+def save_export(payload: dict) -> tuple[str, str]:
+    """Guarda la tarjeta del perfil (PNG generado por el panel) en Descargas con un nombre propio."""
+    value = payload.get("image")
+    found = re.fullmatch(r"data:image/png;base64,([A-Za-z0-9+/=]+)", value) if isinstance(value, str) else None
+    if not found:
+        raise ValueError
+    try:
+        raw = base64.b64decode(found.group(1), validate=True)
+    except binascii.Error:
+        raise ValueError from None
+    if not raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError
+    folder = export_folder()
+    stem = "ChosToken-perfil-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+    target = folder / f"{stem}.png"
+    counter = 1
+    while target.exists():
+        counter += 1
+        target = folder / f"{stem}-{counter}.png"
+    with open(target, "xb") as handle:  # nunca sobrescribe un archivo existente
+        handle.write(raw)
+    return target.name, folder.name
+
+
 # ---------------------------------------------------------------- servidor
 
 SNAPSHOT = {"body": None, "bar": None, "at": 0.0}
@@ -3557,7 +4378,7 @@ def refresh(force: bool = False):
     body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
     bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
     with _refresh_lock:
-        SNAPSHOT.update(body=body, bar=bar_body, at=time.monotonic())
+        SNAPSHOT.update(body=body, bar=bar_body, at=time.monotonic(), refreshed=data.get("refreshedAt"))
     safe("caché de historial", None, lambda: save_disk_cache(defer=True))
 
 
@@ -3821,7 +4642,8 @@ def start_profile(provider, alias, mode="login"):
 
 # Preferencias del panel que se guardan en el motor: las apps de Mac y Windows abren el panel en un
 # puerto nuevo en cada arranque y el navegador interno trata cada puerto como otra web (pierde localStorage).
-PREFS = {"currency": ("EUR", "USD"), "waterScope": ("total", "direct"), "period": ("7", "30", "90", "all")}
+PREFS = {"currency": ("EUR", "USD"), "waterScope": ("total", "direct"), "period": ("7", "30", "90", "all"),
+         "profilePeriod": ("7", "30", "90", "365", "all")}
 
 
 LAST_SEEN = [time.monotonic()]  # monotónico: el tiempo con el Mac dormido no cuenta
@@ -3866,13 +4688,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Length", str(len(body)))
+        if status != 204:
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
-        if _inflight is not None:
+        if getattr(self, "usage_updating", _inflight is not None):
             self.send_header("X-ChosToken-Updating", "1")
-        if status == 200 and self.path.partition("?")[0] == "/api/usage" and refresh_failed():
+        if status in (200, 204) and self.path.partition("?")[0] == "/api/usage" and refresh_failed():
             self.send_header("X-ChosToken-Refresh-Failed", "1")
         try:
             self.end_headers()
@@ -3897,12 +4720,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps({"message": message}).encode(), "application/json")
 
     def do_POST(self):
-        if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/tiles") or not self.allowed(True):
+        if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/tiles",
+                             "/api/perfil", "/api/perfil/exportar") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
         payload = None
+        limit = {"/api/perfil": PROFILE_BODY_MAX, "/api/perfil/exportar": EXPORT_BODY_MAX}.get(self.path, 512)
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= 512:
+            if not 0 < size <= limit:
                 raise ValueError
             try:
                 body = self.rfile.read(size)
@@ -3920,6 +4745,12 @@ class Handler(BaseHTTPRequestHandler):
                 if not save_state(name, value):
                     return self.send(503, b"Sin acceso al estado", "text/plain")
                 return self.send(200, b"{}", "application/json")
+            if self.path == "/api/perfil":
+                saved = save_profile(payload)
+                return self.send(200, json.dumps(saved).encode(), "application/json")
+            if self.path == "/api/perfil/exportar":
+                name, folder = save_export(payload)
+                return self.send(200, json.dumps({"file": name, "folder": folder}).encode(), "application/json")
             if self.path == "/api/tiles":
                 hidden = update_hidden_tiles(payload.get("action", ""), payload.get("name"))
                 refresh_in_background()
@@ -3936,6 +4767,8 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, subprocess.SubprocessError):
             if self.path == "/api/tiles":
                 return self.error_message(503, "Sin acceso al estado.")
+            if self.path.startswith("/api/perfil"):
+                return self.error_message(503, "No se pudo guardar el archivo.")
             return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
@@ -3954,6 +4787,8 @@ class Handler(BaseHTTPRequestHandler):
             state = load_state()
             return self.send(200, json.dumps({name: state.get(name) for name, allowed in PREFS.items()
                                               if state.get(name) in allowed}).encode(), "application/json")
+        if route == "/api/perfil":
+            return self.send(200, json.dumps(read_profile()).encode(), "application/json")
         if route == "/logo.png":
             try:
                 return self.send(200, (HERE / "assets/logo.png").read_bytes(), "image/png")
@@ -3974,12 +4809,18 @@ class Handler(BaseHTTPRequestHandler):
             done = _inflight
             if force or first or time.monotonic() - SNAPSHOT["at"] > 45:
                 done = refresh_in_background(force)
-            if not bar and done and (force or query.get("wait") == ["1"]):
+            if done and (query.get("wait") == ["1"] or (force and not bar)):
                 if not done.wait(timeout=3):
                     return self.send(202, b'{"loading":true}', "application/json")
-            body = SNAPSHOT["bar" if bar else "body"]
+            # El cuerpo, su fecha y la señal de actualización corresponden a la misma lectura.
+            with _refresh_lock:
+                body = SNAPSHOT["bar" if bar else "body"]
+                refreshed = SNAPSHOT.get("refreshed")
+                self.usage_updating = _inflight is not None
             if body is None:
-                return self.send(202 if _inflight else 503, b'{"loading":true}', "application/json")
+                return self.send(202 if self.usage_updating else 503, b'{"loading":true}', "application/json")
+            if not bar and refreshed and self.headers.get("X-ChosToken-Since") == refreshed:
+                return self.send(204, b"", "application/json")
             return self.send(200, body, "application/json")
         self.send(404, b"No encontrado", "text/plain")
 

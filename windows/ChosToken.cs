@@ -514,7 +514,7 @@ sealed class ChosToken : Form
         var url = address;
         var child = engine;
         try {
-            var path = "api/usage?bar=1" + (pending ? "&refresh=1" : "");
+            var path = "api/usage?bar=1&wait=1" + (pending ? "&refresh=1" : "");
             pending = false;
             using (var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, path))) {
                 request.Headers.Add("X-ChosToken", url.Fragment.Substring(1));
@@ -531,12 +531,13 @@ sealed class ChosToken : Form
                         }
                         string text = "ChosToken · " + (lowest == null ? "Sin cuotas actuales" :
                             lowest.remaining.ToString("0.#") + "% disponible · " + lowest.name);
-                        tray.Text = text.Substring(0, Math.Min(63, text.Length));
+                        string label = text.Substring(0, Math.Min(63, text.Length));
+                        if (tray.Text != label) tray.Text = label;
                     }
                     failures = 0;
                     pollFailures = 0;
                     if (loading || reply.Headers.Contains("X-ChosToken-Updating")) {
-                        await Task.Delay(2000);
+                        await Task.Delay(250);
                         pendingPoll = true;
                     } else if (Visible && web != null && web.CoreWebView2 != null) {
                         Forget(web.ExecuteScriptAsync("window.load && void load(false)"));
