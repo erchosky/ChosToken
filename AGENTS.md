@@ -21,7 +21,8 @@ Este archivo es para quien programa.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
-   LiteLLM y al cambio de open.er-api.com.
+   LiteLLM, al cambio de open.er-api.com y, solo cuando se pulsa en el panel, a la última release de
+   GitHub (`api.github.com` y las descargas de `github.com` / `*.githubusercontent.com`, ver Actualizaciones).
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
 6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
@@ -110,6 +111,23 @@ El nombre, el alias, la foto y lo que paga cada cuenta al mes (`plans`, para el 
 hit rate, ratio de salida, rachas, constancia, reloj de 24 h, hitos del acumulado, eficiencia por modelo, ahorro de
 caché `cache_saving()`, evolución frente al periodo anterior, proyectos y diversidad de modelos) con los
 datos reales: no usa promedios ni referencias inventadas. `POST /api/perfil/exportar` recibe el PNG que dibuja el panel y lo guarda en Descargas sin sobrescribir.
+
+### Actualizaciones
+
+El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "descargar"}` y consulta el estado con
+`GET /api/actualizacion`. `check_update()` lee `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
+archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows.zip`). `is_newer_release()` compara la
+etiqueta `v<versión>-<commit>` con `build-info.json`. `download_update()` descarga (redirecciones solo HTTPS a GitHub),
+comprueba tamaño y SHA-256, extrae solo la carpeta de la app (`update_prefix`, sin enlaces, rutas raras ni restos del
+Finder), comprueba la versión del zip contra la etiqueta y, en Mac, el identificador y `codesign --verify`. Deja la
+app en `DATA/actualizacion/` con `listo.json`. El motor no instala nada: al pulsar «Reiniciar e instalar», el panel
+envía `instalar-actualizacion` al lanzador nativo (`webkit.messageHandlers.chostoken` en Mac,
+`chrome.webview.postMessage` en Windows). En Mac, `installUpdate()` lanza un `sh` que espera a que se cierre la app,
+la cambia por la nueva (restaura la anterior si falla) y la abre. En Windows, `InstallUpdate()` copia `ChosToken.exe`
+como `instalador.exe` y lo abre con `--instalar-actualizacion <pid> <origen> <destino>` (`Actualizador`, sin WebView2):
+espera, copia con reintentos guardando los archivos que sustituye, deshace si falla y abre la app. Al arrancar,
+`clean_installed_update()` borra la copia preparada si ya no es más nueva. Ese argumento y el mensaje
+`instalar-actualizacion` deben mantenerse entre versiones.
 
 ### Rendimiento
 

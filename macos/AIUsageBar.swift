@@ -21,6 +21,15 @@ private final class LocalRequestDelegate: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// WKUserContentController retiene a quien recibe sus mensajes: este intermediario evita el ciclo.
+private final class PanelMessages: NSObject, WKScriptMessageHandler {
+    weak var owner: AppDelegate?
+    init(owner: AppDelegate) { self.owner = owner }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        owner?.panelMessage(message)
+    }
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
@@ -402,7 +411,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if webView == nil {
             let frame = sender.window?.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 820)
             let size = NSSize(width: min(1180, frame.width - 30), height: min(780, frame.height - 44))
-            let view = WKWebView(frame: NSRect(origin: .zero, size: size))
+            let view = makeWebView(frame: NSRect(origin: .zero, size: size))
             view.navigationDelegate = self
             view.uiDelegate = self
             view.setValue(false, forKey: "drawsBackground")
@@ -447,6 +456,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         menu.addItem(withTitle: "Abrir en ventana", action: #selector(openWindow), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "Actualizar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
         menu.addItem(withTitle: "Abrir carpeta de datos", action: #selector(openFolder), keyEquivalent: "").target = self
+        if updateReady() {
+            menu.addItem(withTitle: "Instalar actualización", action: #selector(installUpdate), keyEquivalent: "").target = self
+        }
         // El inicio automático necesita macOS 13: en versiones anteriores no se ofrece.
         if #available(macOS 13.0, *) {
             menu.addItem(.separator())
@@ -479,7 +491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             w.title = "ChosToken"
             w.delegate = self
             w.isReleasedWhenClosed = false
-            let view = WKWebView(frame: w.contentLayoutRect)
+            let view = makeWebView(frame: w.contentLayoutRect)
             view.navigationDelegate = self
             view.uiDelegate = self
             view.autoresizingMask = [.width, .height]
@@ -525,6 +537,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func quit() {
+        NSApp.terminate(nil)
+    }
+
+    // MARK: - Actualizaciones
+
+    // El motor descarga y comprueba la versión nueva en la carpeta de datos. Aquí solo se sustituye la app:
+    // un proceso aparte espera a que se cierre, la cambia (conservando la anterior si algo falla) y la abre.
+    private var updateFolder: URL { projectFolder.appendingPathComponent("actualizacion", isDirectory: true) }
+
+    private func makeWebView(frame: NSRect) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(PanelMessages(owner: self), name: "chostoken")
+        return WKWebView(frame: frame, configuration: config)
+    }
+
+    fileprivate func panelMessage(_ message: WKScriptMessage) {
+        // Solo el panel de este motor, en su marco principal, puede pedir la instalación.
+        guard message.frameInfo.isMainFrame, let base = baseURL,
+              message.frameInfo.securityOrigin.host == base.host,
+              message.frameInfo.securityOrigin.port == base.port ?? 0,
+              message.body as? String == "instalar-actualizacion" else { return }
+        installUpdate()
+    }
+
+    private func updateReady() -> Bool {
+        let staged = updateFolder.appendingPathComponent("ChosToken.app")
+        return FileManager.default.fileExists(atPath: updateFolder.appendingPathComponent("listo.json").path)
+            && FileManager.default.isExecutableFile(atPath: staged.appendingPathComponent("Contents/MacOS/ChosToken").path)
+            && Bundle(url: staged)?.bundleIdentifier == Bundle.main.bundleIdentifier
+    }
+
+    private func updateProblem(_ text: String) {
+        let alert = NSAlert()
+        alert.messageText = "No se puede instalar la actualización"
+        alert.informativeText = text
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    @objc private func installUpdate() {
+        let app = Bundle.main.bundleURL.standardizedFileURL
+        let parent = app.deletingLastPathComponent()
+        guard updateReady() else {
+            updateProblem("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.")
+            return
+        }
+        // macOS abre las apps recién descargadas desde una copia temporal de solo lectura.
+        guard app.pathExtension == "app", !app.path.contains("/AppTranslocation/") else {
+            updateProblem("Mueve ChosToken a la carpeta Aplicaciones, ábrelo desde allí y vuelve a intentarlo.")
+            return
+        }
+        guard FileManager.default.isWritableFile(atPath: parent.path) else {
+            updateProblem("No tienes permiso para cambiar ChosToken en \(parent.path). Muévelo a una carpeta tuya o a Aplicaciones.")
+            return
+        }
+        let script = """
+        pid="$1"; app="$2"; new="$3"; old="$4"
+        i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+        rm -rf "$old"
+        if mv "$app" "$old"; then
+          if mv "$new" "$app"; then rm -rf "$old"; else rm -rf "$app"; mv "$old" "$app"; fi
+        fi
+        /usr/bin/open "$app"
+        """
+        let helper = Process()
+        helper.executableURL = URL(fileURLWithPath: "/bin/sh")
+        helper.arguments = ["-c", script, "chostoken-actualizar", String(getpid()), app.path,
+                            updateFolder.appendingPathComponent("ChosToken.app").path,
+                            parent.appendingPathComponent(".ChosToken-anterior.app").path]
+        helper.standardInput = FileHandle.nullDevice
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        do {
+            try helper.run()
+        } catch {
+            updateProblem("No se pudo iniciar el instalador: \(error.localizedDescription)")
+            return
+        }
         NSApp.terminate(nil)
     }
 

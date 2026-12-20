@@ -1,9 +1,11 @@
 // ChosToken para Windows. La ventana y el área de notificación son de WinForms.
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Text;
 using System.Drawing;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
@@ -29,6 +31,7 @@ sealed class ChosToken : Form
     // Al abrir ChosToken otra vez, la segunda copia avisa a la primera para que muestre su ventana.
     const string ShowEventName = @"Local\ChosToken-Show";
     const int WebRecoveryWindowSeconds = 60;
+    internal const string InstallArgument = "--instalar-actualizacion";
 
     readonly string folder = AppDomain.CurrentDomain.BaseDirectory;
     readonly string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChosToken");
@@ -50,8 +53,8 @@ sealed class ChosToken : Form
     int failures, pollFailures;
     long lastWebRecovery;
 
-    [STAThread]
-    static void Main(string[] args)
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void Run(string[] args)
     {
         bool first;
         using (var single = new System.Threading.Mutex(true, @"Local\ChosToken-Desktop", out first))
@@ -96,6 +99,10 @@ sealed class ChosToken : Form
         menu.Items.Add("Abrir datos locales", null, (s, e) => OpenDataFolder());
         menu.Items.Add("Acerca de ChosToken", null, (s, e) =>
             MessageBox.Show(this, buildLabel, "Acerca de ChosToken", MessageBoxButtons.OK, MessageBoxIcon.Information));
+        // Solo aparece con una versión nueva ya descargada y comprobada por el motor.
+        var install = new ToolStripMenuItem("Instalar actualización") { Visible = false };
+        install.Click += (s, e) => InstallUpdate();
+        menu.Items.Add(install);
         menu.Items.Add(new ToolStripSeparator());
         // Arranca en segundo plano, solo en el área de notificación: por eso no dice «Abrir».
         var autostart = new ToolStripMenuItem("Iniciar con Windows");
@@ -103,7 +110,7 @@ sealed class ChosToken : Form
         autostart.Checked = IsAutoStartEnabled();
         if (autostart.Checked) UpgradeAutoStart();
         autostart.Click += (s, e) => { ToggleAutoStart(autostart); };
-        menu.Opening += (s, e) => { autostart.Checked = IsAutoStartEnabled(); };
+        menu.Opening += (s, e) => { autostart.Checked = IsAutoStartEnabled(); install.Visible = UpdateReady(); };
         menu.Items.Add(autostart);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Salir de ChosToken", null, (s, e) => { exiting = true; Close(); });
@@ -453,6 +460,7 @@ sealed class ChosToken : Form
                                dest.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority);
                 };
                 current.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; };
+                current.CoreWebView2.WebMessageReceived += (s, e) => OnPanelMessage(e);
                 current.CoreWebView2.ProcessFailed += (s, e) => OnWebProcessFailed(current, e.ProcessFailedKind);
             }
             if (exiting || !ReferenceEquals(address, url) || web != current) return;
@@ -470,6 +478,68 @@ sealed class ChosToken : Form
             creatingWeb = false;
             if (!exiting && Visible && address != null && !ReferenceEquals(address, url)) Forget(Display(address));
         }
+    }
+
+    // ---- Actualizaciones. El motor deja la versión nueva comprobada en data\actualizacion\ChosToken.
+    // Ni este ejecutable ni el motor se pueden sobrescribir abiertos: una copia de ChosToken.exe espera a que
+    // se cierren, copia los archivos (guardando los anteriores para deshacer si algo falla) y abre la app.
+    string UpdateFolder { get { return Path.Combine(data, "actualizacion"); } }
+
+    bool UpdateReady()
+    {
+        return File.Exists(Path.Combine(UpdateFolder, "listo.json"))
+            && File.Exists(Path.Combine(UpdateFolder, "ChosToken", "ChosToken.exe"));
+    }
+
+    void OnPanelMessage(CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try {
+            Uri source;
+            // Solo el panel de este motor puede pedir la instalación.
+            if (address == null || !Uri.TryCreate(e.Source, UriKind.Absolute, out source) ||
+                source.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority)) return;
+            if (e.TryGetWebMessageAsString() == "instalar-actualizacion") BeginInvoke(new Action(InstallUpdate));
+        } catch { }
+    }
+
+    static bool CanWrite(string directory)
+    {
+        try {
+            var probe = Path.Combine(directory, ".chostoken-escritura-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        } catch { return false; }
+    }
+
+    void InstallUpdate()
+    {
+        if (exiting) return;
+        if (!UpdateReady()) {
+            MessageBox.Show(this, "No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "ChosToken");
+            return;
+        }
+        var target = folder.TrimEnd('\\');
+        if (!CanWrite(target)) {
+            MessageBox.Show(this, "No tienes permiso para cambiar los archivos de ChosToken en " + target +
+                ". Mueve la carpeta a una ubicación tuya (por ejemplo, Documentos) y vuelve a intentarlo.", "ChosToken");
+            return;
+        }
+        try {
+            var installer = Path.Combine(UpdateFolder, "instalador.exe");
+            File.Copy(Application.ExecutablePath, installer, true);
+            var info = new ProcessStartInfo(installer, InstallArgument + " " + Process.GetCurrentProcess().Id + " \"" +
+                Path.Combine(UpdateFolder, "ChosToken") + "\" \"" + target + "\"") {
+                UseShellExecute = false, WorkingDirectory = UpdateFolder
+            };
+            using (Process.Start(info)) { }
+        } catch (Exception ex) {
+            LogErrorLine("Error al iniciar el instalador: " + ex.GetType().Name);
+            MessageBox.Show(this, "No se pudo iniciar el instalador de la actualización.", "ChosToken");
+            return;
+        }
+        exiting = true;
+        Close();
     }
 
     static void StopChild(Process child, int waitMs)
@@ -672,5 +742,82 @@ sealed class ChosToken : Form
     {
         if (job == IntPtr.Zero || child == null) return;
         try { AssignProcessToJobObject(job, child.Handle); } catch { }
+    }
+}
+
+static class Inicio
+{
+    [STAThread]
+    static void Main(string[] args)
+    {
+        // El instalador no toca WebView2 ni la ventana: así funciona aunque falten esas bibliotecas.
+        if (args.Length == 4 && args[0] == ChosToken.InstallArgument) {
+            Actualizador.Run(args);
+            return;
+        }
+        ChosToken.Run(args);
+    }
+}
+
+static class Actualizador
+{
+    internal static void Run(string[] args)
+    {
+        string source, target;
+        int pid;
+        try {
+            if (!int.TryParse(args[1], out pid)) return;
+            source = Path.GetFullPath(args[2]).TrimEnd('\\');
+            target = Path.GetFullPath(args[3]).TrimEnd('\\');
+        } catch { return; }
+        // Nunca escribir en una carpeta que no sea de ChosToken.
+        if (!File.Exists(Path.Combine(source, "ChosToken.exe")) || !File.Exists(Path.Combine(target, "ChosToken.exe"))) return;
+        try {
+            using (var app = Process.GetProcessById(pid)) app.WaitForExit(60000);
+        } catch (ArgumentException) { } catch (InvalidOperationException) { }
+        var backup = Path.Combine(Path.GetDirectoryName(source), "anterior");
+        var copied = new List<KeyValuePair<string, bool>>();
+        try {
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            foreach (var file in Directory.GetFiles(source, "*", SearchOption.AllDirectories)) {
+                var relative = file.Substring(source.Length + 1);
+                var destination = Path.Combine(target, relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(destination));
+                bool existed = File.Exists(destination);
+                if (existed) {
+                    var saved = Path.Combine(backup, relative);
+                    Directory.CreateDirectory(Path.GetDirectoryName(saved));
+                    Retry(() => File.Copy(destination, saved, true));
+                }
+                copied.Add(new KeyValuePair<string, bool>(relative, existed));
+                Retry(() => File.Copy(file, destination, true));
+            }
+        } catch (Exception ex) {
+            // Deshacer: se devuelve cada archivo a como estaba antes de empezar.
+            foreach (var entry in copied) {
+                try {
+                    var destination = Path.Combine(target, entry.Key);
+                    if (entry.Value) File.Copy(Path.Combine(backup, entry.Key), destination, true);
+                    else File.Delete(destination);
+                } catch { }
+            }
+            MessageBox.Show("No se pudo instalar la actualización (" + ex.GetType().Name +
+                "). Se mantiene la versión anterior.", "ChosToken");
+        }
+        try {
+            using (Process.Start(new ProcessStartInfo(Path.Combine(target, "ChosToken.exe")) {
+                UseShellExecute = false, WorkingDirectory = target })) { }
+        } catch { }
+    }
+
+    // El motor tarda un momento en soltar sus archivos al cerrarse la app.
+    static void Retry(Action action)
+    {
+        for (int attempt = 0; ; attempt++) {
+            try { action(); return; }
+            catch (IOException) { if (attempt >= 60) throw; }
+            catch (UnauthorizedAccessException) { if (attempt >= 60) throw; }
+            System.Threading.Thread.Sleep(250);
+        }
     }
 }
