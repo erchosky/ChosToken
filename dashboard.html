@@ -345,6 +345,265 @@
     .name { font-size: 12px; }
     .brand { width: 16px; }
   }
+
+  /* Perfil */
+  [data-view="perfil"] { --pf-gap: 16px; }
+  .pf-hero, .pf-title, .pf-actions, .pf-level, .pf-level > span, .pf-filters, .chips, .pf-tabs, .pf-plan-head { display: flex; align-items: center; }
+  .pf-hero { position: relative; isolation: isolate; gap: 18px; padding: 14px 20px; border-radius: 18px; border: 1px solid #39374e;
+    background: radial-gradient(52% 240% at 0% 15%, #3b3068a6, transparent), linear-gradient(106deg, #1d1b32, #171c30 64%, #152628); }
+  .pf-waves { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: inherit; pointer-events: none; z-index: -1; }
+  .pf-avatar { flex: none; width: 74px; height: 74px; border-radius: 50%; padding: 0; overflow: hidden; border: 3px solid transparent;
+    background: linear-gradient(135deg,#3b3265,#1e3049) padding-box, linear-gradient(135deg,#c59cff,#8cb8ff,#63e3c9) border-box;
+    font-size: 26px; font-weight: 700; color: #efeaff; position: relative; }
+  .pf-avatar .icon { width: 34px; height: 34px; }
+  .pf-avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .pf-avatar::after { content: "Cambiar"; position: absolute; inset: auto 0 0; padding: 4px 0 9px; font-size: 11px; font-weight: 600; background: #000a; opacity: 0; }
+  .pf-avatar:hover::after, .pf-avatar:focus-visible::after { opacity: 1; }
+  .pf-identity { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .pf-title, .pf-level { gap: 5px 12px; flex-wrap: wrap; }
+  .pf-title h1 { font-size: clamp(22px, 2.4vw, 30px); letter-spacing: -.8px; }
+  #pfHandle { color: var(--faint); }
+  .pf-level { margin-top: 7px; color: var(--dim); font-size: 13px; }
+  #pfBadge { gap: 5px; font-size: 12px; color: var(--level); padding: 3px 8px; border-radius: 7px; background: var(--level-bg); border: 1px solid transparent; }
+  #pfBadge:hover { border-color: currentColor; }
+  #pfBadge .icon:last-child { transform: rotate(-90deg); width: 13px; }
+  #pfLevels { width: min(94%, 436px); }
+  #pfLevels ol { list-style: none; padding: 0; margin: 18px 0 0; }
+  #pfLevels li { display: flex; align-items: center; gap: 9px; padding: 12px; border-radius: 10px; color: var(--dim); }
+  #pfLevels li[aria-current] { background: var(--level-bg); color: var(--level); }
+  #pfLevels li .icon { color: var(--level); }
+  #pfLevels li small { margin-left: auto; font-size: 13px; }
+  #pfLevels p { font-size: 13px; }
+  #pfLevels .pf-progress { margin: 14px 0 0; }
+  #pfLevels .pf-progress div { background: linear-gradient(90deg, var(--accent), var(--gemini), var(--codex)); }
+  .pf-level .icon { width: 16px; height: 16px; }
+  .pf-actions { gap: 8px; }
+  .pf-actions button { min-height: 38px; }
+  .pf-actions button:not(.primary) { background: #191d2fe8; border-color: #ffffff28; }
+  .pf-actions button:not(.primary):hover { background: #32374c; }
+  .pf-actions .icon, .pf-filters .icon { width: 16px; height: 16px; }
+  #pfCopy { padding: 8px 10px; }
+  #pfExport span { margin-left: -4px; }
+  .pf-filters { flex-wrap: wrap; gap: 10px; padding: 16px 0; }
+  .pf-period { position: relative; margin-left: auto; }
+  .pf-period .icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--dim); }
+  .pf-period select { width: 100%; padding: 6px 9px 6px 34px; font-size: 13px; min-height: 36px; }
+  .chips { flex-wrap: wrap; gap: 7px; }
+  .chip, #pfToggleAccounts { padding: 7px 12px; min-height: 36px; background: var(--card); color: var(--dim); }
+  .chip:hover, #pfToggleAccounts:hover { background: var(--platter); border-color: #555b70; }
+  .chip .brand { width: 16px; height: 16px; }
+  .chip[aria-pressed=true], #pfToggleAccounts[aria-expanded=true], #pfToggleAccounts.filtered { background: #2c2943; color: #f1edff; border-color: #7768b8; }
+  #pfToggleAccounts[aria-expanded=true] .icon:last-child { transform: rotate(180deg); }
+  #pfAccounts { flex-basis: 100%; }
+  #pfAccounts button { overflow-wrap: anywhere; min-height: 34px; font-size: 12px; }
+  #pfAccounts [aria-pressed=false] .dot { opacity: .4; }
+  .pf-summary { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: var(--pf-gap); }
+  .pf-metric { --tone: #c6b5ff; --tint: #a78aff26; display: flex; flex-direction: column; min-width: 0; gap: 5px; padding: 17px 20px 19px;
+    background: radial-gradient(120% 150% at 0 0, var(--tint), transparent 80%), var(--card);
+    border: 1px solid var(--border); border-radius: 16px; font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+  .pf-value { --tone: #79e7c6; --tint: #42d4ac20; }
+  .pf-roi { --tone: #90bfff; --tint: #6eaafa22; }
+  .pf-plan-head { justify-content: space-between; gap: 4px; min-height: 24px; }
+  #pfPlansBtn { padding: 7px; margin: -5px -5px -5px 0; color: var(--dim); border-color: transparent; background: #ffffff09; }
+  #pfPlansBtn:hover { color: white; background: #ffffff19; }
+  #pfConfigure { align-self: flex-start; background: transparent; padding: 3px 0; border: 0; color: var(--tone); }
+  #pfConfigure:hover { text-decoration: underline; }
+  #pfEmpty { margin: 18px 0; padding: 32px 18px; }
+  #pfEmpty h2 { justify-content: center; margin-bottom: 6px; color: var(--text); }
+  .pf-metric .pf-eyebrow { color: var(--text); font-size: 14px; min-height: 24px; }
+  .pf-metric .pf-eyebrow .icon { color: var(--tone); width: 18px; height: 18px; }
+  .pf-metric > b { color: var(--tone); font-size: clamp(30px, 3.4vw, 46px); font-weight: 700; line-height: 1.15; letter-spacing: -1.3px; margin: 3px 0 4px; }
+  .pf-metric small { color: var(--faint); font-size: 12px; }
+  .pf-metric strong { font-weight: 600; color: var(--text); }
+  #pfEvolution .up { color: var(--codex); }
+  #pfEvolution .down { color: var(--warn); }
+  #pfDetailsToggle { display: none; }
+  .pf-tabs { gap: 22px; border-bottom: 1px solid var(--border); margin: 5px 0 var(--pf-gap); position: sticky; top: 0; z-index: 3; background: var(--bg); }
+  #pfBody [role="tabpanel"] { scroll-margin-top: 64px; }
+  #pfBody [role="tabpanel"] :is(button, summary, select, [tabindex]) { scroll-margin-top: 62px; }
+  .pf-tabs button { padding: 13px 3px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--dim); background: transparent; font-size: 14px; }
+  .pf-tabs .icon { width: 16px; height: 16px; }
+  .pf-tabs button:hover { color: var(--text); }
+  .pf-tabs button:focus-visible { outline-offset: -2px; border-radius: 6px; }
+  @media (max-height: 480px) { .pf-tabs { position: static; } }
+  .pf-tabs button[aria-selected=true] { border-color: var(--accent); color: var(--accent); }
+  .pf-kpis { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); border: 1px solid var(--border); border-radius: 16px; background: var(--card); margin-bottom: var(--pf-gap); }
+  .pf-kpis div { padding: 15px 20px; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+  .pf-kpis div + div { border-left: 1px solid var(--border); }
+  .pf-kpis b { font-size: 24px; font-weight: 650; letter-spacing: -.6px; overflow-wrap: anywhere; }
+  .pf-kpis span { color: var(--dim); font-size: 13px; font-weight: 550; }
+  .pf-kpis small { color: var(--faint); font-size: 12px; }
+  .pf-heat { display: flow-root; position: relative; margin-bottom: var(--pf-gap); }
+  .pf-heat .head { margin-bottom: 14px; }
+  .pf-plot { overflow-x: auto; overflow-y: hidden; }
+  .pf-plot svg { display: block; margin-inline: auto; }
+  .pf-plot text { fill: var(--faint); font-size: 11px; font-family: var(--sans); }
+  .pf-plot rect[data-k], .pf-plot rect[data-w], #pfHit { cursor: crosshair; }
+  .pf-legend { display: flex; justify-content: flex-end; align-items: center; gap: 4px; margin-top: 10px; font-size: 12px; color: var(--faint); }
+  .pf-legend i { width: 13px; height: 13px; border-radius: 3px; display: inline-block; }
+  .pf-legend .sep { width: 10px; }
+  .pf-tip { position: absolute; z-index: 2; pointer-events: none; background: #0b0d13f2; border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; font-size: 12px; min-width: 150px; box-shadow: 0 10px 30px #0007; }
+  .pf-tip b { display: block; margin-bottom: 4px; }
+  .pf-tip div { display: flex; justify-content: space-between; gap: 14px; color: var(--dim); }
+  .pf-tip div span { display: inline-flex; align-items: center; gap: 6px; }
+  .pf-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--pf-gap); margin-bottom: var(--pf-gap); }
+  .pf-row { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+  .pf-row span { color: var(--dim); }
+  .pf-row b { font-weight: 560; text-align: right; overflow-wrap: anywhere; }
+  .pf-fun { margin-top: 14px; color: var(--dim); font-size: 13px; }
+  .pf-model { font-size: 13px; }
+  .pf-model .top { display: flex; justify-content: space-between; gap: 6px 10px; padding: 0; flex-wrap: wrap; }
+  .pf-model .top span { color: var(--faint); }
+  .pf-split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; gap: 2px; margin: 12px 0 6px; }
+  #pfEdit { width: min(94%, 620px); max-height: 92vh; overflow-y: auto; }
+  #pfEdit h3 { margin: 22px 0 0; font-size: 15px; }
+  .pf-plan { display: grid; grid-template-columns: minmax(0,1fr) 150px 92px 56px; gap: 8px; align-items: center; padding: 9px 0; border-top: 1px solid var(--border); }
+  .pf-plan > span { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; font-size: 13px; overflow-wrap: anywhere; }
+  .pf-plan small { color: var(--faint); font-size: 11px; width: 100%; padding-left: 15px; }
+  #pfEdit .pf-plan input, #pfEdit .pf-plan select { height: 36px; padding: 6px 8px; width: 100%; min-width: 0; }
+  .pf-eyebrow { display: inline-flex; align-items: center; gap: 8px; color: var(--dim); font-size: 13px; font-weight: 600; }
+  .pf-eyebrow .icon { width: 16px; height: 16px; color: var(--accent); }
+  .pf-records { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; margin-bottom: var(--pf-gap); }
+  .pf-card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .pf-card b { font-size: 26px; letter-spacing: -.6px; font-weight: 680; margin: 2px 0; }
+  .pf-card small { color: var(--dim); font-size: 12px; overflow-wrap: anywhere; }
+  .pf-card small + small { color: var(--faint); }
+  .pf-progress { height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; margin: 4px 0 6px; }
+  .pf-progress div { height: 100%; border-radius: inherit; }
+  .pf-mixbar { height: 16px; margin: 14px 0 10px; }
+  .pf-clock { display: flex; justify-content: center; padding: 10px 0 0; }
+  .pf-clock svg { max-width: 100%; height: auto; }
+  .pf-clock text { fill: var(--faint); font-size: 11px; font-family: var(--sans); }
+  .pf-clock .pf-clock-big { fill: var(--text); font-size: 24px; font-weight: 700; }
+  .pf-models-box { margin-bottom: var(--pf-gap); }
+  .pf-models-box .head { margin-bottom: 6px; }
+  .pf-eff th { padding-block: 4px; }
+  .pf-eff th button { background: transparent; padding: 8px 0; border: 0; font-size: inherit; gap: 5px; }
+  .pf-eff th button::after { content: "↕"; color: var(--faint); }
+  .pf-eff th[aria-sort] button, .pf-eff th[aria-sort] button::after { color: var(--accent); }
+  .pf-eff th[aria-sort="ascending"] button::after { content: "↑"; }
+  .pf-eff th[aria-sort="descending"] button::after { content: "↓"; }
+  .pf-eff th button:focus-visible { outline-offset: 0; }
+  .pf-eff tr:hover td { background: var(--platter); }
+  #pfProjectSort { font-size: 13px; padding: 6px 9px; }
+  .pf-more { margin-top: 16px; width: 100%; color: var(--accent); }
+  .pf-more[aria-expanded=true] .icon { transform: rotate(180deg); }
+  .pf-eff td small { display: block; color: var(--faint); font-size: 11px; }
+  .pf-eff td:first-child, .pf-eff th:first-child { text-align: left; white-space: normal; min-width: 170px; }
+  .pf-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  #pfEdit .steps { position: sticky; bottom: -1px; background: var(--card); padding-top: 12px; border-top: 1px solid var(--border); }
+  .pf-photo { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+  .pf-photo .pf-avatar { width: 52px; height: 52px; font-size: 18px; border-width: 2px; display: grid; place-items: center; }
+  .pf-photo .pf-avatar::after { display: none; }
+  .pf-photo .icon { width: 24px; height: 24px; }
+  #pfPhotoStatus { font-size: 12px; margin: 6px 0; }
+  #pfPlans { margin-top: 10px; }
+  #pfEdit :is(select,input) { scroll-margin-block: 10px 76px; }
+  .pf-models-box .table-scroll { margin-top: 14px; }
+  .pf-models-box details { margin-top: 12px; }
+  .pf-models-box summary { cursor: pointer; color: var(--dim); }
+  .pf-models-box details p { margin-top: 6px; }
+  .pf-eff th:first-child, .pf-eff td:first-child { position: sticky; left: 0; background: var(--card); }
+  #pfSplit .legend { margin-bottom: 16px; }
+  #pfDiversity .pf-split { margin-top: 8px; }
+  #pfEditForm label { min-width: 0; }
+  .pf-model b, .pf-eff td:first-child { overflow-wrap: anywhere; }
+  .pf-model .top > span { max-width: 100%; }
+  .pf-heat .table-scroll { clear: both; max-height: 340px; margin-top: 10px; }
+  .pf-heat thead { position: sticky; top: 0; background: var(--card); }
+  .pf-plot svg > rect[data-k]:hover, .pf-plot svg > .pf-point { stroke: var(--text); stroke-width: 1.5; }
+  .pf-bar .pf-point + path { stroke: var(--text); stroke-width: 1.5; }
+  .pf-tip div span + span { font-weight: 600; color: var(--text); }
+  .pf-tip div:last-child { padding-top: 5px; margin-top: 5px; border-top: 1px solid var(--border); }
+  .pf-bar:hover path { filter: brightness(1.25); }
+  .pf-heat summary { font-size: 13px; }
+  .pf-legend { float: right; max-width: 78%; text-align: right; }
+  .pf-heat .pf-tip { max-width: calc(100% - 16px); }
+  .pf-plot:focus-visible { outline-offset: 1px; }
+  .pf-work { margin-bottom: var(--pf-gap); }
+  .pf-work-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+  @media (max-width: 900px) { .pf-work-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 520px) { .pf-work-grid { grid-template-columns: minmax(0, 1fr); } }
+  .pf-work-grid .pf-card { background: var(--platter); }
+  .pf-card .pf-na { color: var(--faint); font-size: 18px; }
+  .pf-rank { display: grid; grid-template-columns: minmax(0,1fr); gap: 13px; margin-top: 10px; }
+  .pf-rank h3 { margin: 14px 0 0; font-size: 13px; color: var(--dim); font-weight: 600; }
+  .pf-highlight { margin: 14px 0 18px; padding: 14px 16px; border-radius: 12px; background: linear-gradient(110deg,#52d9b311,transparent), var(--platter); display: flex; flex-direction: column; gap: 3px; }
+  .pf-highlight b { font-size: 20px; overflow-wrap: anywhere; }
+  .pf-highlight small { color: var(--faint); }
+  .pf-diversity { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 12px 0 4px; font-size: 13px; color: var(--dim); }
+  .pf-diversity b { color: var(--text); }
+  .pf-badge { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 99px; background: #52d9b322; color: var(--codex); font-size: 11px; font-weight: 600; }
+  #pfEdit label { display: grid; gap: 6px; margin-top: 14px; color: var(--dim); font-size: 13px; }
+  #pfEdit input { width: 100%; height: 40px; }
+  #pfToast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 5; background: #1f2333; border: 1px solid var(--border); border-radius: 12px; padding: 11px 16px; box-shadow: 0 16px 40px #0009; font-size: 13px; }
+  @media (max-width: 980px) {
+    .pf-metric, .pf-kpis div, .pf-card { padding: 14px; }
+    .pf-grid { grid-template-columns: minmax(0,1fr); }
+    .pf-records { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .pf-tabs { gap: 12px; }
+    .pf-tabs button { font-size: 13px; }
+    #pfExport span { display: none; }
+  }
+  @media (max-width: 760px) {
+    [data-view="perfil"] { --pf-gap: 12px; }
+    .pf-hero { flex-wrap: wrap; gap: 12px; padding: 13px; }
+    .pf-avatar { width: 60px; height: 60px; font-size: 21px; }
+    .pf-waves { opacity: .46; }
+    .pf-actions { flex-basis: 100%; }
+    .pf-actions button:not(#pfCopy) { flex: 1; }
+    .pf-kpis { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .pf-kpis div:nth-child(odd) { border-left: 0; }
+    .pf-kpis div:nth-child(n+3) { border-top: 1px solid var(--border); }
+    .pf-summary { grid-template-columns: minmax(0,1fr); gap: 0; border-radius: 14px 14px 0 0; overflow: hidden; border: 1px solid var(--border); }
+    .pf-metric { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; padding: 9px 13px; border: 0; border-radius: 0; }
+    .pf-metric + .pf-metric { border-top: 1px solid var(--border); }
+    .pf-metric .pf-eyebrow { font-size: 13px; gap: 7px; }
+    .pf-metric > b { margin: 0; font-size: 22px; letter-spacing: -.5px; max-width: 39vw; text-align: right; }
+    .pf-plan-head { justify-content: flex-start; gap: 8px; }
+    .pf-metric > small, .pf-metric > span:not(.pf-eyebrow), #pfConfigure { grid-column: 1/-1; justify-self: start; }
+    .pf-summary:not(.expanded) .pf-metric > :is(small,span:not(.pf-eyebrow)) { display: none; }
+    #pfDetailsToggle { display: flex; width: 100%; padding: 8px; border-top: 0; border-radius: 0 0 14px 14px; font-size: 12px; color: var(--dim); background: var(--card); }
+    #pfDetailsToggle .icon { width: 15px; height: 15px; }
+    #pfDetailsToggle[aria-expanded=true] .icon { transform: rotate(180deg); }
+    .pf-tabs { gap: 0; margin: 4px 0 12px; }
+    .pf-tabs button { flex: 1; flex-direction: column; padding: 10px 0 8px; font-size: 12px; gap: 4px; }
+    .pf-tabs .icon { width: 18px; height: 18px; }
+    .pf-long { display: none; }
+    #pfBody [role="tabpanel"], #pfBody [role="tabpanel"] :is(button, summary, select, [tabindex]) { scroll-margin-top: 76px; }
+    #pfServices { flex-basis: 100%; }
+    .chip { flex: auto; padding: 7px 9px; }
+    .pf-filters { padding: 12px 0; gap: 8px; }
+    .pf-period { flex: 1; }
+    .pf-legend { float: none; max-width: none; text-align: left; }
+    .pf-heat h2 { flex-wrap: wrap; }
+    .pf-plan { grid-template-columns: minmax(0,1fr) 80px 58px; }
+    .pf-plan > span { grid-column: 1 / -1; }
+    .pf-plan small { width: auto; padding-left: 0; }
+  }
+  @media (max-width: 540px) {
+    .pf-fields, .pf-records { grid-template-columns: minmax(0,1fr); gap: 0; }
+    .pf-records { gap: var(--pf-gap); }
+    .pf-actions button { padding: 7px 6px; }
+    .pf-level { font-size: 11px; gap: 4px 6px; margin-top: 3px; }
+    #pfBadge { font-size: 11px; padding: 3px 5px; gap: 3px; }
+    #pfHandle { font-size: 12px; }
+    .pf-title h1 { font-size: 20px; }
+    .pf-title { gap: 3px 8px; }
+    .pf-heat .switch, #pfUsagePanel .switch button { flex: 1; }
+    .pf-eff td:first-child, .pf-eff th:first-child { min-width: 114px; max-width: 132px; }
+    .pf-eff .pf-badge { margin: 3px 0; white-space: normal; }
+    .pf-plan { grid-template-columns: minmax(0,1fr) 62px; }
+    .pf-plan select:first-of-type { grid-column: 1 / -1; }
+    #pfToast { width: 90%; }
+  }
+  @media (max-width: 380px) {
+    .pf-metric .pf-eyebrow { font-size: 12px; }
+    .pf-metric .pf-eyebrow .icon { display: none; }
+    .pf-tabs button { font-size: 11px; }
+    #pfEditBtn .icon, #pfExport .icon { display: none; }
+    .pf-heat .switch button { padding: 6px 4px; }
+  }
 </style>
 </head>
 <body>
@@ -359,6 +618,7 @@
       <a href="#proyectos"><i data-icon="folder"></i>Proyectos</a>
       <a href="#cuentas"><i data-icon="users"></i>Cuentas</a>
       <a href="#antigravity"><i data-icon="orbit"></i>Antigravity</a>
+      <a href="#perfil"><i data-icon="user"></i>Mi perfil</a>
     </nav>
     <div class="actions">
       <div class="status" id="status"><span id="stampLabel">Sin datos</span><time id="stamp"></time></div>
@@ -486,6 +746,140 @@
         <section class="box"><h2><i data-icon="chart"></i>Histórico por mes</h2><div class="months" id="agMonths"></div><div class="agtotal" id="agTotal"></div><div class="media" id="agMedia"></div></section>
       </div>
     </section>
+    <section data-view="perfil" hidden>
+      <div class="pf-hero">
+        <svg class="pf-waves" aria-hidden="true" viewBox="0 0 1120 104" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="pfAurora">
+              <stop stop-color="#bba7ff" stop-opacity="0"/>
+              <stop offset=".36" stop-color="#bba7ff" stop-opacity=".035"/>
+              <stop offset=".53" stop-color="#9fafff" stop-opacity=".38"/>
+              <stop offset=".75" stop-color="#5abaff" stop-opacity=".14"/>
+              <stop offset="1" stop-color="#63e3c9" stop-opacity=".32"/>
+            </linearGradient>
+          </defs>
+          <g id="pfRibbon" fill="none" stroke="url(#pfAurora)" stroke-width="1"></g>
+        </svg>
+        <button class="pf-avatar" id="pfAvatar" aria-label="Cambiar la foto del perfil"></button>
+        <input type="file" id="pfFile" accept="image/png,image/jpeg,image/webp,image/heic" hidden>
+        <div class="pf-identity">
+          <div class="pf-title"><h1 id="pfName">Mi perfil</h1><p id="pfHandle" hidden></p></div>
+          <div class="pf-level" id="pfLevel" hidden>
+            <button id="pfBadge" aria-haspopup="dialog" aria-controls="pfLevels" title="Ver niveles y progreso"><i data-icon="gem"></i><b id="pfTierName"></b><i data-icon="chevron"></i></button>
+            <span id="pfLifetime"></span>
+          </div>
+        </div>
+        <div class="pf-actions">
+          <button id="pfEditBtn"><i data-icon="edit"></i>Editar perfil</button>
+          <button id="pfCopy" aria-label="Copiar imagen" title="Copiar imagen" hidden><i data-icon="copy"></i></button>
+          <button class="primary" id="pfExport"><i data-icon="download"></i>Exportar<span>imagen</span></button>
+        </div>
+      </div>
+      <section class="box empty" id="pfEmpty" hidden>
+        <h2><i data-icon="chart"></i>Aún no hay actividad</h2>
+        <p>Cuando uses Claude Code, Codex, Antigravity o Gemini CLI, aquí verás tu consumo y tus estadísticas.</p>
+      </section>
+      <div id="pfBody">
+        <div class="pf-filters">
+          <div class="chips" id="pfServices" role="group" aria-label="Herramientas"></div>
+          <button id="pfToggleAccounts" aria-expanded="false" aria-controls="pfAccounts" hidden>
+            <i data-icon="users"></i><span id="pfCount"></span><i data-icon="chevron"></i>
+          </button>
+          <label class="pf-period"><i data-icon="calendar"></i><select id="pfPeriod" aria-label="Periodo del perfil"></select></label>
+          <div class="chips" id="pfAccounts" role="group" aria-label="Cuentas" hidden></div>
+        </div>
+        <div class="pf-summary" id="pfSummary">
+          <div class="pf-metric">
+            <span class="pf-eyebrow"><i data-icon="layers"></i>Tokens del periodo</span>
+            <b id="pfTotal"></b>
+            <span id="pfDays"></span><small id="pfEvolution"></small>
+          </div>
+          <div class="pf-metric pf-value">
+            <span class="pf-eyebrow"><i data-icon="coins"></i>Valor a precio de API</span>
+            <b id="pfValue"></b>
+            <span id="pfSaving"></span><small id="pfValueNote"></small>
+          </div>
+          <div class="pf-metric pf-roi">
+            <div class="pf-plan-head"><span class="pf-eyebrow"><i data-icon="chart"></i>Rendimiento del plan</span>
+              <button id="pfPlansBtn" title="Ajustar planes" aria-label="Ajustar planes"><i data-icon="sliders"></i></button>
+            </div>
+            <b id="pfMultiple"></b>
+            <span id="pfPlanCost"></span><small id="pfPlanDetail"></small>
+            <button id="pfConfigure" hidden>Ajustar planes</button>
+          </div>
+        </div>
+        <button id="pfDetailsToggle" aria-controls="pfSummary" aria-expanded="false"><span>Ver detalles</span><i data-icon="chevron"></i></button>
+        <div class="pf-tabs" role="tablist" aria-label="Detalles del perfil">
+          <button role="tab" id="pfUsageTab" aria-controls="pfUsagePanel" aria-selected="true"><i data-icon="chart"></i>Consumo</button>
+          <button role="tab" id="pfActivityTab" aria-controls="pfActivityPanel" aria-selected="false" tabindex="-1"><i data-icon="bolt"></i>Actividad</button>
+          <button role="tab" id="pfProjectsTab" aria-controls="pfProjectsPanel" aria-selected="false" tabindex="-1"><i data-icon="folder"></i><span>Proyectos<span class="pf-long"> y herramientas</span></span></button>
+          <button role="tab" id="pfModelsTab" aria-controls="pfModelsPanel" aria-selected="false" tabindex="-1"><i data-icon="layers"></i><span>Modelos<span class="pf-long"> y huella</span></span></button>
+        </div>
+        <div role="tabpanel" id="pfActivityPanel" aria-labelledby="pfActivityTab" tabindex="0" hidden>
+          <div class="pf-records" id="pfRecords"></div>
+          <section class="box pf-work"><div class="head"><h2><i data-icon="bolt"></i>Tu IA trabajando</h2><span class="muted" id="pfWorkNote"></span></div>
+            <div class="pf-work-grid" id="pfWork"></div></section>
+        </div>
+        <div role="tabpanel" id="pfProjectsPanel" aria-labelledby="pfProjectsTab" tabindex="0" hidden>
+          <div class="pf-grid">
+            <section class="box">
+              <div class="head"><h2><i data-icon="folder"></i>Proyectos <span class="muted" id="pfProjectsNote"></span></h2>
+                <select id="pfProjectSort" aria-label="Ordenar proyectos por">
+                  <option value="tokens">Más tokens</option><option value="cost">Mayor valor API</option><option value="name">Nombre</option>
+                </select>
+              </div>
+              <div id="pfProjects"></div>
+              <button class="pf-more" id="pfMoreProjects" aria-expanded="false" aria-controls="pfProjects" hidden></button>
+            </section>
+            <section class="box"><div class="head"><h2><i data-icon="tools"></i>Herramientas y MCP</h2><span class="muted" id="pfToolsNote"></span></div>
+              <div id="pfTools"></div></section>
+          </div>
+        </div>
+        <div role="tabpanel" id="pfUsagePanel" aria-labelledby="pfUsageTab" tabindex="0">
+          <section class="box pf-heat">
+            <div class="head"><h2><i data-icon="calendar"></i>Uso de tokens <span class="muted" id="pfRangeLabel"></span></h2>
+              <div class="switch" role="group" aria-label="Vista del gráfico">
+                <button data-pfmode="daily">Diario</button><button data-pfmode="weekly">Semanal</button><button data-pfmode="cumulative">Acumulado</button>
+              </div>
+            </div>
+            <div class="pf-plot" id="pfPlot" tabindex="0" role="region" aria-label="Gráfico de consumo. Usa las flechas para recorrer los datos, Inicio o Fin para ir a los extremos y Escape para cerrar el detalle."></div>
+            <div class="pf-legend" id="pfLegend"></div>
+            <div class="pf-tip" id="pfTip" role="status" aria-atomic="true" hidden></div>
+            <details class="graph-details" id="pfDaily"><summary>Tabla diaria</summary>
+              <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de actividad diaria">
+                <table><thead><tr><th scope="col">Fecha</th><th scope="col">Tokens</th><th scope="col">Mensajes</th><th scope="col">Valor API</th></tr></thead><tbody id="pfRows"></tbody></table>
+              </div>
+            </details>
+          </section>
+          <div class="pf-kpis" id="pfKpis"></div>
+          <div class="pf-grid">
+            <section class="box"><div class="head"><h2><i data-icon="layers"></i>Desglose de tokens</h2>
+                <div class="switch" role="group" aria-label="Incluir la lectura de caché"><button data-pfmix="all">Con caché leída</button><button data-pfmix="nocache">Sin caché leída</button></div></div>
+              <div id="pfMix"></div><p class="pf-fun" id="pfFun"></p></section>
+            <section class="box"><h2><i data-icon="clock"></i>Reloj de 24 horas</h2><div class="pf-clock" id="pfClock"></div><p class="pf-fun" id="pfHourText"></p></section>
+          </div>
+        </div>
+        <div role="tabpanel" id="pfModelsPanel" aria-labelledby="pfModelsTab" tabindex="0" hidden>
+          <section class="box pf-models-box"><div class="head"><h2><i data-icon="chart"></i>Modelos</h2><span class="muted">Valor de API por millón de tokens de salida</span></div>
+            <div id="pfSplit"></div>
+            <div id="pfDiversity"></div>
+            <div class="table-scroll" tabindex="0" role="region" aria-label="Tabla de modelos">
+              <table class="pf-eff"><thead><tr>
+                <th scope="col"><button data-pfsort="name">Modelo</button></th>
+                <th scope="col"><button data-pfsort="tokens">Tokens</button></th>
+                <th scope="col"><button data-pfsort="out">Salida</button></th>
+                <th scope="col"><button data-pfsort="cache">Caché</button></th>
+                <th scope="col"><button data-pfsort="cost">Valor API</button></th>
+                <th scope="col"><button data-pfsort="perOut">Por 1M de salida</button></th>
+              </tr></thead><tbody id="pfModels"></tbody></table>
+            </div>
+            <button class="pf-more" id="pfMoreModels" aria-expanded="false" aria-controls="pfModels" hidden></button>
+          </section>
+          <section class="box impact-box"><div class="head"><h2><i data-icon="leaf"></i>Huella estimada</h2><span class="muted" id="pfImpactLabel"></span></div>
+            <div class="impact-grid" id="pfImpact"></div></section>
+        </div>
+      </div>
+    </section>
     <p class="note">Los importes estiman el valor de los tokens a precio de API. <span id="unpriced" class="warning"></span> <button class="info" data-dialog="prices" aria-label="Consultar precios y cambio"><i data-icon="info"></i></button></p>
   </div>
 </main>
@@ -504,6 +898,34 @@
     <code id="command"></code><div class="steps"><button id="copy" disabled>Copiar comando</button></div>
   </details>
 </dialog>
+<dialog id="pfLevels" aria-labelledby="pfLevelsTitle">
+  <div class="head"><h2 id="pfLevelsTitle"><i data-icon="gem"></i>Niveles del perfil</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <div id="pfLevelDetail"></div>
+  <p class="muted">El nivel usa todo el historial de las herramientas y cuentas seleccionadas, sea cual sea el periodo del gráfico.</p>
+</dialog>
+<dialog id="pfEdit" aria-labelledby="pfEditTitle">
+  <div class="head"><h2 id="pfEditTitle">Editar perfil</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p>Tu perfil se guarda en este equipo. La imagen exportada incluye tu nombre, alias, foto y datos del plan.</p>
+  <form id="pfEditForm">
+    <div class="pf-photo">
+      <span class="pf-avatar" id="pfPreview" aria-hidden="true"></span>
+      <button type="button" id="pfChangePhoto">Cambiar foto</button>
+      <button type="button" class="danger" id="pfRemovePhoto" hidden>Quitar foto</button>
+    </div>
+    <p id="pfPhotoStatus" role="status" hidden></p>
+    <div class="pf-fields">
+      <label>Nombre<input id="pfNameInput" maxlength="40" autocomplete="off" placeholder="Tu nombre o apodo"></label>
+      <label>Alias (opcional)<input id="pfHandleInput" maxlength="25" autocomplete="off" spellcheck="false" placeholder="sin @"></label>
+    </div>
+    <h3 id="pfPlansTitle">Tus planes</h3>
+    <p class="muted">Ajusta el precio mensual de cada cuenta. Los precios de lista están en dólares y sin impuestos.</p>
+    <p class="muted" id="pfPlansEmpty" hidden>Aún no hay cuentas con actividad.</p>
+    <div id="pfPlans"></div>
+    <p class="warning" id="pfEditError" role="alert" hidden></p>
+    <div class="steps" style="margin-top:16px"><button type="button" id="pfCancel">Cancelar</button><button class="primary" type="submit">Guardar cambios</button></div>
+  </form>
+</dialog>
+<div id="pfToast" role="status" hidden></div>
 <dialog id="hiddenTilesDialog" aria-labelledby="hiddenTilesTitle">
   <div class="head"><h2 id="hiddenTilesTitle">Tarjetas ocultas</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p id="hiddenNote">Estas cuentas siguen conectadas, pero no se muestran en Resumen.</p>
@@ -542,7 +964,7 @@ function localAccess() {
     try { sessionStorage.setItem(CAP_STORAGE_KEY, fragment); } catch { /* Solo en memoria. */ }
     return fragment;
   }
-  if (fragment && !["resumen", "proyectos", "cuentas", "antigravity", "contenido"].includes(fragment)) {
+  if (fragment && !["resumen", "proyectos", "cuentas", "antigravity", "perfil", "contenido"].includes(fragment)) {
     history.replaceState(null, "", location.pathname + location.search);
   }
   try {
@@ -585,6 +1007,14 @@ const paths = {
   pause: '<path stroke-width="4" d="M8 5v14m8-14v14"/>',
   bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/>',
   drop: '<path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5Z"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  gem: '<path d="M3 9 7 4h10l4 5-9 11L3 9Zm0 0h18M10 4 8 9l4 11 4-11-2-5"/>',
+  edit: '<path d="m15 5 4 4M4 20l5-1L21 7a2.8 2.8 0 0 0-4-4L5 15Z"/>',
+  copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/>',
+  coins: '<ellipse cx="9" cy="6" rx="7" ry="3"/><path d="M2 6v10c0 2 3 3 6 3M2 11c0 2 3 3 6 3M16 6v2"/><circle cx="16" cy="16" r="6"/>',
+  sliders: '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
+  chevron: '<path d="m6 9 6 6 6-6"/>',
+  download: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   leaf: '<path d="M19 5c-7 0-12 4-13 11 4 1 11 0 13-11ZM6 16c2-3 5-5 9-7M6 16l-2 4"/>',
   claude: Array.from({length: 14}, (_,i) => '<path transform="rotate(' + i*360/14 + ' 12 12)" stroke-width="2.3" d="M12 12V' + (i%3 ? 1.5 : 3) + '"/>').join(""),
   codex: '<path stroke-width="2.2" d="m9 8 4 4-4 4m5 0h3"/><path d="m10 2-7 4v12l9 5 9-5V6l-9-5Z"/>',
@@ -899,7 +1329,11 @@ function renderExtras() {
 }
 
 const GROUP_COLORS = { "Gemini (Antigravity)": COLORS.gemini };  // de Antigravity solo se cuentan modelos de Google
-const shortDate = d => d ? new Date(d + "T12:00:00").toLocaleDateString("es", { day: "numeric", month: "short", year: "2-digit" }) : "—";
+const shortDateFormat = new Intl.DateTimeFormat("es", {day: "numeric", month: "short", year: "2-digit"});
+const shortDate = d => {
+  const date = d && new Date(d + "T12:00:00");
+  return date && Number.isFinite(date.getTime()) ? shortDateFormat.format(date) : "—";
+};
 
 function toolColor(tool) {
   if (tool.startsWith("Claude")) {
@@ -1092,18 +1526,23 @@ const periodText = () => period === "all" ? "todo el historial" : `los últimos 
 function chartData(spend) {
   const n = spanDays(spend);
   const byDate = Object.fromEntries(spend.days.map(d => [d.date, d]));
-  const keyAt = i => { const d = new Date(data.refreshedAt); d.setDate(d.getDate() - i); return dateKey(d); };
+  const cursor = new Date(data.refreshedAt);
+  cursor.setHours(12, 0, 0, 0);
+  cursor.setDate(cursor.getDate() - n + 1);
+  const keys = [];
   // La leyenda sale de los días del periodo: un proveedor sin tokens en él no aparece.
   const sums = {};
-  for (let i = n-1; i >= 0; i--) {
-    for (const slice of (byDate[keyAt(i)] || {}).providers || []) sums[slice.provider] = (sums[slice.provider] || 0) + slice.tokens;
+  for (let i = 0; i < n; i++) {
+    const key = dateKey(cursor);
+    keys.push(key);
+    for (const slice of byDate[key]?.providers || []) sums[slice.provider] = (sums[slice.provider] || 0) + slice.tokens;
+    cursor.setDate(cursor.getDate() + 1);
   }
   const labels = Object.fromEntries((spend.providers || []).map(p => [p.provider, p.label]));
   const series = Object.entries(sums).filter(([, t]) => t > 0).sort((a, b) => b[1] - a[1])
     .map(([id]) => ({ id, label: labels[id] || FAMILY_LABELS[id] || id }));
   const days = []; let total = 0, peak = 0;
-  for (let i = n-1; i >= 0; i--) {
-    const key = keyAt(i);
+  for (const key of keys) {
     const values = series.map(s => {
       const slice = ((byDate[key] || {}).providers || []).find(x => x.provider === s.id);
       return slice ? Math.max(0, slice.tokens) : 0;
@@ -1116,8 +1555,10 @@ function chartData(spend) {
   let previous = null;
   if (period !== "all") {
     previous = 0;
-    for (let i = 2*n-1; i >= n; i--) {
-      for (const slice of (byDate[keyAt(i)] || {}).providers || []) previous += Math.max(0, slice.tokens);
+    cursor.setDate(cursor.getDate() - 2*n);
+    for (let i = 0; i < n; i++) {
+      for (const slice of byDate[dateKey(cursor)]?.providers || []) previous += Math.max(0, slice.tokens);
+      cursor.setDate(cursor.getDate() + 1);
     }
   }
   return { series, days, total, peak, n, previous };
@@ -1158,12 +1599,14 @@ function formatWater(ml) {
 function formatEquivEnergy(wh) {
   if (!(wh > 0)) return "Sin consumo eléctrico en este periodo";
   const charges = wh / 15; // ~15 Wh por carga completa de smartphone
+  if (charges >= 100) return `≈ ${integer.format(charges)} cargas de móvil (15 Wh)`;
   if (charges >= 0.5) return `≈ ${decimal.format(charges)} cargas de móvil (15 Wh)`;
   const ledMin = (wh / 10) * 60; // bombilla LED de 10 W
   return `≈ ${decimal.format(ledMin)} min de bombilla LED (10 W)`;
 }
 function formatEquivWater(ml) {
   if (!(ml > 0)) return "Sin consumo hídrico en este periodo";
+  if (ml >= 150000) return `≈ ${decimal.format(ml / 150000)} bañeras llenas (150 L)`;
   if (ml >= 1500) return `≈ ${decimal.format(ml / 1000)} botellas de 1 L`;
   const glasses = ml / 250; // 250 mL por vaso
   if (glasses >= 0.2) return `≈ ${decimal.format(glasses)} vasos de agua (250 mL)`;
@@ -1237,25 +1680,35 @@ let chart;
 let selectedDay = null;
 const plot = byId("plot");
 
-function renderChartTable(c, costs) {
-  byId("graphDetails").hidden = !c.peak;
+const chartDateFormat = new Intl.DateTimeFormat("es-ES");
+const chartTipFormat = new Intl.DateTimeFormat("es-ES", {weekday:"long", day:"numeric", month:"short"});
+function renderChartTable() {
+  const costs = data.cost || {};
   updateText(byId("graphWaterLabel"), waterScope === "direct" ? "Agua estimada de refrigeración" : "Agua total estimada");
-  byId("graphRows").innerHTML = c.days.map(d => {
+  byId("graphRows").innerHTML = chart.days.map(d => {
     const impact = data.impact?.byDay?.[d.key];
     const water = waterScope === "direct" ? impact?.waterDirectMl : impact?.waterTotalMl;
-    const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES");
+    const date = chartDateFormat.format(new Date(d.key + "T12:00:00"));
     return `<tr><th scope="row">${date}</th><td>${integer.format(d.total)}</td><td>${dayCost(costs, d)}</td>
       <td>${impact ? formatWh(impact.wh) : "—"}</td><td>${impact ? formatWater(water) : "—"}</td></tr>`;
   }).join("");
 }
+byId("graphDetails").addEventListener("toggle", e => {
+  if (e.currentTarget.open && view === "resumen") renderView();
+});
+
+function renderChartValues() {
+  const costs = data.cost || {};
+  const today = chart.days.at(-1);
+  byId("value").textContent = rangeCost(costs, chart.days);
+  byId("todayCost").textContent = costText(costs.today ?? (!today.total ? 0 : null), costs.unpricedTokensToday, costs.pricedTokensToday);
+  showDay(selectedDay ?? chart.n-1, selectedDay !== null);
+}
 function renderChart() {
   const c = chart = chartData(data.spend || {providers: [], days: []});
-  const costs = data.cost || {};
-  const estimate = rangeCost(costs, c.days);
-  renderChartTable(c, costs);
+  byId("graphDetails").hidden = !c.peak;
   byId("total").textContent = compact(c.total);
   byId("total").title = c.total.toLocaleString("es-ES") + " tokens";
-  byId("value").textContent = estimate;
   const trend = byId("trend");
   trend.hidden = !(c.previous > 0);
   if (c.previous > 0) {
@@ -1268,7 +1721,6 @@ function renderChart() {
   const today = c.days[c.days.length-1];
   byId("todayBig").textContent = compact(today.total);
   byId("todayBig").title = today.total.toLocaleString("es-ES") + " tokens";
-  byId("todayCost").textContent = costText(costs.today ?? (!today.total ? 0 : null), costs.unpricedTokensToday, costs.pricedTokensToday);
   byId("todayBar").innerHTML = c.series.map((s,i) => today.values[i] ?
     `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
   byId("todayParts").innerHTML = c.series.map((s,i) => `<div class="part">
@@ -1313,14 +1765,13 @@ function renderChart() {
   byId("chart").innerHTML = grid + layers.reverse().join("");
   plot.setAttribute("aria-valuemax", c.n);
   if (selectedDay !== null && selectedDay > c.n - 1) selectedDay = null;
-  showDay(selectedDay ?? c.n-1, selectedDay !== null);
 }
 
 function showDay(index, visible = true) {
   if (!chart?.peak) return;
   const i = Math.max(0, Math.min(chart.n-1, index));
   const d = chart.days[i];
-  const date = new Date(d.key + "T12:00:00").toLocaleDateString("es-ES", {weekday:"long",day:"numeric",month:"short"});
+  const date = chartTipFormat.format(new Date(d.key + "T12:00:00"));
   const value = dayCost(data.cost || {}, d);
   const parts = chart.series.map((s,j) => ({label:s.label, tokens: d.values[j].toLocaleString("es-ES")}));
   const dayImp = data.impact?.byDay?.[d.key];
@@ -1386,6 +1837,22 @@ function changed(part, ...inputs) {
   }
 }
 
+// Objetos que nunca se modifican (el perfil de cada instantánea, pfInfo): su texto se calcula una sola vez
+// y dos instantáneas con el mismo contenido comparten clave, así que no se vuelve a pintar nada.
+const stableIds = new WeakMap(), stableLast = new Map();
+let stableNext = 0;
+function stableKey(slot, value) {
+  if (!value || typeof value !== "object") return value;
+  let id = stableIds.get(value);
+  if (id === undefined) {
+    const text = JSON.stringify(value), prev = stableLast.get(slot);
+    id = prev && prev.text === text ? prev.id : ++stableNext;
+    stableLast.set(slot, {text, id});
+    stableIds.set(value, id);
+  }
+  return slot + "#" + id;
+}
+
 function renderView() {
   if (!data) return;
   const {cost, impact, providers, spend, models, tools, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
@@ -1394,13 +1861,40 @@ function renderView() {
   if (view === "resumen") {
     changed(renderTiles, providers, data.hiddenTiles);
     updateTileClock();
-    changed(renderChart, spend, cost, impact?.byDay, currency, period, waterScope, dateKey(new Date(data.refreshedAt)));
-    changed(renderImpact, impact, spend, period, waterScope, dateKey(new Date(data.refreshedAt)));
+    // La moneda y el tipo de agua cambian los importes, pero no la geometría del gráfico.
+    const series = [stableKey("spend", spend), period, dateKey(new Date(data.refreshedAt))];
+    const footprint = stableKey("impact", impact);
+    const values = [...series, stableKey("cost", cost), footprint, currency, waterScope];
+    changed(renderChart, ...series);
+    changed(renderChartValues, ...values);
+    if (chart?.peak && byId("graphDetails").open) changed(renderChartTable, ...values);
+    changed(renderImpact, ...series, footprint, waterScope);
     changed(renderExtras, models, tools, streak, accounts, currency, rate);
   } else if (view === "proyectos") {
     changed(renderProjects, projects, accounts, currency, rate, byId("query").value, byId("sort").value);
   } else if (view === "cuentas") {
     changed(renderAccounts, claudeAccounts, codexAccounts, currency, rate, data.profiles, data.pendingProfiles);
+  } else if (view === "perfil") {
+    const profile = stableKey("profile", data.profile);
+    if (pfHasStreams()) {
+      changed(renderProfilePeriods, profile);
+      changed(renderProfileFilters, profile, pfState.services, pfState.off);
+    }
+    const base = [profile, pfState.services, pfState.off, pfState.period];
+    changed(renderProfile, ...base, stableKey("pfInfo", pfInfo), currency, rate);
+    if (!pfLast) return;
+    if (!byId("pfUsagePanel").hidden) {
+      changed(renderProfileUsage, ...base);
+      changed(renderProfileMix, ...base, pfState.mix);
+      if (byId("pfDaily").open) changed(renderProfileRows, ...base, currency, rate);
+      changed(renderProfilePlotView, ...base, pfState.mode);
+    } else if (!byId("pfActivityPanel").hidden) {
+      changed(renderProfileActivity, ...base, currency, rate);
+    } else if (!byId("pfProjectsPanel").hidden) {
+      changed(renderProfileProjects, ...base, currency, rate, byId("pfProjectSort").value, pfExpanded("Projects"));
+    } else {
+      changed(renderProfileModels, ...base, currency, rate, waterScope, pfModelSort, pfExpanded("Models"));
+    }
   } else {
     changed(renderAntigravity, antigravity, currency, rate);
   }
@@ -1424,6 +1918,1570 @@ function render() {
   stamp.dateTime = data.refreshedAt;
   stamp.setAttribute("aria-label", "Datos del " + full);
   byId("status").title = "Datos del " + full;
+}
+
+// ---- perfil: estadísticas de cada herramienta y cuenta, filtradas por periodo
+const PF_SERVICES = {
+  claude: {label: "Claude", icon: "claude", color: () => COLORS.claude},
+  codex: {label: "Codex", icon: "codex", color: () => COLORS.codex},
+  antigravity: {label: "Antigravity", icon: "antigravity", color: () => COLORS.gemini},
+  gemini: {label: "Gemini CLI", icon: "gemini", color: () => "#8fbcff"},
+};
+// Precios de lista mensuales en USD sin impuestos. Cada cuenta puede poner lo que paga de verdad.
+const PF_PLANS = {
+  claude: [["Free", 0], ["Pro", 20], ["Max 5x", 100], ["Max 20x", 200], ["Team", 30]],
+  codex: [["Free", 0], ["Plus", 20], ["Pro", 200], ["Business", 30]],
+  antigravity: [["Gratis", 0], ["Google AI Pro", 19.99], ["Google AI Ultra", 249.99]],
+  gemini: [["Gratis", 0], ["Google AI Pro", 19.99], ["Google AI Ultra", 249.99]],
+};
+const PF_SKIP = "No contar";
+const PF_EMPTY = "#232736";
+const PF_LEVELS = [.3, .48, .66, .83, 1];
+const PF_WEEKDAYS = ["lun", "", "mié", "", "vie", "", ""];
+const PF_MIX = [["Entrada", 7, "#86b6ff"], ["Salida", 8, "#ff956e"], ["Caché leída", 9, "#52d9b3"], ["Caché escrita", 10, "#b3a2ff"]];
+const PF_MILESTONES = [1e6, 1e7, 1e8, 5e8, 1e9, 2.5e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11, 5e11, 1e12];
+const PF_BOOKS = [  // tokens aproximados de cada obra (entrada + salida)
+  ["El principito", 28e3], ["1984", 123e3], ["El Señor de los Anillos", 640e3],
+  ["Don Quijote", 760e3], ["la Biblia", 1.05e6], ["toda la saga de Harry Potter", 1.4e6],
+];
+const PF_LEVEL_NAMES = [[1e10, "Diamante", "#b9f2ff"], [1e9, "Platino", "#d9dcf2"], [1e8, "Oro", "#ffd36b"],
+  [1e7, "Plata", "#c8ccd8"], [0, "Bronce", "#e0a273"]];
+let pfState = {services: [], off: [], period: "365", mode: "daily", mix: "all"};
+let pfStoredLocally = false;
+try {
+  const saved = JSON.parse(localStorage.getItem("chostoken.perfil") || "null");
+  if (saved && typeof saved === "object") {
+    pfStoredLocally = true;
+    if (Array.isArray(saved.services)) pfState.services = saved.services.filter(x => typeof x === "string");
+    if (Array.isArray(saved.off)) pfState.off = saved.off.filter(x => typeof x === "string");
+    if (typeof saved.period === "string") pfState.period = saved.period;
+    if (["daily", "weekly", "cumulative"].includes(saved.mode)) pfState.mode = saved.mode;
+    if (["all", "nocache"].includes(saved.mix)) pfState.mix = saved.mix;
+  }
+} catch { /* Sin almacenamiento. */ }
+let pfInfo = {name: "", handle: "", avatar: null, plans: {}};
+let pfLast = null;  // último cálculo, para exportar exactamente lo que se ve
+
+function pfSave(remote = false) {
+  try { localStorage.setItem("chostoken.perfil", JSON.stringify(pfState)); } catch { /* Solo en memoria. */ }
+  if (remote && ["7", "30", "90", "365", "all"].includes(pfState.period)) {
+    apiRequest("/api/prefs", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({name: "profilePeriod", value: pfState.period}), keepalive: true}).catch(() => {});
+  }
+}
+const pfDate = key => new Date(key + "T12:00:00");
+const pfShift = (key, days) => { const d = pfDate(key); d.setDate(d.getDate() + days); return dateKey(d); };
+const pfDiff = (a, b) => Math.round((pfDate(b) - pfDate(a)) / 864e5);
+const pfDayFormat = new Intl.DateTimeFormat("es", {day: "numeric", month: "short"});
+const pfDay = key => pfDayFormat.format(pfDate(key));
+const pfLongDay = key => pfDate(key).toLocaleDateString("es", {weekday: "long", day: "numeric", month: "long", year: "numeric"});
+const pfAccount = st => st.name.includes(" · ") ? st.name.split(" · ").slice(1).join(" · ") : PF_SERVICES[st.service].label;
+const pfPct = (v, digits = 0) => v > 0 && v < .1 ? "<0,1 %" : v.toLocaleString("es-ES", {maximumFractionDigits: digits}) + " %";
+const pfRate = () => (data && data.cost && data.cost.usdEur) || 0.92;
+function pfDuration(sec) {
+  if (!(sec > 0)) return "—";
+  const m = Math.round(sec / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  if (d) return `${d} d ${h % 24} h`;
+  if (h) return `${h} h ${m % 60} min`;
+  return `${Math.max(1, m)} min`;
+}
+function pfStreams() {
+  const all = data?.profile?.streams || [];
+  const services = pfState.services.length ? pfState.services : null;
+  return all.filter(st => (!services || services.includes(st.service)) && !pfState.off.includes(st.name));
+}
+function pfColor(streams = pfStreams()) {
+  const used = [...new Set(streams.map(st => st.service))];
+  return used.length === 1 ? PF_SERVICES[used[0]].color() : css("--accent");
+}
+function pfRange(first, today) {
+  const p = pfState.period;
+  if (/^\d{4}$/.test(p)) return {start: p + "-01-01", end: p === today.slice(0, 4) ? today : p + "-12-31",
+    label: "Año " + p, year: p};
+  if (p === "all") return {start: first || today, end: today, label: "Desde el principio", all: true};
+  const days = Number(p) || 365;
+  return {start: pfShift(today, -(days - 1)), end: today, days,
+    label: days === 365 ? "Últimos 12 meses" : `Últimos ${days} días`};
+}
+function pfPrevious(range) {
+  if (range.all) return null;
+  if (range.year) {
+    const year = range.year - 1;
+    const end = range.end.endsWith("-02-29") ? "-02-28" : range.end.slice(4);
+    return {start: year + "-01-01", end: year + end, label: "el mismo tramo del año anterior"};
+  }
+  return {start: pfShift(range.start, -range.days), end: pfShift(range.start, -1), label: `los ${range.days} días anteriores`};
+}
+
+// ---- planes: lo detectado en la tarjeta de límites, o lo que haya puesto quien usa la app
+function pfDetectedPlan(st) {
+  const detected = data?.profile?.plans?.[st.name];
+  if (!detected) return null;
+  const found = (PF_PLANS[st.service] || []).find(([label]) => label.toLowerCase() === detected.toLowerCase());
+  return found ? {label: found[0], price: found[1], currency: "USD", auto: true} : {label: detected, price: null, auto: true};
+}
+function pfPlanOf(st) {
+  const saved = pfInfo.plans?.[st.name];
+  if (saved) return saved.label === PF_SKIP ? null : {...saved, auto: false};
+  const detected = pfDetectedPlan(st);
+  return detected && detected.price !== null ? detected : null;
+}
+const pfPlanUsd = plan => plan.currency === "EUR" ? plan.price / pfRate() : plan.price;
+
+// Si la sesión cruza el límite del periodo, cuenta solo los mensajes seleccionados.
+function pfSessionInRange(session, inRange) {
+  const parts = session[8];
+  if (!parts) return inRange(session[0]) ? session : null;
+  const selected = parts.filter(([day]) => inRange(day));
+  if (!selected.length) return null;
+  if (selected.length === parts.length) return session;
+  const [day, start] = selected[0], used = new Map();
+  let active = 0, tokens = 0, messages = 0;
+  for (const part of selected) {
+    const [, , , elapsed, bridge, count, models] = part;
+    active += elapsed + (part === selected[0] ? 0 : bridge);
+    messages += count;
+    for (const [name, n] of Object.entries(models)) {
+      used.set(name, (used.get(name) || 0) + n);
+      tokens += n;
+    }
+  }
+  const model = [...used].sort((a, b) => b[1] - a[1])[0][0];
+  return [day, start, active, selected.at(-1)[2] - start, tokens, messages, model, session[7]];
+}
+
+// Los días y las rachas dependen de las cuentas, no del intervalo ni de los precios.
+function pfHistory() {
+  const streams = pfStreams();
+  const today = data.profile.today || dateKey(new Date());
+  const days = new Map();
+  let first = null;
+  const firstOf = new Map();
+  for (const st of streams) {
+    for (const [key, v] of Object.entries(st.days)) {
+      let d = days.get(key);
+      if (!d) days.set(key, d = {v: new Array(14).fill(0), svc: {}, str: {}});
+      v.forEach((x, i) => { d.v[i] += x || 0; });
+      d.svc[st.service] = (d.svc[st.service] || 0) + v[0];
+      d.str[st.name] = (d.str[st.name] || 0) + v[0];
+      if (!first || key < first) first = key;
+      if (!firstOf.has(st.name) || key < firstOf.get(st.name)) firstOf.set(st.name, key);
+    }
+  }
+  const activeKeys = [...days.keys()].filter(key => days.get(key).v[0]).sort();
+  let record = 0, run = 0, prev = null;
+  for (const key of activeKeys) {
+    run = prev && pfDiff(prev, key) === 1 ? run + 1 : 1;
+    days.get(key).run = run;
+    record = Math.max(record, run);
+    prev = key;
+  }
+  const current = prev && (prev === today || prev === pfShift(today, -1)) ? run : 0;
+  return {streams, today, days, first, firstOf, activeKeys, record, current};
+}
+
+function pfAggregate(history = pfHistory()) {
+  const {streams, today, days, first, firstOf, activeKeys, record, current} = history;
+  const range = pfRange(first, today);
+  const inRange = key => key >= range.start && key <= range.end;
+  const sum = new Array(14).fill(0);
+  let maxDay = null, active = 0, best = 0;
+  for (const key of activeKeys) {
+    if (!inRange(key)) continue;
+    const d = days.get(key);
+    d.v.forEach((x, i) => { sum[i] += x; });
+    active++;
+    // La racha puede haber empezado antes del periodo.
+    best = Math.max(best, Math.min(active, d.run));
+    if (!maxDay || d.v[0] > maxDay.t) maxDay = {key, t: d.v[0], d};
+  }
+  const models = new Map(), hours = new Array(24).fill(0), hourTokens = new Array(24).fill(0), services = {};
+  let sessions = 0, sessionTokens = 0, sessionMessages = 0, longest = null;
+  let subSessions = 0, subTokens = 0, agentSeconds = 0;
+  const act = {p: 0, t: 0, c: 0, l: 0, tools: new Map(), mcp: new Map(), files: new Set(), lastLimit: null};
+  const projects = new Map(), slots = new Map();
+  for (const st of streams) {
+    for (const key in st.models) {
+      if (!inRange(key)) continue;
+      const list = st.models[key];
+      for (const [name, v] of Object.entries(list)) {
+        const m = models.get(name) || models.set(name, {name, v: new Array(7).fill(0), service: st.service}).get(name);
+        const values = Array.isArray(v) ? v : [v, 0, 0, 0, 0, 0, v];
+        values.forEach((x, i) => { m.v[i] += x || 0; });
+      }
+    }
+    for (const key in st.hours) {
+      if (inRange(key)) st.hours[key].forEach((n, h) => { hours[h] += n; });
+    }
+    for (const key in st.hourTokens) {
+      if (inRange(key)) st.hourTokens[key].forEach((n, h) => { hourTokens[h] += n; });
+    }
+    for (const session of st.sessions) {
+      const s = pfSessionInRange(session, inRange);
+      if (!s) continue;
+      agentSeconds += s[2];
+      if (s[7]) { subSessions++; subTokens += s[4]; continue; }  // los subagentes no son sesiones tuyas
+      sessions++;
+      sessionTokens += s[4];
+      sessionMessages += s[5];
+      if (!longest || s[2] > longest.s[2]) longest = {s, stream: st};
+    }
+    // Actividad: prompts, herramientas, MCP, archivos, compactaciones y límites
+    for (const key in st.acts) {
+      if (!inRange(key)) continue;
+      const x = st.acts[key];
+      act.p += x.p; act.t += x.t; act.c += x.c; act.l += x.l;
+      if (x.l && (!act.lastLimit || key > act.lastLimit)) act.lastLimit = key;
+      for (const [n, c] of Object.entries(x.tools)) act.tools.set(n, (act.tools.get(n) || 0) + c);
+      for (const [n, c] of Object.entries(x.mcp)) act.mcp.set(n, (act.mcp.get(n) || 0) + c);
+      for (const f of x.files) act.files.add(f);
+    }
+    for (const key in st.projects) {
+      if (!inRange(key)) continue;
+      const list = st.projects[key];
+      for (const [name, v] of Object.entries(list)) {
+        const pr = projects.get(name) || projects.set(name, {name, tokens: 0, cost: 0, unpriced: 0, tools: new Set()}).get(name);
+        pr.tokens += v[0]; pr.cost += v[1]; pr.unpriced += v[2]; pr.tools.add(st.service);
+      }
+    }
+    for (const key in st.agents) {
+      if (!inRange(key)) continue;
+      const list = st.agents[key];
+      for (const [slot, n] of list) slots.set(key + "|" + slot, (slots.get(key + "|" + slot) || 0) + n);
+    }
+  }
+  // ROI: valor de API de las cuentas con plan conocido frente a lo que cuesta su plan en el periodo
+  const roi = {value: 0, unpriced: 0, cost: 0, plans: [], unknown: [], free: []};
+  const streamTokens = new Map();
+  for (const st of streams) {
+    let stValue = 0, stUnpriced = 0, stTokens = 0;
+    for (const key in st.days) {
+      if (!inRange(key)) continue;
+      const v = st.days[key];
+      stValue += v[2]; stUnpriced += v[3]; stTokens += v[0];
+    }
+    streamTokens.set(st.name, stTokens);
+    services[st.service] = (services[st.service] || 0) + stTokens;
+    const plan = pfPlanOf(st);
+    if (!plan) { if (stTokens) roi.unknown.push(st); continue; }
+    const since = firstOf.get(st.name);
+    if (!since || since > range.end) continue;
+    const from = since > range.start ? since : range.start;
+    const paidDays = pfDiff(from, range.end) + 1;
+    roi.value += stValue;
+    roi.unpriced += stUnpriced;
+    roi.cost += pfPlanUsd(plan) * paidDays / 30.4375;
+    (plan.price > 0 ? roi.plans : roi.free).push({st, plan});
+  }
+  const span = Math.max(1, pfDiff(range.start, range.end) + 1);
+  const previous = pfPrevious(range);
+  if (previous) {
+    let t = 0;
+    for (const [key, d] of days) if (key >= previous.start && key <= previous.end) t += d.v[0];
+    previous.tokens = t;
+    previous.avg = t / Math.max(1, pfDiff(previous.start, previous.end) + 1);
+  }
+  const peak = hourTokens.some(Boolean) ? hourTokens.indexOf(Math.max(...hourTokens)) : null;
+  let together = null;
+  for (const [key, n] of slots) if (!together || n > together.n) together = {n, key};
+  const promptTokens = streams.filter(st => (st.measures || []).includes("prompts"))
+    .reduce((sum, st) => sum + (streamTokens.get(st.name) || 0), 0);
+  const allTime = streams.reduce((s, st) => s + st.tokens, 0);
+  return {streams, days, today, first, activeKeys, range, sum, maxDay, active, span, best, record, current, sessions, sessionTokens,
+    sessionMessages, longest, hours, hourTokens, peak, allTime, previous, roi, act, together, promptTokens, streamTokens,
+    subSessions, subTokens, agentSeconds, projects: [...projects.values()].filter(p => p.tokens > 0).sort((x, y) => y.tokens - x.tokens),
+    models: [...models.values()].sort((a, b) => b.v[0] - a.v[0]), services, color: pfColor(streams)};
+}
+
+function pfLevel(tokens) {
+  return PF_LEVEL_NAMES.find(([min]) => tokens >= min);
+}
+function pfFunLine(a) {
+  const io = a.sum[7] + a.sum[8];
+  if (!(io > 0)) return "";
+  const book = [...PF_BOOKS].reverse().find(([, t]) => io / t >= 2) || PF_BOOKS[0];
+  const times = io / book[1];
+  return `Tu entrada y tu salida equivalen a ~${times >= 10 ? integer.format(times) : decimal.format(times)}× ${book[0]} (aprox.).`;
+}
+function pfMoney(a) { return costText(a.sum[2], a.sum[3], a.sum[0] - a.sum[3]); }
+function pfWater(a) { return waterScope === "direct" ? a.sum[5] : a.sum[6]; }
+function pfCacheRate(a) {
+  const prompt = a.sum[7] + a.sum[9] + a.sum[10];
+  return prompt > 0 ? 100 * a.sum[9] / prompt : null;
+}
+function pfCacheTier(rate) {
+  return rate === null ? "Sin desglose" : rate >= 95 ? "Nivel élite" : rate >= 85 ? "Muy alto" : rate >= 60 ? "Bueno" : "Mejorable";
+}
+function pfOutput(a) {
+  const known = a.sum[0] - a.sum[11];
+  return {share: known > 0 ? 100 * a.sum[8] / known : null,
+    generative: a.sum[7] + a.sum[8] > 0 ? 100 * a.sum[8] / (a.sum[7] + a.sum[8]) : null};
+}
+function pfAverage(a) {
+  const avg = a.sum[0] / a.span;
+  if (!a.previous) return {avg, note: `${compact(a.sum[0] / Math.max(1, a.active))} por día activo`};
+  if (!a.previous.tokens) return {avg, note: `sin actividad en ${a.previous.label}`};
+  const ratio = avg / a.previous.avg;
+  return {avg, ratio, note: ratio >= 1.05 ? `${decimal.format(ratio)}× más que ${a.previous.label}` :
+    ratio <= .95 ? `${integer.format(100 - 100 * ratio)} % menos que ${a.previous.label}` : `igual que ${a.previous.label}`};
+}
+function pfRoiText(a) {
+  const r = a.roi;
+  const paid = r.plans.map(({st, plan}) => (a.streams.filter(o => o.service === st.service).length > 1 ? pfAccount(st) + " " : "") + plan.label);
+  if (r.cost > 0) {
+    const times = r.value / r.cost;
+    return {big: "×" + (times >= 10 ? integer.format(times) : decimal.format(times)),
+      line: `Has sacado ${times >= 10 ? integer.format(times) : decimal.format(times)} veces lo que pagas`,
+      sub: `${[...new Set(paid)].join(" + ")} · plan en el periodo ≈ ${money(r.cost)} · valor ${costText(r.value, r.unpriced, 1)}`};
+  }
+  if (r.free.length) return {big: "Gratis", line: `${costText(r.value, r.unpriced, 1)} de valor sin pagar nada`, sub: "Planes gratuitos"};
+  return {big: "×?", line: "Indica tu plan para ver cuánto le sacas", sub: "Pulsa Ajustar planes"};
+}
+
+// Herramientas seleccionadas con actividad que no registran una medida (p. ej. Antigravity).
+function pfMissing(a, measure, {skipSilent = false} = {}) {
+  const missing = a.streams.filter(st => (a.streamTokens.get(st.name) || 0) > 0 && !(st.measures || []).includes(measure)
+      && !(skipSilent && !(st.measures || []).length))
+    .map(st => PF_SERVICES[st.service].label);
+  return [...new Set(missing)];
+}
+function pfMeasured(a, measure) {
+  return a.streams.some(st => (st.measures || []).includes(measure) && (a.streamTokens.get(st.name) || 0) > 0);
+}
+function pfMcpName(server) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(server) ? `Conector ${server.slice(0, 8)}` : server;
+}
+function pfTier(name) {
+  const known = data?.profile?.modelTiers?.[name];
+  if (known) return known.tier;  // el motor decide: por nombre o, si no lo dice, por precio real
+  const n = name.toLowerCase();
+  if (/haiku|flash|lite|(^|[\s-])(mini|nano)\b|spark|gemma/.test(n)) return "rápidos";  // «gemini» contiene «mini»
+  if (/opus|\bpro\b|ultra|\bo[134]\b/.test(n)) return "avanzados";
+  if (/sonnet/.test(n)) return "equilibrados";
+  return "sin datos";
+}
+function pfTierInfo(name) {
+  const t = data?.profile?.modelTiers?.[name];
+  if (!t) return pfTier(name);
+  return t.by === "nombre" ? `${t.tier.replace(/s$/, "")} · por su nombre` :
+    t.price !== null && t.price !== undefined ? `${t.tier.replace(/s$/, "")} · ${decimal.format(t.price)} $/M de salida${t.by === "precio" ? "" : " (otra versión)"}` :
+    "gama desconocida · sin precio publicado";
+}
+function pfEvolution(a) {
+  if (!a.previous) return null;
+  if (!a.previous.tokens) return a.sum[0] ? {text: `Sin actividad en ${a.previous.label}.`, cls: "up"} : null;
+  const change = 100 * (a.sum[0] / a.previous.tokens - 1);
+  if (Math.abs(change) < 1) return {text: `Consumo similar al de ${a.previous.label}`, cls: ""};
+  const pct = Math.abs(change) >= 1000 ? `×${decimal.format(a.sum[0] / a.previous.tokens)}` :
+    `${integer.format(Math.abs(change))} % ${change > 0 ? "más" : "menos"}`;
+  return {text: `${pct} frente a ${a.previous.label}`, cls: change > 0 ? "up" : "down"};
+}
+function pfWork(a) {
+  const when = a.together ? (() => {
+    const [key, slot] = a.together.key.split("|");
+    const minutes = Number(slot) * 5;
+    return `el ${pfDay(key)} a las ${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
+  })() : "";
+  const delegated = a.sum[0] ? 100 * a.subTokens / a.sum[0] : 0;
+  return [
+    ["agents", "users", "Agentes a la vez", a.together ? `${a.together.n}` : "—",
+      a.together ? [`${a.together.n === 1 ? "agente trabajando" : "agentes trabajando"} al mismo tiempo`, when] : ["Sin actividad con hora"], "subagents"],
+    ["subagents", "layers", "Subagentes", integer.format(a.subSessions),
+      [`${pfPct(delegated, 1)} del consumo delegado`, `${compact(a.subTokens)} tokens de subagentes`], "subagents"],
+    ["hours", "clock", "Horas de trabajo de la IA", a.agentSeconds >= 3600 ? `${integer.format(a.agentSeconds / 3600)} h` : pfDuration(a.agentSeconds),
+      ["sumando los agentes que trabajan en paralelo", `en ${integer.format(a.sessions + a.subSessions)} sesiones y subagentes`], null],
+    ["prompts", "chart", "Prompts enviados", integer.format(a.act.p),
+      [a.active ? `${decimal.format(a.act.p / a.active)} por día activo` : "—", "instrucciones escritas por ti"], "prompts"],
+    ["power", "bolt", "Tokens por prompt", a.act.p ? compact(a.promptTokens / a.act.p) : "—",
+      ["tokens procesados por cada instrucción", ""], "prompts"],
+    ["tools", "tools", "Llamadas a herramientas", integer.format(a.act.t),
+      [a.act.p ? `${decimal.format(a.act.t / a.act.p)} por prompt` : "—", "terminal, lectura, escritura, MCP…"], "tools"],
+    ["files", "folder", "Archivos modificados", integer.format(a.act.files.size), ["archivos distintos editados por los agentes", ""], "files"],
+    ["compactions", "layers", "Compactaciones", integer.format(a.act.c), ["conversaciones resumidas por falta de contexto", ""], "compactions"],
+    ["limits", "flame", "Límites alcanzados", integer.format(a.act.l),
+      [a.act.l ? `última vez: ${pfDay(a.act.lastLimit)}` : "ninguno en este periodo", "veces que agotaste una cuota"], "limits"],
+  ].map(([id, iconName, title, value, lines, measure]) => {
+    const measured = !measure || pfMeasured(a, measure);
+    const missing = measure ? pfMissing(a, measure) : [];
+    // Las herramientas que no registran nada de esto se avisan una vez en la cabecera, no en cada tarjeta.
+    const partial = measure ? pfMissing(a, measure, {skipSilent: true}) : [];
+    return {id, iconName, title, value: measured ? value : "—", measured,
+      lines: measured ? lines.filter(Boolean) : [`No disponible en ${missing.join(", ")}`],
+      note: measured && partial.length ? `Sin datos de ${partial.join(", ")}` : ""};
+  });
+}
+
+function pfKpis(a) {
+  const cache = pfCacheRate(a), out = pfOutput(a), avg = pfAverage(a);
+  return [
+    [compact(a.sum[0]), "Tokens acumulados", a.range.label],
+    [compact(avg.avg), "Media diaria", avg.note],
+    [cache === null ? "—" : pfPct(cache, 1), "Aciertos de caché", pfCacheTier(cache)],
+    [out.share === null ? "—" : pfPct(out.share, 1), "Ratio de salida", out.generative === null ? "—" : `${pfPct(out.generative)} sin contar caché`],
+    [a.sessions ? compact(a.sessionTokens / a.sessions) : "—", "Tokens por sesión",
+      !a.sessions ? "Sin sesiones" : `${integer.format(a.sessionMessages / a.sessions)} mensajes de media · ` +
+        (a.sessionMessages / a.sessions >= 60 ? "densas" : a.sessionMessages / a.sessions < 15 ? "cortas" : "equilibradas")],
+  ];
+}
+function pfRecords(a) {
+  const L = a.longest, top = a.maxDay && Object.entries(a.maxDay.d.str).sort((x, y) => y[1] - x[1])[0];
+  const toGo = a.record - a.current;
+  return {
+    session: L ? {value: pfDuration(L.s[2]), lines: [`${compact(L.s[4])} tokens · ${integer.format(L.s[5])} mensajes`,
+      `${L.s[6] || "—"} · ${L.stream.name}`, `${pfDay(L.s[0])} · de principio a fin ${pfDuration(L.s[3])}`]} : null,
+    day: a.maxDay ? {value: compact(a.maxDay.t), lines: [pfLongDay(a.maxDay.key),
+      `Dominó ${top[0]} (${integer.format(100 * top[1] / a.maxDay.t)} %)`,
+      `${integer.format(a.maxDay.d.v[1])} mensajes · ${costText(a.maxDay.d.v[2], a.maxDay.d.v[3], a.maxDay.t - a.maxDay.d.v[3])}`]} : null,
+    streak: {current: a.current, record: a.record, best: a.best,
+      note: !a.record ? "Sin actividad" : a.current >= a.record ? "¡Estás en tu récord! Cada día suma uno más." :
+        `Te ${toGo + 1 === 1 ? "falta 1 día" : `faltan ${toGo + 1} días`} para batir tu récord`},
+    active: {active: a.active, span: a.span, pct: 100 * a.active / a.span},
+  };
+}
+
+// El mapa mantiene el contexto anual y se amplía al elegir todo el historial.
+function pfWindow(a) {
+  let start, end;
+  if (a.range.year) { start = a.range.year + "-01-01"; end = a.range.year + "-12-31"; }
+  else {
+    end = a.today;
+    start = pfShift(end, -364);
+    if (a.range.all && a.range.start < start) start = a.range.start;
+  }
+  const offset = (pfDate(start).getDay() + 6) % 7;
+  start = pfShift(start, -offset);
+  const weeks = Math.ceil((pfDiff(start, end) + 1) / 7);
+  return {start, end, weeks};
+}
+function pfThresholds(values) {
+  const sorted = values.filter(v => v > 0).sort((x, y) => x - y);
+  if (!sorted.length) return [];
+  return [.2, .4, .6, .8].map(q => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))]);
+}
+function pfLevelOf(v, th) {
+  if (!(v > 0)) return -1;
+  let level = 0;
+  while (level < th.length && v > th[level]) level++;
+  return Math.min(level, 4);
+}
+function pfCells(a, win, onlyRange = false) {
+  const cells = [];
+  const offset = onlyRange ? Math.max(0, pfDiff(win.start, a.range.start)) : 0;
+  const cursor = pfDate(win.start);
+  cursor.setDate(cursor.getDate() + offset);
+  for (let i = offset; i < win.weeks * 7; i++) {
+    const key = dateKey(cursor);
+    if (key > a.today || key > win.end) break;
+    const d = a.days.get(key);
+    cells.push({key, col: Math.floor(i / 7), row: i % 7, t: d?.v[0] || 0,
+      inRange: key >= a.range.start && key <= a.range.end});
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  return cells;
+}
+const pfMonthFormat = new Intl.DateTimeFormat("es", {month: "short"});
+function pfMonthMarks(win) {
+  const marks = [];
+  const cursor = pfDate(win.start);
+  if (cursor.getDate() !== 1) cursor.setMonth(cursor.getMonth() + 1, 1);
+  while (dateKey(cursor) <= win.end) {
+    const col = Math.floor(pfDiff(win.start, dateKey(cursor)) / 7);
+    marks.push({col, label: pfMonthFormat.format(cursor).replace(".", "")});
+    cursor.setMonth(cursor.getMonth() + 1);
+  }
+  return marks;
+}
+// Acumulado de todo el periodo, con los hitos superados y su fecha.
+function pfCumulative(a) {
+  const points = [];
+  let acc = 0;
+  const cursor = pfDate(a.range.start);
+  for (let i = 0; i < a.span; i++) {
+    const key = dateKey(cursor);
+    acc += a.days.get(key)?.v[0] || 0;
+    points.push([key, acc]);
+    cursor.setDate(cursor.getDate() + 1);
+  }
+  const reached = PF_MILESTONES.filter(m => m <= acc).slice(-4)
+    .map(m => ({value: m, key: points.find(p => p[1] >= m)?.[0]}));
+  const next = PF_MILESTONES.find(m => m > acc);
+  return {points, total: acc, reached, next};
+}
+
+function renderProfilePlot(a) {
+  const box = byId("pfPlot");
+  if (byId("pfUsagePanel").hidden) return;
+  pfHideTip();
+  if (!a.active) {
+    pfPlotInfo = null;
+    box.tabIndex = -1;
+    box.innerHTML = '<p class="empty">No hay tokens en este periodo. Prueba con otro intervalo o selecciona todas las herramientas.</p>';
+    byId("pfLegend").replaceChildren();
+    return;
+  }
+  const win = pfWindow(a);
+  const cumulative = pfState.mode === "cumulative";
+  const cells = cumulative ? [] : pfCells(a, win, true);
+  const color = a.color;
+  const top = 20, width = box.clientWidth || 900;
+  let height = 190, svgW = width;
+  let months = "";
+  let body = "", legend = "";
+  const info = {points: null, cum: null};
+  // Las barras muestran el periodo completo sin dejar meses vacíos en los intervalos cortos.
+  if (pfState.mode === "weekly" || (pfState.mode === "daily" && a.span <= 90)) {
+    const weekly = pfState.mode === "weekly";
+    const groups = [];
+    for (const c of cells) {
+      if (!weekly || groups.at(-1)?.col !== c.col) groups.push({key: c.key, col: c.col, value: 0});
+      const group = groups.at(-1);
+      group.end = c.key;
+      group.value += c.t;
+    }
+    if (weekly) info.weeks = new Map(groups.map(g => [g.col, g]));
+    const max = groups.reduce((m, g) => Math.max(m, g.value), 0);
+    const left = 54, h = 126, base = h + 8;
+    height = base + 27;
+    svgW = Math.max(width, left + groups.length * 9);
+    const step = (svgW - left) / Math.max(1, groups.length);
+    const bar = Math.min(64, step * .7), skip = Math.ceil(58 / step);
+    body = [0, .5, 1].map(f => {
+      const y = base - h * f;
+      return `<line x1="${left}" y1="${y}" x2="${svgW}" y2="${y}" stroke="var(--border)"/>
+        <text x="${left - 9}" y="${y + 4}" text-anchor="end">${max || !f ? compact(max*f) : ""}</text>`;
+    }).join("") + groups.map(({key, col, value}, i) => {
+      const x = left + i * step, center = x + step / 2;
+      const bh = value ? Math.max(2, h * value / max) : 0;
+      const label = (groups.length - 1 - i) % skip === 0;
+      const attr = weekly ? `data-w="${col}"` : `data-k="${key}"`;
+      return `<g class="pf-bar"><rect ${attr} x="${x}" y="0" width="${step}" height="${base}" fill="transparent"/>
+        <path d="${pfBar(center - bar/2, base-bh, bar, bh, Math.min(5, bar/2))}" fill="${color}" pointer-events="none"/>
+        ${label ? `<text x="${Math.min(center,svgW-25)}" y="${base+19}" text-anchor="middle">${pfDay(key)}</text>` : ""}</g>`;
+    }).join("");
+    legend = weekly ? "Tokens por semana · lunes a domingo" : "Tokens por día";
+  } else if (pfState.mode === "daily") {
+    // Divide el calendario en filas de semanas completas para ver el año entero en móvil.
+    const levels = PF_LEVELS.map(t => mix(PF_EMPTY, color, t));
+    const th = pfThresholds(cells.map(c => c.t));
+    const labelW = 30, first = cells[0].col, last = cells.at(-1).col;
+    const weeks = last - first + 1;
+    const rows = Math.min(3, Math.ceil(weeks * 10 / Math.max(1, width - labelW)));
+    const columns = Math.ceil(weeks / rows);
+    const cell = Math.max(9, Math.min(24, (width - labelW) / columns));
+    const size = cell - Math.max(2, Math.round(cell * .16)), rx = Math.max(1.5, size * .26);
+    const rowHeight = top + 7 * cell + 10;
+    height = rows * rowHeight - 10;
+    svgW = labelW + columns * cell;
+    const x = col => labelW + ((col - first) % columns) * cell;
+    const y = col => Math.floor((col - first) / columns) * rowHeight;
+    months = pfMonthMarks(win).filter(m => m.col >= first && m.col <= last).map(m =>
+      `<text x="${Math.min(x(m.col),svgW - 25)}" y="${y(m.col) + 12}">${esc(m.label)}</text>`).join("");
+    body = Array.from({length: rows}, (_, row) => PF_WEEKDAYS.map((w, r) =>
+      w ? `<text x="0" y="${row * rowHeight + top + r * cell + size * .8}">${w}</text>` : "").join("")).join("") +
+      cells.map(c => {
+        const lv = pfLevelOf(c.t, th);
+        return `<rect data-k="${c.key}" x="${x(c.col)}" y="${y(c.col) + top + c.row * cell}" width="${size}" height="${size}" rx="${rx}"
+          fill="${lv < 0 ? PF_EMPTY : levels[lv]}"/>`;
+      }).join("");
+    const max = cells.reduce((m, c) => Math.max(m, c.t), 0);
+    legend = `<span>0</span><i style="background:${PF_EMPTY}"></i>${levels.map(l => `<i style="background:${l}"></i>`).join("")}<span>${compact(max)}</span>`;
+  } else {
+    const cum = pfCumulative(a), pts = cum.points;
+    const left = 64;
+    const h = height - top - 6, plotW = svgW - left - 8;
+    const max = Math.max(cum.total, cum.reached.at(-1)?.value || 0, 1);
+    const x = i => left + (i / Math.max(1, pts.length - 1)) * plotW;
+    const y = v => top + h - h * v / max;
+    const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+    const span = pts.length;
+    const skip = Math.max(1, Math.ceil(span * (span > 365 ? 84 : 62) / plotW));
+    months = pts.map(([key], i) => {
+      if ((span - 1 - i) % skip) return "";
+      const label = span > 365 ? pfDate(key).toLocaleDateString("es", {month:"short", year:"2-digit"}) : pfDay(key);
+      return `<text x="${x(i)}" y="12" text-anchor="${i === span - 1 ? "end" : "middle"}">${esc(label)}</text>`;
+    }).join("");
+    let lastLabel = top + h;  // la etiqueta del 0 ocupa la base: no se solapan
+    const marks = cum.reached.map(m => {
+      const i = pts.findIndex(p => p[0] === m.key);
+      const showLabel = lastLabel - y(m.value) >= 15;
+      if (showLabel) lastLabel = y(m.value);
+      return `<line x1="${left}" x2="${left + plotW}" y1="${y(m.value)}" y2="${y(m.value)}" stroke="#ffffff26" stroke-dasharray="3 5"/>
+        ${showLabel ? `<text x="${left - 8}" y="${y(m.value) + 4}" text-anchor="end">${compact(m.value)}</text>` : ""}
+        <circle cx="${x(i)}" cy="${y(m.value)}" r="4.5" fill="${color}" stroke="var(--card)" stroke-width="2"/>`;
+    }).join("");
+    body = `<defs><linearGradient id="pfFill" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".35"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>
+      <path d="${line}L${x(pts.length - 1).toFixed(1)},${top + h}L${x(0)},${top + h}Z" fill="url(#pfFill)"/>
+      ${marks}
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round"/>
+      <line id="pfCross" x1="0" x2="0" y1="${top}" y2="${top + h}" stroke="#ffffff55" stroke-width="1" visibility="hidden"/>
+      <rect id="pfHit" x="${left}" y="${top}" width="${plotW}" height="${h}" fill="transparent"/>
+      <text x="${left - 8}" y="${top + h}" text-anchor="end">0</text>`;
+    info.points = pts;
+    info.cum = {left, plotW};
+    legend = `<span>${cum.reached.length ? "Hitos: " + cum.reached.map(m => `${compact(m.value)} el ${pfDay(m.key)}`).join(" · ") : "Aún sin hitos"}` +
+      `${cum.next ? ` · siguiente: ${compact(cum.next)} (te faltan ${compact(cum.next - cum.total)})` : ""}</span>`;
+  }
+  box.innerHTML = `<svg width="${svgW}" height="${height}" role="img" aria-label="Actividad de tokens. ${esc(a.range.label)}: ${compact(a.sum[0])} tokens en ${a.active} días activos.">${months}${body}</svg>`;
+  pfPlotInfo = info;
+  pfTipKey = null;
+  byId("pfLegend").innerHTML = legend;
+  box.tabIndex = 0;
+  if (box.scrollWidth > box.clientWidth) box.scrollLeft = box.scrollWidth;
+}
+let pfPlotInfo = null, pfTipKey = null;  // lo que necesita el puntero del último gráfico pintado
+function pfBar(x, y, w, h, r) {  // barra con las esquinas de arriba redondeadas, anclada a la base
+  r = Math.min(r, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function pfTipHtml(title, key) {
+  const d = pfLast.days.get(key);
+  const rows = Object.entries(d?.svc || {}).filter(([, t]) => t).sort((x, y) => y[1] - x[1])
+    .map(([s, t]) => `<div><span>${dot(PF_SERVICES[s].color())}${PF_SERVICES[s].label}</span><span>${compact(t)}</span></div>`).join("");
+  return `<b>${esc(title)}</b><div><span>Tokens</span><span>${compact(d?.v[0] || 0)}</span></div>${rows}` +
+    (d?.v[1] ? `<div><span>Mensajes</span><span>${integer.format(d.v[1])}</span></div>` : "") +
+    (d?.v[0] ? `<div><span>Valor API</span><span>${costText(d.v[2], d.v[3], d.v[0]-d.v[3])}</span></div>` : "");
+}
+function pfShowTip(html, event, key = null) {
+  const tip = byId("pfTip"), box = tip.parentElement.getBoundingClientRect();
+  // Sobre la misma celda solo se mueve: no se rehace el contenido en cada movimiento del ratón.
+  if (key === null || key !== pfTipKey || tip.hidden) tip.innerHTML = html;
+  pfTipKey = key;
+  tip.hidden = false;
+  const x = Math.min(event.clientX - box.left + 14, box.width - tip.offsetWidth - 8);
+  const y = event.clientY - box.top - tip.offsetHeight - 12;
+  tip.style.left = Math.max(8, x) + "px";
+  tip.style.top = (y < 8 && event.clientY + tip.offsetHeight + 18 <= innerHeight ? event.clientY - box.top + 18 : y) + "px";
+}
+function pfHover(event) {
+  if (!pfLast || !pfPlotInfo) return;
+  const target = event.target;
+  const tip = byId("pfTip");
+  if (pfPlotInfo.selected !== target) {
+    pfPlotInfo.selected?.classList.remove("pf-point");
+    pfPlotInfo.selected = null;
+  }
+  const same = key => key === pfTipKey && !tip.hidden;
+  if (target.dataset?.k) {
+    const key = "k" + target.dataset.k;
+    return pfShowTip(same(key) ? "" : pfTipHtml(pfLongDay(target.dataset.k), target.dataset.k), event, key);
+  }
+  if (target.dataset?.w !== undefined && target.dataset.w !== "") {
+    const key = "w" + target.dataset.w;
+    if (same(key)) return pfShowTip("", event, key);
+    // Los extremos pueden ser semanas incompletas. Indica los días incluidos en la barra.
+    const group = pfPlotInfo.weeks.get(Number(target.dataset.w));
+    const dates = group.key === group.end ? pfDay(group.key) : `${pfDay(group.key)} – ${pfDay(group.end)}`;
+    return pfShowTip(`<b>${dates}</b><div><span>Tokens</span><span>${compact(group.value)}</span></div>`, event, key);
+  }
+  if (target.id === "pfHit") {
+    const pts = pfPlotInfo.points || [];
+    const {left, plotW} = pfPlotInfo.cum;
+    const rect = target.getBoundingClientRect();
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((event.clientX - rect.left) / rect.width * (pts.length - 1))));
+    const key = "c" + i;
+    if (same(key)) return pfShowTip("", event, key);
+    const cross = byId("pfCross");
+    const x = left + (i / Math.max(1, pts.length - 1)) * plotW;
+    cross.setAttribute("x1", x); cross.setAttribute("x2", x); cross.setAttribute("visibility", "visible");
+    const day = pfLast.days.get(pts[i][0])?.v[0] || 0;
+    return pfShowTip(`<b>${pfDay(pts[i][0])}</b><div><span>Acumulado</span><span>${compact(pts[i][1])}</span></div>` +
+      `<div><span>Ese día</span><span>${compact(day)}</span></div>`, event, key);
+  }
+  pfHideTip();
+}
+function pfHideTip() {
+  if (pfPlotInfo?.selected) {
+    pfPlotInfo.selected.classList.remove("pf-point");
+    pfPlotInfo.selected = null;
+  }
+  byId("pfTip").hidden = true;
+  byId("pfCross")?.setAttribute("visibility", "hidden");
+}
+
+// Reloj de 24 h: cada porción es una hora; el radio crece con los tokens gastados a esa hora.
+function pfClockSvg(a, size = 260) {
+  const c = size / 2, inner = size * .2, outer = size * .44, max = Math.max(...a.hourTokens, 1);
+  const pt = (r, deg) => [c + r * Math.sin(deg * Math.PI / 180), c - r * Math.cos(deg * Math.PI / 180)];
+  const wedges = a.hourTokens.map((t, h) => {
+    const r = inner + (outer - inner) * Math.sqrt(t / max);
+    const a0 = h * 15 + 1.2, a1 = (h + 1) * 15 - 1.2;
+    const [x0, y0] = pt(inner, a0), [x1, y1] = pt(r, a0), [x2, y2] = pt(r, a1), [x3, y3] = pt(inner, a1);
+    const fill = h === a.peak ? a.color : alpha(a.color, t ? .25 + .5 * t / max : .08);
+    return `<path d="M${x0},${y0}L${x1},${y1}A${r},${r} 0 0 1 ${x2},${y2}L${x3},${y3}A${inner},${inner} 0 0 0 ${x0},${y0}Z" fill="${fill}">
+      <title>${h}:00–${h + 1}:00 · ${compact(t)} tokens · ${integer.format(a.hours[h])} mensajes</title></path>`;
+  }).join("");
+  const ring = `<circle cx="${c}" cy="${c}" r="${outer}" fill="none" stroke="#ffffff12"/>`;
+  const labels = [0, 3, 6, 9, 12, 15, 18, 21].map(h => {
+    const [x, y] = pt(outer + 14, h * 15 + 7.5);
+    return `<text x="${x}" y="${y + 4}" text-anchor="middle">${h}</text>`;
+  }).join("");
+  const center = a.peak === null ? "" :
+    `<text x="${c}" y="${c - 2}" text-anchor="middle" class="pf-clock-big">${a.peak}:00</text><text x="${c}" y="${c + 16}" text-anchor="middle">hora punta</text>`;
+  return `<svg viewBox="-18 -18 ${size + 36} ${size + 36}" width="${size + 36}" height="${size + 36}" role="img" aria-label="Tokens por hora del día${a.peak === null ? "" : `; la hora punta es a las ${a.peak}:00`}">${ring}${wedges}${labels}${center}</svg>`;
+}
+function pfHourLine(a) {
+  if (a.peak === null) return "";
+  const total = a.hourTokens.reduce((x, y) => x + y, 0);
+  const night = Math.round(100 * a.hourTokens.slice(0, 6).reduce((x, y) => x + y, 0) / Math.max(1, total));
+  return (a.peak < 6 ? "Búho nocturno: tu hora punta es de madrugada." : a.peak < 12 ? "Madrugador: quemas más tokens por la mañana." :
+    a.peak < 18 ? "Tu fuerte es la tarde." : "Tu fuerte es la noche.") +
+    (night >= 5 ? ` El ${night} % de tus tokens se gastan entre las 0 y las 6 h.` : "");
+}
+
+// Curvas del fondo de la cabecera. Se dibujan una sola vez, sin animación.
+byId("pfRibbon").innerHTML = Array.from({length: 16}, (_, i) =>
+  `<path d="M0 85 C245 80 350 ${-25+6*i} 480 ${22+4*i} C650 ${86+5*i} 650 ${100-5*i} 795 ${47-2*i} S1010 ${-20+7*i} 1120 ${84-6*i}"/>`
+).join("");
+
+function renderProfileLevels() {
+  const tokens = pfLast.allTime;
+  const level = pfLevel(tokens);
+  const next = PF_LEVEL_NAMES[PF_LEVEL_NAMES.indexOf(level) - 1];
+  const progress = next ? 100 * (tokens - level[0]) / (next[0] - level[0]) : 100;
+  const note = next ? `Te faltan ${compact(next[0] - tokens)} tokens para llegar a ${next[1]}.` : "Has alcanzado el nivel más alto.";
+  byId("pfLevelDetail").innerHTML = `<p><b>${integer.format(tokens)} tokens</b> en total. ${note}</p>
+    <div class="pf-progress" aria-hidden="true"><div style="width:${progress}%"></div></div>
+    <ol>${[...PF_LEVEL_NAMES].reverse().map(([min, name, color]) =>
+      `<li style="--level:${color};--level-bg:${color}1c"${min === level[0] ? ' aria-current="step"' : ""}>
+        ${icon("gem")}<b>${name}</b>${min === level[0] ? " · Actual" : ""}<small>Desde ${compact(min)}</small></li>`).join("")}</ol>`;
+}
+byId("pfBadge").addEventListener("click", event => {
+  renderProfileLevels();
+  showChosDialog(byId("pfLevels"), event.currentTarget);
+});
+function renderProfileHero() {
+  const name = pfInfo.name || "Mi perfil";
+  byId("pfName").textContent = name;
+  byId("pfHandle").hidden = !pfInfo.handle;
+  byId("pfHandle").textContent = "@" + pfInfo.handle;
+  const initials = (pfInfo.name || "").trim().split(/\s+/).slice(0, 2).map(w => Array.from(w)[0]).join("").toUpperCase();
+  // La foto puede pesar cientos de KB: solo se vuelve a decodificar si cambia.
+  const avatar = pfInfo.avatar ? `<img src="${esc(pfInfo.avatar)}" alt="">` : initials ? esc(initials) : icon("user");
+  if (renderProfileHero.last !== avatar) {
+    byId("pfAvatar").innerHTML = renderProfileHero.last = avatar;
+    byId("pfPreview").replaceChildren(byId("pfAvatar").firstChild.cloneNode(true));
+  }
+}
+function renderProfileFilters() {
+  const all = data.profile?.streams || [];
+  const present = Object.keys(PF_SERVICES).filter(s => all.some(st => st.service === s));
+  pfState.services = pfState.services.filter(s => present.includes(s));
+  // Una cuenta que se queda sola ya no tiene botón para reactivarla.
+  for (const service of present) {
+    const names = all.filter(st => st.service === service).map(st => st.name);
+    if (names.every(name => pfState.off.includes(name))) {
+      pfState.off = pfState.off.filter(name => !names.includes(name));
+    }
+  }
+  const focus = document.activeElement?.dataset;
+  const on = s => !pfState.services.length || pfState.services.includes(s);
+  byId("pfServices").hidden = present.length < 2;
+  byId("pfServices").innerHTML = `<button class="chip" data-pfsvc="" aria-pressed="${!pfState.services.length}">Todos</button>` +
+    present.map(s => `<button class="chip" data-pfsvc="${s}" style="--brand:${PF_SERVICES[s].color()}" aria-pressed="${!!pfState.services.length && on(s)}">${icon(PF_SERVICES[s].icon, "brand")}${PF_SERVICES[s].label}</button>`).join("");
+  const multi = all.filter(st => on(st.service) && all.filter(o => o.service === st.service).length > 1);
+  const toggle = byId("pfToggleAccounts");
+  const selected = multi.filter(st => !pfState.off.includes(st.name)).length;
+  toggle.hidden = !multi.length;
+  toggle.classList.toggle("filtered", selected < multi.length);
+  byId("pfCount").textContent = `Cuentas ${selected}/${multi.length}`;
+  byId("pfAccounts").hidden = toggle.hidden || toggle.getAttribute("aria-expanded") !== "true";
+  byId("pfAccounts").innerHTML = multi.length ? `<span class="muted">Filtrar por cuenta</span>` + multi.map(st =>
+    `<button class="chip sub" data-pfacc="${esc(st.name)}" aria-pressed="${!pfState.off.includes(st.name)}">${dot(PF_SERVICES[st.service].color())}${esc(pfAccount(st))}${pfState.services.length === 1 ? "" : " · " + PF_SERVICES[st.service].label}</button>`).join("") : "";
+  // Al reconstruir los botones, conserva el foco del teclado en el mismo filtro.
+  for (const key of ["pfsvc", "pfacc"]) {
+    if (focus?.[key] !== undefined) {
+      [...document.querySelectorAll(".pf-filters button")].find(b => b.dataset[key] === focus[key])?.focus({preventScroll: true});
+    }
+  }
+}
+
+function renderProfilePeriods() {
+  const all = data.profile.streams;
+  const years = [...new Set(all.flatMap(st => Object.keys(st.days).map(k => k.slice(0, 4))))].sort().reverse();
+  const options = [["7", "Últimos 7 días"], ["30", "Últimos 30 días"], ["90", "Últimos 90 días"], ["365", "Últimos 12 meses"],
+    ...years.map(y => [y, "Año " + y]), ["all", "Desde el principio"]];
+  if (!options.some(([v]) => v === pfState.period)) pfState.period = "365";
+  byId("pfPeriod").innerHTML = options.map(([v, l]) => `<option value="${v}"${v === pfState.period ? " selected" : ""}>${l}</option>`).join("");
+}
+function pfMixParts(a) {
+  return PF_MIX.filter(([, i]) => pfState.mix === "all" || i !== 9).map(([label, i, color]) => ({label, value: a.sum[i], color}));
+}
+function pfEfficiency(a) {
+  const rows = a.models.filter(m => m.v[0] > 0).map(m => {
+    const [tokens, inp, out, read, write, cost, unpriced] = m.v;
+    const prompt = inp + read + write;
+    const priced = unpriced < tokens;
+    return {name: m.name, tokens, out, outShare: tokens ? 100 * out / tokens : 0,
+      cache: prompt ? 100 * read / prompt : null, cost: priced ? cost : null, unpriced, priced,
+      perOut: priced && out > 0 && !unpriced ? cost / (out / 1e6) : null};
+  });
+  const candidates = rows.filter(r => r.perOut !== null && r.out >= 5e4);  // con poca salida el dato no es fiable
+  const cheapest = candidates.length > 1 ? candidates.reduce((x, y) => y.perOut < x.perOut ? y : x) : null;
+  return {rows, cheapest};
+}
+// El cálculo del perfil solo depende de los datos, los filtros, el periodo, los planes y el cambio:
+// cambiar de gráfico, de mezcla, de moneda o de agua no lo repite.
+let pfMemo = {key: null, value: null};
+function pfCurrent() {
+  const source = JSON.stringify([stableKey("profile", data.profile), pfState.services, pfState.off]);
+  const key = JSON.stringify([source, pfState.period, stableKey("pfPlans", pfInfo.plans), pfRate()]);
+  if (pfMemo.key !== key) {
+    const history = pfMemo.source === source ? pfMemo.history : pfHistory();
+    pfMemo = {source, history, key, value: pfAggregate(history)};
+  }
+  return pfMemo.value;
+}
+const pfHasStreams = () => (data.profile?.streams || []).length > 0;
+function renderProfilePlotView() {
+  markButtons("pfmode", pfState.mode);
+  renderProfilePlot(pfLast);
+}
+function renderProfileMix() {
+  markButtons("pfmix", pfState.mix);
+  const a = pfLast;
+  const parts = pfMixParts(a), partTotal = parts.reduce((s, p) => s + p.value, 0);
+  byId("pfMix").innerHTML = `<div class="pf-split pf-mixbar">${parts.filter(p => p.value > 0).map(p =>
+      `<div style="flex:${p.value};background:${p.color}" title="${p.label}: ${compact(p.value)}"></div>`).join("")}</div>` +
+    parts.map(p => `<div class="pf-row"><span class="tool">${dot(p.color)}${p.label}</span><b>${compact(p.value)} <small class="muted">${partTotal ? pfPct(100 * p.value / partTotal, 1) : "—"}</small></b></div>`).join("") +
+    (a.sum[11] ? `<div class="pf-row"><span>Sin desglose</span><b>${compact(a.sum[11])}</b></div>` : "") +
+    `<div class="pf-row"><span>Total${pfState.mix === "nocache" ? " sin caché leída" : ""}</span><b>${compact(a.sum[0] - (pfState.mix === "nocache" ? a.sum[9] : 0))}</b></div>`;
+}
+function renderProfile() {
+  pfHideTip();
+  renderProfileHero();
+  const has = (data.profile?.streams || []).length > 0;
+  byId("pfEmpty").hidden = has;
+  byId("pfBody").hidden = !has;
+  byId("pfLevel").hidden = !has;
+  byId("pfExport").disabled = byId("pfCopy").disabled = !has;
+  if (!has) {
+    pfLast = null;
+    pfMemo = {};
+    pfHideTip();
+    return;
+  }
+  byId("pfPeriod").value = pfState.period;
+  const a = pfLast = pfCurrent();
+  const [, levelName, levelColor] = pfLevel(a.allTime);
+  if (byId("pfLevels").open) renderProfileLevels();
+  byId("pfTierName").textContent = "Nivel " + levelName;
+  byId("pfLifetime").textContent = compact(a.allTime) + " tokens en total";
+  byId("pfLevel").style.setProperty("--level", levelColor);
+  byId("pfLevel").style.setProperty("--level-bg", levelColor + "1c");
+  byId("pfRangeLabel").textContent = "· " + a.range.label;
+  byId("pfTotal").textContent = compact(a.sum[0]);
+  byId("pfDays").textContent = `${a.active} de ${a.span} días con actividad`;
+  const evo = pfEvolution(a);
+  byId("pfEvolution").innerHTML = evo ? `<span class="${evo.cls}">${esc(evo.text)}</span>` :
+    `${pfDay(a.range.start)} ${a.range.start.slice(0,4)} – ${pfDay(a.range.end)} ${a.range.end.slice(0,4)}`;
+  byId("pfValue").textContent = a.sum[3] && a.sum[3] === a.sum[0] ? "Sin precio" : money(a.sum[2]);
+  byId("pfSaving").innerHTML = a.sum[9] ?
+    `Ahorro por caché${a.sum[13] ? " (parcial)" : ""} · <strong>${money(a.sum[12])}</strong>` : "Sin lecturas de caché";
+  byId("pfValueNote").textContent = a.sum[3] ? `Estimación parcial · ${compact(a.sum[3])} tokens sin tarifa` :
+    "Estimación según las tarifas de API";
+  const roi = pfRoiText(a), r = a.roi, known = r.cost > 0 || r.free.length > 0;
+  byId("pfPlansBtn").hidden = !known;
+  byId("pfConfigure").hidden = known;
+  byId("pfPlanDetail").hidden = !known;
+  byId("pfMultiple").textContent = known ? roi.big : "Sin plan";
+  byId("pfPlanCost").textContent = r.cost > 0 ? `Coste estimado · ${money(r.cost)}` :
+    known ? roi.line : "Indica cuánto pagas al mes";
+  byId("pfPlanDetail").textContent = r.unknown.length ? `Sin incluir ${r.unknown.length === 1 ? r.unknown[0].name : r.unknown.length + " cuentas"} · valor incluido ${costText(r.value, r.unpriced, 1)}` :
+    r.cost ? `Valor de API por cada ${currency === "EUR" ? "euro" : "dólar"} de suscripción${r.unpriced ? " (parcial)" : ""}` : roi.sub;
+  const excluded = r.unknown.length ? "Sin incluir " + r.unknown.map(st => st.name).join(", ") : "";
+  byId("pfPlanDetail").title = excluded;
+  byId("pfMultiple").title = known ? [roi.sub, excluded].filter(Boolean).join(" · ") : "";
+}
+
+function renderProfileUsage() {
+  const a = pfLast;
+  byId("pfKpis").innerHTML = pfKpis(a).slice(1).map(([v, l, c]) =>
+    `<div><span>${esc(l)}</span><b>${esc(v)}</b><small>${esc(c)}</small></div>`).join("");
+  byId("pfFun").textContent = pfFunLine(a);
+  byId("pfClock").innerHTML = pfClockSvg(a);
+  byId("pfHourText").textContent = pfHourLine(a);
+}
+
+function renderProfileRows() {
+  const a = pfLast;
+  const rows = a.activeKeys.filter(k => k >= a.range.start && k <= a.range.end).reverse();
+  byId("pfRows").innerHTML = rows.map(k => {
+    const d = a.days.get(k);
+    return `<tr><td>${esc(shortDate(k))}</td><td>${compact(d.v[0])}</td><td>${integer.format(d.v[1])}</td><td class="money">${costText(d.v[2], d.v[3], d.v[0] - d.v[3])}</td></tr>`;
+  }).join("") ||
+    '<tr><td colspan="4">Sin actividad en este periodo</td></tr>';
+}
+
+function renderProfileActivity() {
+  const a = pfLast;
+  // Tu IA trabajando
+  const measuredIn = [...new Set(a.streams.filter(st => (st.measures || []).length && (a.streamTokens.get(st.name) || 0) > 0)
+    .map(st => PF_SERVICES[st.service].label))];
+  const silent = [...new Set(a.streams.filter(st => !(st.measures || []).length && (a.streamTokens.get(st.name) || 0) > 0)
+    .map(st => PF_SERVICES[st.service].label))];
+  byId("pfWorkNote").textContent = [
+    measuredIn.length ? "Datos de " + measuredIn.join(", ") : "",
+    silent.length ? "Sin registro en " + silent.join(", ") : "",
+  ].filter(Boolean).join(" · ");
+  byId("pfWork").innerHTML = pfWork(a).map(w => `<div class="pf-card"><span class="pf-eyebrow">${icon(w.iconName)}${esc(w.title)}</span>
+    <b class="${w.measured ? "" : "pf-na"}">${esc(w.value)}</b>${w.lines.map(l => `<small>${esc(l)}</small>`).join("")}${w.note ? `<small class="warning">${esc(w.note)}</small>` : ""}</div>`).join("");
+  // Récords
+  const rec = pfRecords(a);
+  const card = (title, iconName, value, lines) => `<div class="pf-card"><span class="pf-eyebrow">${icon(iconName)}${title}</span><b>${esc(value)}</b>${lines.map(l => `<small>${esc(l)}</small>`).join("")}</div>`;
+  const streakPct = rec.streak.record ? Math.min(100, 100 * rec.streak.current / rec.streak.record) : 0;
+  byId("pfRecords").innerHTML =
+    card("Sesión más larga", "clock", rec.session?.value || "—", rec.session?.lines || ["Sin sesiones en este periodo"]) +
+    card("Día pico", "bolt", rec.day?.value || "—", rec.day?.lines || ["Sin actividad en este periodo"]) +
+    `<div class="pf-card"><span class="pf-eyebrow">${icon("flame")}Racha</span><b>${rec.streak.current} ${rec.streak.current === 1 ? "día" : "días"}</b>
+      <div class="pf-progress" role="img" aria-label="Racha actual ${rec.streak.current} de un récord de ${rec.streak.record} días"><div style="width:${streakPct}%;background:${streakPct >= 100 ? "var(--warn)" : a.color}"></div></div>
+      <small>Récord: ${rec.streak.record} ${rec.streak.record === 1 ? "día" : "días"} · en el periodo: ${rec.streak.best}</small><small>${esc(rec.streak.note)}</small></div>` +
+    `<div class="pf-card"><span class="pf-eyebrow">${icon("calendar")}Constancia</span><b>${pfPct(rec.active.pct, 0)}</b>
+      <div class="pf-progress" role="img" aria-label="${rec.active.active} de ${rec.active.span} días activos"><div style="width:${rec.active.pct}%;background:${a.color}"></div></div>
+      <small>${rec.active.active} de ${rec.active.span} días con actividad</small><small>${rec.active.active === rec.active.span ? "Actividad todos los días" : `${rec.active.span - rec.active.active} ${rec.active.span - rec.active.active === 1 ? "día sin uso" : "días sin uso"}`}</small></div>`;
+}
+
+// Los controles de las listas no modifican el orden del resumen ni el de la exportación.
+const pfModelSort = {field: "tokens", ascending: false};
+const pfExpanded = list => byId("pfMore" + list).getAttribute("aria-expanded") === "true";
+function pfListRows(list, rows, limit, noun) {
+  const button = byId("pfMore" + list);
+  button.hidden = rows.length <= limit;
+  const expanded = pfExpanded(list);
+  button.innerHTML = (expanded ? "Mostrar menos" : `Ver los ${integer.format(rows.length)} ${noun}`) + icon("chevron");
+  return expanded ? rows : rows.slice(0, limit);
+}
+for (const list of ["Projects", "Models"]) {
+  byId("pfMore" + list).addEventListener("click", e => {
+    const button = e.currentTarget;
+    button.setAttribute("aria-expanded", String(!pfExpanded(list)));
+    renderView();
+    if (!pfExpanded(list)) button.scrollIntoView({block: "nearest"});
+  });
+}
+byId("pfProjectSort").addEventListener("change", () => renderView());
+document.querySelectorAll("[data-pfsort]").forEach(button => button.addEventListener("click", () => {
+  const field = button.dataset.pfsort;
+  pfModelSort.ascending = field === pfModelSort.field ? !pfModelSort.ascending : ["name", "perOut"].includes(field);
+  pfModelSort.field = field;
+  renderView();
+}));
+
+function renderProfileProjects() {
+  const a = pfLast;
+  // Herramientas y MCP
+  const tools = [...a.act.tools].sort((x, y) => y[1] - x[1]), toolMax = tools[0]?.[1] || 1;
+  const mcp = [...a.act.mcp].sort((x, y) => y[1] - x[1]), mcpMax = mcp[0]?.[1] || 1;
+  const missingTools = pfMissing(a, "tools");
+  byId("pfToolsNote").textContent = a.act.t ? `${integer.format(a.act.t)} llamadas` : "";
+  const bar = (name, n, max, total) => `<div class="pf-model"><div class="top"><b>${esc(name)}</b><span>${integer.format(n)} · ${pfPct(100 * n / Math.max(1, total), 1)}</span></div>
+    <div class="track"><div style="width:${Math.max(1.5, 100 * n / max)}%;background:${a.color}"></div></div></div>`;
+  byId("pfTools").innerHTML = (tools.length ? `<div class="pf-rank">${tools.slice(0, 8).map(([n, c]) => bar(n.replace(/^MCP · (.*)$/, (_, s) => "MCP · " + pfMcpName(s)), c, toolMax, a.act.t)).join("")}</div>` :
+      `<p class="muted">${pfMeasured(a, "tools") ? "Sin llamadas a herramientas en este periodo." : `No disponible en ${missingTools.join(", ")}.`}</p>`) +
+    `<div class="pf-rank"><h3>Servidores MCP más usados</h3>${mcp.length ? mcp.slice(0, 6).map(([n, c]) => bar(pfMcpName(n), c, mcpMax, mcp.reduce((x, y) => x + y[1], 0))).join("") :
+      '<p class="muted">Sin llamadas a MCP en este periodo.</p>'}</div>` +
+    (missingTools.length && tools.length ? `<p class="muted">Sin datos de ${esc(missingTools.join(", "))}.</p>` : "");
+  // Proyectos
+  const priced = a.projects.filter(pr => pr.unpriced < pr.tokens);
+  const costly = priced.length ? priced.reduce((x, y) => y.cost > x.cost ? y : x) : null;
+  const sort = byId("pfProjectSort").value;
+  const byCost = sort === "cost";
+  const projects = [...a.projects];
+  if (sort === "name") projects.sort((x, y) => x.name.localeCompare(y.name, "es", {numeric: true}));
+  if (byCost) projects.sort((x, y) => Number(x.unpriced === x.tokens) - Number(y.unpriced === y.tokens) || y.cost - x.cost);
+  byId("pfProjectSort").disabled = projects.length < 2;
+  const max = byCost ? costly?.cost : a.projects[0]?.tokens;
+  const projectRows = pfListRows("Projects", projects, 6, "proyectos");
+  byId("pfProjectsNote").textContent = integer.format(a.projects.length);
+  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}Mayor valor a precio de API</span><b>${esc(costly.name)}</b>
+      <small><span class="money">${costText(costly.cost, costly.unpriced, costly.tokens - costly.unpriced)}</span> en API · ${compact(costly.tokens)} tokens</small></div>` : "") +
+    `<div class="pf-rank">${projectRows.map(pr => {
+      const price = `<span class="money">${costText(pr.cost, pr.unpriced, pr.tokens - pr.unpriced)}</span>`;
+      const tokens = compact(pr.tokens) + " tokens";
+      const share = max ? 100 * (byCost ? pr.cost : pr.tokens) / max : 0;
+      return `<div class="pf-model"><div class="top"><b>${esc(pr.name)}</b>
+        <span>${byCost ? price + " · " + tokens : tokens + " · " + price}</span></div>
+        <div class="track"><div style="width:${share}%;background:${byCost ? "var(--codex)" : a.color}"></div></div></div>`;
+    }).join("") || '<p class="muted">Sin proyectos en este periodo.</p>'}</div>`;
+}
+
+function renderProfileModels() {
+  const a = pfLast;
+  // Modelos y eficiencia
+  const services = Object.entries(a.services).filter(([, t]) => t > 0).sort((x, y) => y[1] - x[1]);
+  byId("pfSplit").innerHTML = services.length > 1 ? `<div class="pf-split">${services.map(([sv, t]) =>
+    `<div style="flex:${t};background:${PF_SERVICES[sv].color()}" title="${PF_SERVICES[sv].label}: ${compact(t)}"></div>`).join("")}</div>
+    <div class="legend">${services.map(([sv, t]) => `<span>${dot(PF_SERVICES[sv].color())}${PF_SERVICES[sv].label} ${Math.round(100 * t / Math.max(1, a.sum[0]))} %</span>`).join("")}</div>` : "";
+  const tiers = {};
+  for (const m of a.models) if (m.v[0] > 0) tiers[pfTier(m.name)] = (tiers[pfTier(m.name)] || 0) + m.v[0];
+  const tierColors = {"rápidos": "#86b6ff", "equilibrados": "#b3a2ff", "avanzados": "#52d9b3", "sin datos": "#9299b2"};
+  const tierList = ["rápidos", "equilibrados", "avanzados", "sin datos"].filter(t => tiers[t]);
+  const used = a.models.filter(m => m.v[0] > 0).length;
+  byId("pfDiversity").innerHTML = used ? `<div class="pf-diversity"><span><b>${used}</b> ${used === 1 ? "modelo distinto" : "modelos distintos"}</span>
+      ${tierList.map(t => `<span class="tool">${dot(tierColors[t])}${t} ${pfPct(100 * tiers[t] / Math.max(1, a.sum[0]), 1)}</span>`).join("")}</div>
+    <div class="pf-split">${tierList.map(t => `<div style="flex:${tiers[t]};background:${tierColors[t]}" title="${t}"></div>`).join("")}</div>
+    <details class="muted"><summary>Cómo se clasifica cada modelo</summary>
+      <p>Usamos la gama del nombre cuando está disponible. Si falta, usamos el precio por millón de tokens de salida. Los rápidos cuestan menos de 6 $, los equilibrados entre 6 y 20 $ y los avanzados desde 20 $.</p>
+    </details>` : "";
+  const eff = pfEfficiency(a), modelMax = eff.rows[0]?.tokens || 1;
+  const {field, ascending} = pfModelSort;
+  document.querySelectorAll("[data-pfsort]").forEach(button => {
+    const th = button.parentElement;
+    if (button.dataset.pfsort === field) th.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+    else th.removeAttribute("aria-sort");
+  });
+  eff.rows.sort((x, y) => {
+    const left = x[field], right = y[field];
+    // Los precios y porcentajes desconocidos van al final en ambas direcciones.
+    if (left === null || right === null) return Number(left === null) - Number(right === null);
+    const diff = field === "name" ? left.localeCompare(right, "es", {numeric: true}) : left - right;
+    return ascending ? diff : -diff;
+  });
+  byId("pfModels").innerHTML = pfListRows("Models", eff.rows, 10, "modelos").map(r => `<tr>
+    <td>${esc(r.name)}${r === eff.cheapest ? ' <span class="pf-badge">Más barato por token útil</span>' : ""}<small>${esc(pfTierInfo(r.name))}</small><div class="track"><div style="width:${Math.max(1.5, 100 * r.tokens / modelMax)}%;background:${a.color}"></div></div></td>
+    <td>${compact(r.tokens)}<small>${decimal.format(100 * r.tokens / Math.max(1, a.sum[0]))} %</small></td>
+    <td>${compact(r.out)}<small>${pfPct(r.outShare, 1)}</small></td>
+    <td>${r.cache === null ? "—" : pfPct(r.cache, 1)}</td>
+    <td class="money">${costText(r.cost, r.unpriced, r.tokens - r.unpriced)}</td>
+    <td class="money">${r.perOut === null ? "—" : money(r.perOut)}</td></tr>`).join("") ||
+    '<tr><td colspan="6">Sin modelos en este periodo.</td></tr>';
+  // Huella
+  const water = pfWater(a), wh = a.sum[4];
+  byId("pfImpactLabel").textContent = a.range.label;
+  byId("pfImpact").innerHTML = `
+    <div class="impact-card"><div class="label"><span>${icon("bolt")}Electricidad estimada</span></div>
+      <div class="big energy">${formatWh(wh)}</div><div class="equiv">${formatEquivEnergy(wh)}</div></div>
+    <div class="impact-card"><div class="label"><span>${icon("drop")}${waterScope === "direct" ? "Agua (solo refrigeración)" : "Agua total (con red)"}</span></div>
+      <div class="big water">${formatWater(water)}</div><div class="equiv">${formatEquivWater(water)}</div></div>
+    <div class="impact-card"><div class="label"><span>Por millón de tokens</span></div>
+      <div class="big">${a.sum[0] ? formatWh(wh / (a.sum[0] / 1e6)) : "—"}</div><div class="equiv">${a.sum[0] ? formatWater(water / (a.sum[0] / 1e6)) + " de agua por millón" : "Sin tokens en este periodo"}</div></div>`;
+}
+
+// ---- foto, nombre y planes: solo se guardan en este ordenador
+function pfToast(text) {
+  const toast = byId("pfToast");
+  toast.textContent = text;
+  toast.hidden = false;
+  clearTimeout(pfToast.timer);
+  pfToast.timer = setTimeout(() => { toast.hidden = true; }, 4200);
+}
+async function pfStore(patch) {
+  const res = await apiRequest("/api/perfil", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(patch)});
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || "No se pudo guardar el perfil.");
+  pfInfo = await res.json();
+  rendered.delete(renderProfile);
+  renderView();
+}
+function pfLoadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("No se pudo leer la imagen."));
+    img.src = src;
+  });
+}
+async function pfAvatarFrom(file) {
+  if (!file) return;
+  const url = URL.createObjectURL(file);
+  const editing = byId("pfEdit").open;
+  const status = byId("pfPhotoStatus");
+  const controls = byId("pfEditForm").querySelectorAll("button");
+  if (editing) {
+    status.hidden = false;
+    status.textContent = "Guardando foto…";
+    controls.forEach(button => button.disabled = true);
+  }
+  try {
+    const img = await pfLoadImage(url);
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 320;
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    canvas.getContext("2d").drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 320, 320);
+    let quality = .88, out = canvas.toDataURL("image/jpeg", quality);
+    while (out.length > 500000 && quality > .4) out = canvas.toDataURL("image/jpeg", quality -= .15);
+    await pfStore({avatar: out});
+    byId("pfRemovePhoto").hidden = false;
+    if (editing) status.textContent = "Foto guardada en este ordenador.";
+    else pfToast("Foto guardada en este ordenador.");
+  } catch (error) {
+    const message = error.message || "No se pudo usar esa imagen.";
+    if (editing) status.textContent = message;
+    else pfToast(message);
+  } finally {
+    if (editing) controls.forEach(button => button.disabled = false);
+    URL.revokeObjectURL(url);
+  }
+}
+
+// ---- exportar: dibuja la tarjeta en un lienzo (sin librerías) y la guarda en Descargas
+function pfRound(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function pfFilterLabel(a) {
+  const all = data.profile?.streams || [];
+  if (a.streams.length === all.length) return "Todas las herramientas";
+  return Object.keys(PF_SERVICES).map(service => {
+    const chosen = a.streams.filter(st => st.service === service);
+    if (!chosen.length) return null;
+    const label = PF_SERVICES[service].label;
+    return chosen.length === all.filter(st => st.service === service).length ? label :
+      `${label} (${chosen.map(pfAccount).join(", ")})`;
+  }).filter(Boolean).join(" + ");
+}
+async function pfRenderCard() {
+  const a = pfLast;
+  const W = 1200, pad = 56, scale = 2, font = '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+  const win = pfWindow(a), cells = pfCells(a, win);
+  const cell = Math.floor((W - pad * 2 - 40) / win.weeks), H = 2400;
+  const canvas = document.createElement("canvas");
+  canvas.width = W * scale; canvas.height = H * scale;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(scale, scale);
+  const text = (t, x, y, size, color = "#f3f4fa", weight = 400, align = "left") => {
+    ctx.font = `${weight} ${size}px ${font}`; ctx.fillStyle = color; ctx.textAlign = align; ctx.fillText(t, x, y);
+  };
+  const fit = (t, max, size, weight = 400) => {
+    ctx.font = `${weight} ${size}px ${font}`;
+    while (t.length > 3 && ctx.measureText(t).width > max) t = t.slice(0, -2) + "…";
+    return t;
+  };
+  const panel = (x, y, w, h, fill = "#171a23") => {
+    pfRound(ctx, x, y, w, h, 18); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = "#2a2e3b"; ctx.stroke();
+  };
+  const grad = ctx.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, "#151827"); grad.addColorStop(1, "#0b0d14");
+  ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+  // Cabecera
+  const ax = pad + 60, ay = pad + 60;
+  ctx.save(); ctx.beginPath(); ctx.arc(ax, ay, 60, 0, Math.PI * 2); ctx.closePath(); ctx.clip();
+  if (pfInfo.avatar) {
+    try { ctx.drawImage(await pfLoadImage(pfInfo.avatar), ax - 60, ay - 60, 120, 120); } catch { /* sin foto */ }
+  } else {
+    const g = ctx.createLinearGradient(ax - 60, ay - 60, ax + 60, ay + 60);
+    g.addColorStop(0, "#3b2f6b"); g.addColorStop(1, "#1d3a5c"); ctx.fillStyle = g; ctx.fillRect(ax - 60, ay - 60, 120, 120);
+    text((pfInfo.name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase(), ax, ay + 15, 42, "#efeaff", 700, "center");
+  }
+  ctx.restore();
+  text(fit(pfInfo.name || "Mi perfil", 560, 40, 700), ax + 90, ay - 8, 40, "#f3f4fa", 700);
+  if (pfInfo.handle) text("@" + pfInfo.handle, ax + 90, ay + 26, 20, "#969db4");
+  const [, levelName, levelColor] = pfLevel(a.allTime);
+  ctx.font = `650 15px ${font}`;
+  const badge = `Nivel ${levelName} · ${compact(a.allTime)} tokens`, bw = ctx.measureText(badge).width + 26;
+  pfRound(ctx, ax + 90, ay + 40, bw, 28, 14); ctx.fillStyle = levelColor; ctx.fill();
+  text(badge, ax + 90 + bw / 2, ay + 59, 15, "#141127", 650, "center");
+  text("ChosToken", W - pad, pad + 28, 24, "#b3a2ff", 750, "right");
+  text(a.range.label, W - pad, pad + 56, 16, "#b6bbce", 400, "right");
+  text(fit(pfFilterLabel(a), 420, 14), W - pad, pad + 80, 14, "#969db4", 400, "right");
+  // Valor de API y ROI
+  let y = pad + 158;
+  const half = (W - pad * 2 - 20) / 2;
+  panel(pad, y, half, 140, "#1b1830");
+  text("VALOR A PRECIO DE API", pad + 24, y + 34, 13, "#b6bbce", 650);
+  text(money(a.sum[2]), pad + 24, y + 92, 56, "#d4c9ff", 750);
+  text((a.sum[3] > 0 ? "estimación parcial" : "lo que habrías pagado sin suscripción") +
+    (a.sum[9] ? ` · la caché te ahorró ${money(a.sum[12])}` : ""), pad + 24, y + 122, 14, "#969db4");
+  const roi = pfRoiText(a);
+  panel(pad + half + 20, y, half, 140, "#13241f");
+  text("RENDIMIENTO DE TU PLAN", pad + half + 44, y + 34, 13, "#b6bbce", 650);
+  text(roi.big, pad + half + 44, y + 92, 56, "#7ff0cc", 750);
+  ctx.font = `750 56px ${font}`;
+  const roiW = ctx.measureText(roi.big).width;
+  text(fit(roi.line, half - roiW - 60, 16, 560), pad + half + 60 + roiW, y + 76, 16, "#f3f4fa", 560);
+  text(fit(roi.sub, half - roiW - 60, 13), pad + half + 60 + roiW, y + 98, 13, "#969db4");
+  // Cifras
+  y += 164;
+  panel(pad, y, W - pad * 2, 112);
+  const kw = (W - pad * 2) / 5;
+  pfKpis(a).forEach(([v, l, c], i) => {
+    const cx = pad + kw * i + kw / 2;
+    if (i) { ctx.beginPath(); ctx.moveTo(pad + kw * i, y + 20); ctx.lineTo(pad + kw * i, y + 92); ctx.strokeStyle = "#2a2e3b"; ctx.stroke(); }
+    text(v, cx, y + 46, 28, "#f3f4fa", 650, "center");
+    text(l, cx, y + 73, 15, "#b6bbce", 400, "center");
+    text(fit(c, kw - 16, 12), cx, y + 94, 12, "#969db4", 400, "center");
+  });
+  // Récords
+  y += 136;
+  const rec = pfRecords(a), qw = (W - pad * 2 - 3 * 16) / 4;
+  [["SESIÓN MÁS LARGA", rec.session?.value || "—", rec.session?.lines.slice(0, 2) || []],
+    ["DÍA PICO", rec.day?.value || "—", rec.day ? [pfDay(a.maxDay.key), rec.day.lines[1]] : []],
+    ["RACHA", `${rec.streak.current} d`, [`Récord: ${rec.streak.record} días`, rec.streak.current >= rec.streak.record && rec.streak.record ? "¡En su récord!" : `Faltan ${rec.streak.record - rec.streak.current + 1} para batirlo`]],
+    ["CONSTANCIA", pfPct(rec.active.pct, 0), [`${rec.active.active} de ${rec.active.span} días`, ""]]]
+    .forEach(([label, value, lines], i) => {
+      const x = pad + i * (qw + 16);
+      panel(x, y, qw, 118, "#1b1f2b");
+      text(label, x + 18, y + 28, 12, "#969db4", 650);
+      text(value, x + 18, y + 64, 28, "#f3f4fa", 700);
+      lines.forEach((l, j) => l && text(fit(l, qw - 36, 13), x + 18, y + 88 + j * 18, 13, "#b6bbce"));
+    });
+  // Tu IA trabajando
+  y += 162;
+  const work = Object.fromEntries(pfWork(a).map(w => [w.id, w]));
+  const evo = pfEvolution(a);
+  text("Tu IA trabajando", pad, y + 6, 22, "#f3f4fa", 650);
+  if (evo) text(fit(evo.text, 640, 15, 560), W - pad, y + 6, 15, evo.cls === "down" ? "#ffc078" : "#7ff0cc", 560, "right");
+  y += 22;
+  ["agents", "subagents", "hours", "prompts", "power"].forEach((id, i) => {
+    const w = work[id], cw = (W - pad * 2 - 4 * 14) / 5, x = pad + i * (cw + 14);
+    panel(x, y, cw, 96, "#1b1f2b");
+    text(fit(w.title.toUpperCase(), cw - 30, 11, 650), x + 16, y + 26, 11, "#969db4", 650);
+    text(w.value, x + 16, y + 60, 26, w.measured ? "#f3f4fa" : "#6d7389", 700);
+    text(fit(w.lines[0] || "", cw - 30, 12), x + 16, y + 82, 12, "#b6bbce");
+  });
+  y += 120;
+  const topMcp = [...a.act.mcp].sort((x, y2) => y2[1] - x[1])[0];
+  const pricedProjects = a.projects.filter(pr => pr.unpriced < pr.tokens);
+  const costly = pricedProjects.length ? pricedProjects.reduce((x, y2) => y2.cost > x.cost ? y2 : x) : null;
+  const facts = [`${integer.format(a.act.t)} tool calls`, `${integer.format(a.act.files.size)} archivos modificados`,
+    `${integer.format(a.act.c)} compactaciones`, `${integer.format(a.act.l)} límites alcanzados`,
+    topMcp ? `MCP favorito: ${pfMcpName(topMcp[0])}` : "", `${a.projects.length} proyectos`,
+    costly ? `el más caro: ${costly.name} (${money(costly.cost)})` : ""].filter(Boolean).join("  ·  ");
+  text(fit(facts, W - pad * 2, 14), W / 2, y, 14, "#b6bbce", 400, "center");
+  // Mapa de calor
+  y += 44;
+  text("Uso de tokens", pad, y, 22, "#f3f4fa", 650);
+  y += 24;
+  const th = pfThresholds(cells.filter(c => c.inRange).map(c => c.t));
+  const levels = PF_LEVELS.map(t => mix(PF_EMPTY, a.color, t));
+  const gx = pad + 40, size = cell - Math.max(2, Math.round(cell * .16));
+  pfMonthMarks(win).forEach(m => text(m.label, gx + m.col * cell, y + 12, 12, "#969db4"));
+  PF_WEEKDAYS.forEach((w, r) => w && text(w, pad, y + 20 + r * cell + size * .8, 12, "#969db4"));
+  for (const c of cells) {
+    const lv = pfLevelOf(c.t, th);
+    ctx.globalAlpha = c.inRange ? 1 : .28;
+    pfRound(ctx, gx + c.col * cell, y + 20 + c.row * cell, size, size, Math.max(2, size * .26));
+    ctx.fillStyle = lv < 0 ? PF_EMPTY : levels[lv]; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  y += 20 + 7 * cell + 48;
+  // Mezcla de tokens, reloj y modelos
+  const colW = (W - pad * 2 - 40) / 2;
+  text("Mezcla de tokens", pad, y, 22, "#f3f4fa", 650);
+  text("Modelos", pad + colW + 40, y, 22, "#f3f4fa", 650);
+  const parts = pfMixParts(a), partTotal = parts.reduce((s, p) => s + p.value, 0) || 1;
+  let bx = pad;
+  parts.filter(p => p.value > 0).forEach(p => {
+    const w = Math.max(3, colW * p.value / partTotal);
+    pfRound(ctx, bx, y + 20, Math.max(2, w - 2), 14, 4); ctx.fillStyle = p.color; ctx.fill();
+    bx += w;
+  });
+  let ry = y + 34;
+  parts.forEach(p => {
+    ry += 30;
+    ctx.beginPath(); ctx.arc(pad + 6, ry - 5, 5, 0, Math.PI * 2); ctx.fillStyle = p.color; ctx.fill();
+    text(p.label, pad + 20, ry, 15, "#b6bbce");
+    text(`${compact(p.value)} · ${pfPct(100 * p.value / partTotal, 1)}`, pad + colW, ry, 15, "#f3f4fa", 560, "right");
+  });
+  ry += 14;
+  const cache = pfCacheRate(a);
+  [["Cache hit rate", cache === null ? "—" : `${pfPct(cache, 1)} · ${pfCacheTier(cache)}`],
+    ["Modelo favorito", a.models[0]?.name || "—"],
+    ["Hora punta", a.peak === null ? "—" : `${a.peak}:00–${(a.peak + 1) % 24}:00`],
+    ["Sesiones", integer.format(a.sessions)]].forEach(([l, v]) => {
+    ry += 30;
+    text(l, pad, ry, 15, "#b6bbce"); text(v, pad + colW, ry, 15, "#f3f4fa", 560, "right");
+    ctx.fillStyle = "#2a2e3b"; ctx.fillRect(pad, ry + 10, colW, 1);
+  });
+  let my = y + 8;
+  const modelMax = a.models[0]?.v[0] || 1;
+  a.models.slice(0, 6).forEach(m => {
+    my += 44;
+    const mx = pad + colW + 40;
+    text(m.name, mx, my, 16, "#f3f4fa", 560);
+    text(`${compact(m.v[0])} · ${decimal.format(100 * m.v[0] / Math.max(1, a.sum[0]))} %`, mx + colW, my, 14, "#969db4", 400, "right");
+    pfRound(ctx, mx, my + 10, colW, 6, 3); ctx.fillStyle = "#2a2e3b"; ctx.fill();
+    pfRound(ctx, mx, my + 10, Math.max(6, colW * m.v[0] / modelMax), 6, 3); ctx.fillStyle = a.color; ctx.fill();
+  });
+  // Huella
+  y = Math.max(ry, my) + 46;
+  const water = pfWater(a), hw = (W - pad * 2 - 20) / 2;
+  [[`⚡ ${formatWh(a.sum[4])}`, "Electricidad estimada", formatEquivEnergy(a.sum[4]), "#ffc078"],
+    [`💧 ${formatWater(water)}`, waterScope === "direct" ? "Agua (solo refrigeración)" : "Agua total estimada", formatEquivWater(water), "#73aaff"]]
+    .forEach(([v, l, e, c], i) => {
+      const x = pad + i * (hw + 20);
+      pfRound(ctx, x, y, hw, 104, 16); ctx.fillStyle = "#202431"; ctx.fill();
+      text(l, x + 20, y + 30, 14, "#b6bbce");
+      text(v, x + 20, y + 66, 28, c, 650);
+      text(e, x + 20, y + 90, 13, "#969db4");
+    });
+  y += 140;
+  const fun = pfFunLine(a);
+  if (fun) text(fun, W / 2, y, 16, "#b6bbce", 400, "center");
+  y += 46;
+  text(`Generado con ChosToken · ${new Date().toLocaleDateString("es", {day: "numeric", month: "long", year: "numeric"})} · datos locales; valor de API y huella estimados`,
+    W / 2, y, 13, "#6d7389", 400, "center");
+  // Recorta el lienzo a lo que se ha dibujado.
+  const out = document.createElement("canvas");
+  out.width = W * scale; out.height = Math.min(H, y + 34) * scale;
+  out.getContext("2d").drawImage(canvas, 0, 0);
+  return out;
+}
+async function pfExport() {
+  if (!pfLast) return;
+  const button = byId("pfExport");
+  button.disabled = true;
+  try {
+    const canvas = await pfRenderCard();
+    const res = await apiRequest("/api/perfil/exportar", {method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({image: canvas.toDataURL("image/png")})});
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message || "No se pudo guardar la imagen.");
+    const saved = await res.json();
+    pfToast(`Imagen guardada en ${saved.folder}: ${saved.file}`);
+  } catch (error) {
+    pfToast(error.message || "No se pudo exportar el perfil.");
+  } finally {
+    button.disabled = false;
+  }
+}
+async function pfCopy() {
+  if (!pfLast) return;
+  try {
+    const canvas = await pfRenderCard();
+    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({"image/png": blob})]);
+    pfToast("Imagen copiada. Pégala donde quieras.");
+  } catch {
+    pfToast("Este navegador no deja copiar imágenes. Usa Exportar imagen.");
+  }
+}
+
+// ---- edición: nombre, alias y lo que paga cada cuenta
+function pfPlanRows() {
+  const streams = data?.profile?.streams || [];
+  byId("pfPlansEmpty").hidden = streams.length > 0;
+  byId("pfPlans").innerHTML = streams.map((st, i) => {
+    const saved = pfInfo.plans?.[st.name], detected = pfDetectedPlan(st);
+    const catalog = PF_PLANS[st.service] || [];
+    const known = saved && catalog.find(([label]) => label === saved.label);
+    const choice = !saved ? "auto" : saved.label === PF_SKIP ? "skip" : known ? known[0] : "custom";
+    const price = saved?.price ?? detected?.price ?? "";
+    const options = `<option value="auto"${choice === "auto" ? " selected" : ""}>Automático</option>` +
+      catalog.map(([label, usd]) => `<option value="${esc(label)}"${choice === label ? " selected" : ""}>${esc(label)} · ${usd} $</option>`).join("") +
+      `<option value="custom"${choice === "custom" ? " selected" : ""}>Otro precio</option><option value="skip"${choice === "skip" ? " selected" : ""}>${PF_SKIP}</option>`;
+    return `<div class="pf-plan" data-name="${esc(st.name)}" data-service="${st.service}">
+      <span>${dot(PF_SERVICES[st.service].color())}${esc(st.name)}${detected ? `<small>detectado: ${esc(detected.label)}</small>` : ""}</span>
+      <select aria-label="Plan de ${esc(st.name)}" data-plan-select="${i}">${options}</select>
+      <input type="number" min="0" max="10000" step="0.01" inputmode="decimal" aria-label="Precio al mes de ${esc(st.name)}" value="${choice === "skip" ? "" : esc(price)}"${choice === "skip" ? " disabled" : ""}>
+      <select aria-label="Moneda de ${esc(st.name)}"${choice === "skip" ? " disabled" : ""}><option value="USD"${saved?.currency !== "EUR" ? " selected" : ""}>$</option><option value="EUR"${saved?.currency === "EUR" ? " selected" : ""}>€</option></select>
+    </div>`;
+  }).join("");
+}
+function pfReadPlans() {
+  // Conserva ajustes de cuentas que no han llegado en esta lectura.
+  const plans = {...pfInfo.plans};
+  for (const row of byId("pfPlans").querySelectorAll(".pf-plan")) {
+    const [select, currency] = row.querySelectorAll("select");
+    const input = row.querySelector("input");
+    if (select.value === "auto") { delete plans[row.dataset.name]; continue; }
+    if (select.value === "skip") { plans[row.dataset.name] = {label: PF_SKIP, price: 0, currency: "USD"}; continue; }
+    const price = Number(input.value);
+    if (input.value === "" || !Number.isFinite(price) || price < 0 || price > 10000) throw new Error(`Revisa el precio de ${row.dataset.name}.`);
+    plans[row.dataset.name] = {label: select.value === "custom" ? "Plan propio" : select.value, price, currency: currency.value};
+  }
+  return plans;
+}
+function pfOpenEdit(opener, focusPlans = false) {
+  byId("pfNameInput").value = pfInfo.name || "";
+  byId("pfHandleInput").value = pfInfo.handle || "";
+  byId("pfRemovePhoto").hidden = !pfInfo.avatar;
+  byId("pfPhotoStatus").hidden = false;
+  byId("pfPhotoStatus").textContent = "Los cambios de foto se guardan al instante.";
+  byId("pfEditError").hidden = true;
+  pfPlanRows();
+  showChosDialog(byId("pfEdit"), opener);
+  if (focusPlans) byId("pfPlans").querySelector("select")?.focus();
+}
+async function pfSubmitEdit(event) {
+  event.preventDefault();
+  const name = byId("pfNameInput").value.trim(), handle = byId("pfHandleInput").value.trim().replace(/^@/, "");
+  const error = byId("pfEditError");
+  const fail = text => { error.textContent = text; error.hidden = false; };
+  if (name.includes("@") || handle.includes("@")) return fail("No uses correos: elige un nombre o un alias.");
+  if (handle && !/^[\p{L}\p{N}_.-]{1,24}$/u.test(handle)) return fail("El alias admite letras, números, puntos, guiones y guiones bajos.");
+  try {
+    await pfStore({name, handle, plans: pfReadPlans()});
+    const opener = modalOpeners.get(byId("pfEdit"))?.opener;
+    if (opener?.hidden) modalOpeners.set(byId("pfEdit"), {opener: byId(byId("pfConfigure").hidden ? "pfPlansBtn" : "pfConfigure")});
+    byId("pfEdit").close();
+    pfToast("Perfil guardado.");
+  } catch (e) {
+    fail(e.message);
+  }
+}
+
+byId("pfDetailsToggle").addEventListener("click", e => {
+  const expanded = byId("pfSummary").classList.toggle("expanded");
+  e.currentTarget.setAttribute("aria-expanded", String(expanded));
+  e.currentTarget.querySelector("span").textContent = expanded ? "Ocultar detalles" : "Ver detalles";
+});
+const pfTabs = [...document.querySelectorAll(".pf-tabs [role=tab]")];
+function pfSelectTab(tab) {
+  const strip = tab.parentElement;
+  // Con la barra fija, al cambiar de pestaña se muestra el comienzo del panel nuevo.
+  const pinned = strip.getBoundingClientRect().top <= 1 && getComputedStyle(strip).position === "sticky";
+  pfHideTip();
+  for (const button of pfTabs) {
+    const active = button === tab;
+    button.setAttribute("aria-selected", String(active));
+    button.tabIndex = active ? 0 : -1;
+    byId(button.getAttribute("aria-controls")).hidden = !active;
+  }
+  renderView();
+  if (pinned) {
+    const panel = byId(tab.getAttribute("aria-controls"));
+    window.scrollBy(0, panel.getBoundingClientRect().top - strip.offsetHeight - 12);
+  }
+}
+pfTabs.forEach((tab, i) => {
+  tab.addEventListener("click", () => pfSelectTab(tab));
+  tab.addEventListener("keydown", event => {
+    const n = pfTabs.length;
+    const target = {ArrowLeft: (i+n-1)%n, ArrowRight: (i+1)%n, Home: 0, End: n-1}[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    pfTabs[target].focus();
+    pfSelectTab(pfTabs[target]);
+  });
+});
+byId("pfToggleAccounts").addEventListener("click", e => {
+  const panel = byId("pfAccounts");
+  panel.hidden = !panel.hidden;
+  e.currentTarget.setAttribute("aria-expanded", String(!panel.hidden));
+});
+for (const id of ["pfPlansBtn", "pfConfigure"]) {
+  byId(id).addEventListener("click", e => pfOpenEdit(e.currentTarget, true));
+}
+byId("pfAvatar").addEventListener("click", () => byId("pfFile").click());
+byId("pfFile").addEventListener("change", e => { pfAvatarFrom(e.target.files[0]); e.target.value = ""; });
+byId("pfEditBtn").addEventListener("click", e => pfOpenEdit(e.currentTarget));
+byId("pfEditForm").addEventListener("submit", pfSubmitEdit);
+byId("pfCancel").addEventListener("click", () => byId("pfEdit").close());
+byId("pfChangePhoto").addEventListener("click", () => byId("pfFile").click());
+byId("pfRemovePhoto").addEventListener("click", async () => {
+  const status = byId("pfPhotoStatus");
+  status.hidden = false;
+  try {
+    await pfStore({avatar: null});
+    byId("pfRemovePhoto").hidden = true;
+    status.textContent = "Foto eliminada.";
+  } catch (e) { status.textContent = e.message; }
+});
+byId("pfPlans").addEventListener("input", e => {
+  if (e.target.matches("[data-plan-select]")) return;
+  const select = e.target.closest(".pf-plan").querySelector("[data-plan-select]");
+  if (select.value === "auto") select.value = "custom";
+});
+byId("pfPlans").addEventListener("change", e => {
+  const select = e.target.closest("[data-plan-select]");
+  if (!select) return;
+  const row = select.closest(".pf-plan");
+  const [, currency] = row.querySelectorAll("select");
+  const input = row.querySelector("input");
+  const found = (PF_PLANS[row.dataset.service] || []).find(([label]) => label === select.value);
+  input.disabled = currency.disabled = select.value === "skip";
+  if (select.value === "skip") input.value = "";
+  else if (select.value === "auto") {
+    const stream = data.profile.streams.find(st => st.name === row.dataset.name);
+    input.value = stream ? pfDetectedPlan(stream)?.price ?? "" : "";
+    currency.value = "USD";
+  }
+  else if (found) { input.value = found[1]; currency.value = "USD"; }
+  else if (select.value === "custom") input.focus();
+});
+byId("pfExport").addEventListener("click", pfExport);
+byId("pfCopy").hidden = !(window.ClipboardItem && navigator.clipboard?.write);
+byId("pfCopy").addEventListener("click", pfCopy);
+byId("pfServices").addEventListener("click", e => {
+  const chip = e.target.closest("[data-pfsvc]");
+  if (!chip) return;
+  const s = chip.dataset.pfsvc;
+  if (!s) { pfState.services = []; pfState.off = []; }
+  else if (pfState.services.includes(s)) pfState.services = pfState.services.filter(x => x !== s);
+  else pfState.services = [...pfState.services, s];
+  const present = new Set((data.profile?.streams || []).map(st => st.service));
+  if (pfState.services.length >= present.size) pfState.services = [];
+  pfSave();
+  renderView();
+});
+byId("pfAccounts").addEventListener("click", e => {
+  const chip = e.target.closest("[data-pfacc]");
+  if (!chip) return;
+  const name = chip.dataset.pfacc;
+  const service = (data.profile?.streams || []).find(st => st.name === name)?.service;
+  const siblings = (data.profile?.streams || []).filter(st => st.service === service).map(st => st.name);
+  if (pfState.off.includes(name)) pfState.off = pfState.off.filter(x => x !== name);
+  else if (siblings.filter(n => n !== name && !pfState.off.includes(n)).length) pfState.off = [...pfState.off, name];
+  else { pfToast("Mantén al menos una cuenta activa por herramienta."); return; }
+  pfSave();
+  renderView();
+});
+byId("pfPeriod").addEventListener("change", e => { pfStoredLocally = true; pfState.period = e.target.value; pfSave(true); renderView(); });
+document.querySelectorAll("[data-pfmode]").forEach(b => b.addEventListener("click", () => {
+  pfState.mode = b.dataset.pfmode;
+  pfSave();
+  renderView();
+}));
+document.querySelectorAll("[data-pfmix]").forEach(b => b.addEventListener("click", () => {
+  pfState.mix = b.dataset.pfmix;
+  pfSave();
+  renderView();
+}));
+byId("pfPlot").addEventListener("mousemove", pfHover);
+byId("pfPlot").addEventListener("mouseleave", pfHideTip);
+// Una única parada de tabulación incluso con varios años de historial.
+byId("pfPlot").addEventListener("blur", pfHideTip);
+byId("pfPlot").addEventListener("scroll", () => {
+  if (!pfPlotInfo?.selected) pfHideTip();
+});
+byId("pfPlot").addEventListener("keydown", event => {
+  if (!pfPlotInfo || event.altKey || event.ctrlKey || event.metaKey) return;
+  const box = event.currentTarget, info = pfPlotInfo;
+  const arrows = {ArrowLeft:-1, ArrowRight:1, ArrowUp:-7, ArrowDown:7};
+  if (arrows[event.key] === undefined && !["Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  info.targets ??= box.querySelectorAll("[data-k], [data-w]");
+  const last = (info.points || info.targets).length - 1;
+  if (last < 0) return;
+  const index = event.key === "Home" ? 0 : event.key === "End" ? last :
+    Math.max(0, Math.min(last, (info.index ?? last) + arrows[event.key]));
+  const target = info.points ? byId("pfHit") : info.targets[index];
+  const area = box.getBoundingClientRect();
+  let rect = target.getBoundingClientRect();
+  if (rect.left < area.left || rect.right > area.right) {
+    box.scrollLeft += rect.left - area.left - area.width/2;
+    rect = target.getBoundingClientRect();
+  }
+  info.index = index;
+  pfHover({target, clientX: rect.left + rect.width * (info.points ? index / Math.max(1,last) : .5),
+    clientY: rect.top + rect.height/2});
+  if (!info.points) {
+    info.selected = target;
+    target.classList.add("pf-point");
+  }
+});
+byId("pfPlot").addEventListener("click", pfHover);
+document.addEventListener("pointerdown", e => {
+  if (!byId("pfTip").hidden && !byId("pfPlot").contains(e.target)) pfHideTip();
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") pfHideTip(); });
+byId("pfDaily").addEventListener("toggle", () => {
+  if (view === "perfil" && byId("pfDaily").open) renderView();
+});
+let pfResize;
+window.addEventListener("resize", () => {
+  clearTimeout(pfResize);
+  pfResize = setTimeout(() => {
+    rendered.delete(renderProfilePlotView);
+    if (view === "perfil" && pfLast && !byId("pfUsagePanel").hidden) renderView();
+  }, 150);
+});
+function pfLoadInfo() {
+  return apiRequest("/api/perfil", {cache: "no-store"}).then(r => r.ok ? r.json() : null).then(info => {
+    if (!info) return;
+    pfInfo = {plans: {}, ...info};
+    if (view === "perfil") { rendered.delete(renderProfile); renderView(); }
+  }).catch(() => {});
 }
 
 const tools = {
@@ -1652,11 +3710,12 @@ async function readUsage(job, wait) {
   if (!data) byId("loading").hidden = false;
   if (job.force || !data || byId("status").dataset.state === "old") refreshState("updating");
   const deadline = setTimeout(() => job.controller.abort(), REFRESH_DEADLINE_MS);
-  let query = job.force ? "?refresh=1" : wait ? "?wait=1" : "";
+  let query = job.force ? "?refresh=1" : (wait || data) ? "?wait=1" : "";
   try {
     for (;;) {
       const res = await apiRequest("/api/usage" + query, {
         cache: "no-store", signal: job.controller.signal,
+        headers: data ? {"X-ChosToken-Since": data.refreshedAt} : {},
       });
       if (job.paused) return false;
       const updating = res.status === 202 || res.headers.get("X-ChosToken-Updating") === "1";
@@ -1665,7 +3724,7 @@ async function readUsage(job, wait) {
         return false;
       }
       if (!res.ok) throw new Error("No se pudieron leer los datos");
-      if (res.status !== 202) {
+      if (res.status !== 202 && res.status !== 204) {
         const snapshot = await res.json();
         if (job.paused) return false;
         applySnapshot(snapshot);
@@ -1673,7 +3732,8 @@ async function readUsage(job, wait) {
       if (updating) {
         refreshState("updating");
         if (!data) updateText(byId("loading"), "Leyendo tus registros y consultando cuotas.");
-        await new Promise(resolve => setTimeout(resolve, 600));
+        // La primera espera se hace en el motor, que responde en cuanto termina la lectura.
+        if (query) await new Promise(resolve => setTimeout(resolve, 250));
         query = "?wait=1";
         continue;
       }
@@ -1789,14 +3849,18 @@ document.querySelectorAll("dialog").forEach(d => {
     (target || (view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({preventScroll: true});
   });
 });
-let panelOpen = true;
+let panelOpen = true, panelActive = null;
 let pollTimer, clockTimer;
 function setPanelOpen(open) {
   panelOpen = open;
+  const active = open && !document.hidden;
+  // El lanzador y el navegador pueden avisar del mismo cambio de visibilidad.
+  if (active === panelActive) return;
+  panelActive = active;
   clearInterval(pollTimer);
   clearInterval(clockTimer);
   if (!localCapability) return;
-  if (!open || document.hidden) {
+  if (!active) {
     if (currentLoad && !currentLoad.force) {
       currentLoad.paused = true;
       currentLoad.controller.abort();
@@ -1845,8 +3909,13 @@ if (!localCapability) {
       markButtons("water", waterScope);
       redraw = true;
     }
+    if (["7","30","90","365","all"].includes(saved.profilePeriod) && !pfStoredLocally) {
+      pfState.period = saved.profilePeriod;
+      redraw = true;
+    }
     if (redraw) render();
   }).catch(() => {});
+  pfLoadInfo();
 }
 </script>
 </body>

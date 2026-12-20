@@ -64,9 +64,10 @@ macos/AIUsageBar.swift  app de la barra de menús: arranca ai_usage.py y lo mues
 
 ### Formato de un registro de uso
 
-`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None, impacto | None)`
+`(día "YYYY-MM-DD", familia "anthropic|openai|gemini", herramienta, modelo, tokens, carpeta del proyecto, coste_usd | None, impacto | None, actividad?)`
 
-donde `impacto` es `(electricidad_Wh, agua_directa_mL, agua_total_mL)`. Si un registro sintético llega sin el 8.º campo, `usage_summary()` lo estima automáticamente con `impact_of()`.
+donde `impacto` es `(electricidad_Wh, agua_directa_mL, agua_total_mL)` y `actividad` (opcional, `activity_meta()`) es
+`(instante epoch | None, sesión anónima, desglose de 4 | None)`: lo usa `profile_summary()` para la sección Perfil. Si un registro sintético llega sin el 8.º campo, `usage_summary()` lo estima automáticamente con `impact_of()`.
 
 Los lectores guardan además el desglose `(entrada sin caché, salida, caché leída, escritura de caché de 5 min, escritura de 1 h opcional)`,
 que es lo que usa `cost_of()`.
@@ -83,12 +84,45 @@ historial (el panel elige 7/30/90 días o todo); los totales y las tablas son de
 (`currency`, `waterScope`, `period`) se guardan en el motor con `/api/prefs` para seguir mostrándola si cambias de sesión (`offline`) o si falla la
 consulta (`stale`).
 
+### Perfil (`profile` en el JSON)
+
+`profile_summary()` agrupa los registros con 9.º campo por herramienta y cuenta (`streams`, una por nombre de
+herramienta, p. ej. «Claude · Trabajo»). Cada una lleva por día `[tokens, mensajes, coste USD, tokens sin precio, Wh,
+agua directa, agua total, entrada, salida, caché leída, caché escrita, sin desglose]`, los modelos por día
+(`model_display()`, cada uno `[tokens, entrada, salida, caché leída, caché escrita, coste USD, tokens sin precio]`), los
+mensajes y los tokens por hora local (`hours`, `hourTokens`) y las sesiones `[día, inicio, segundos activos, segundos
+totales, tokens, mensajes, modelo principal, ¿subagente?]`, los proyectos por día, los agentes con actividad en cada tramo de
+5 minutos (`agents`, para el récord de agentes a la vez; Antigravity no cuenta porque hereda horas entre pasos), la
+actividad por día (`acts`: prompts, tool calls por herramienta, servidores MCP, hashes de archivos editados,
+compactaciones y episodios de límite) y `measures`, qué registra cada herramienta.
+
+La actividad sale de lectores propios que no tocan los de tokens: `parse_claude_activity` (prompts reales sin
+resultados de herramientas ni avisos, `tool_use`, `mcp__servidor__…`, `Edit/Write/…`, `compact_boundary`,
+`error: rate_limit`; los subagentes son `<sesión>/subagents/agent-*.jsonl`), `parse_codex_activity` (`item_completed`
+de tipo `UserMessage`, `McpToolCall`, `FileChange`, `ContextCompaction`…, `session_meta.source.subagent` y
+`rate_limits` al 100 %, una vez por ventana) y `parse_gemini_activity`. Los eventos se deduplican por id y se dejan en
+`_activity`. Nunca se guarda el texto de un prompt, una orden ni una ruta: los archivos van como hash corto. `profile.modelTiers` da la gama de cada modelo (`model_tiers()`: por su nombre o, si no la indica, por su precio de salida real; sin ninguno de los dos, «sin datos»). `profile.plans` lleva el plan que muestra la tarjeta de límites de cada
+cuenta (Claude Max distingue 5x y 20x por `rateLimitTier`). El tiempo activo no cuenta pausas de más de `ACTIVE_GAP_SECONDS`. Los identificadores de sesión
+nunca salen del motor. El panel filtra por herramienta, cuenta y periodo en el navegador.
+
+El nombre, el alias, la foto y lo que paga cada cuenta al mes (`plans`, para el ROI) se guardan en `DATA/.perfil.json`
+(`GET/POST /api/perfil`, sin correos, foto como data URL validada). El panel calcula el resto (valor de API, ROI, cache
+hit rate, ratio de salida, rachas, constancia, reloj de 24 h, hitos del acumulado, eficiencia por modelo, ahorro de
+caché `cache_saving()`, evolución frente al periodo anterior, proyectos y diversidad de modelos) con los
+datos reales: no usa promedios ni referencias inventadas. `POST /api/perfil/exportar` recibe el PNG que dibuja el panel y lo guarda en Descargas sin sobrescribir.
+
 ### Rendimiento
 
 - `FileCache` solo vuelve a leer un archivo si cambia su tamaño o su fecha. La caché se guarda en disco.
 - `claude_records()` no recalcula nada si no ha cambiado ningún registro.
 - Los límites (red y `agy`) se consultan en paralelo dentro de `collect()`.
 - El servidor responde con la última instantánea y refresca en segundo plano (`SNAPSHOT`).
+- El perfil se calcula por fuente (`profile_part`, memorizada en `_profile_memo` con sus registros y su
+  `_activity`) y se une con `merge_profile_parts`: al usar una herramienta solo se recalcula su parte. El
+  resultado es idéntico a `profile_summary()`, que hace lo mismo con todo junto (la usan los tests).
+- En el panel, `pfCurrent()` memoriza el cálculo del perfil (datos, filtros, periodo, planes y cambio) y
+  `stableKey()` evita volver a serializar el perfil o la foto en cada pintado. El gráfico
+  (`renderProfilePlotView`) y la mezcla (`renderProfileMix`) se pintan por separado al cambiar su botón.
 
 ## Añadir una herramienta nueva
 
@@ -100,7 +134,7 @@ consulta (`stale`).
 
 ## Archivos generados (no editar ni subir)
 
-`.cache/`, `.window-profile/`, `.ai-usage-state.json`, `__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
+`.cache/`, `.window-profile/`, `.ai-usage-state.json`, `.perfil.json`, `__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
 
 La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
@@ -111,4 +145,4 @@ El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas
 listas, quítalo de ellas: la compilación de Mac carga el motor con el Python recortado y falla si falta algo.
 Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Nunca copies la carpeta de trabajo completa
-ni incluyas nombres.json personalizado, datos locales, SDK, dist/ o sesiones en Proyecto.
+ni incluyas nombres.json personalizado, .perfil.json, datos locales, SDK, dist/ o sesiones en Proyecto.

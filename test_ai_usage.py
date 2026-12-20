@@ -325,6 +325,36 @@ class Rendimiento(unittest.TestCase):
             handler.send.assert_called_with(200, b"[]", "application/json")
             refresh.assert_called_with(True)
 
+    def test_instantanea_repetida_sin_cuerpo_y_barra_independiente(self):
+        date = "2026-03-05T12:00:00Z"
+        with patch.object(app, "collect", return_value={"refreshedAt": date, "providers": []}):
+            app.refresh()
+        headers = {"X-ChosToken": "c" * 64, "X-ChosToken-Since": date}
+        for path, expected, body in (
+                ("/api/usage", 204, b""),
+                ("/api/usage?bar=1&wait=1", 200, b"[]")):
+            handler = self.make_request(path, headers)
+            handler.do_GET()
+            handler.send.assert_called_once_with(expected, body, "application/json")
+        for since in ("", "2026-03-05T11:59:59Z"):
+            handler = self.make_request("/api/usage", {**headers, "X-ChosToken-Since": since})
+            handler.do_GET()
+            handler.send.assert_called_once_with(200, app.SNAPSHOT["body"], "application/json")
+        handler = self.make_request("/api/usage", {"X-ChosToken-Since": date})
+        handler.do_GET()
+        self.assertEqual(handler.send.call_args.args[0], 403)
+
+    def test_barra_espera_la_lectura_en_curso_sin_duplicarla(self):
+        handler = self.make_request("/api/usage?bar=1&wait=1", {"X-ChosToken": "c" * 64})
+        gate = Mock()
+        gate.wait.return_value = False
+        app.SNAPSHOT.update(at=app.time.monotonic(), body=b"{}", bar=b"[]")
+        with patch.object(app, "_inflight", gate), patch.object(app, "refresh_in_background") as refresh:
+            handler.do_GET()
+            gate.wait.assert_called_once_with(timeout=3)
+            self.assertEqual(handler.send.call_args.args[0], 202)
+            refresh.assert_not_called()
+
     def test_autorizacion_de_rutas_privadas_precede_trabajo(self):
         with patch.object(app, "refresh_in_background") as refresh, patch.object(app, "start_profile") as profile:
             for path in ("/api/ping?keep=1", "/api/currency", "/api/usage", "/api/usage?bar=1"):
@@ -826,7 +856,7 @@ class Incoherencias(unittest.TestCase):
         with patch.multiple(app, SYSTEM="Darwin", ANTIGRAVITY_DIRS=[], CODEX_DIR=self.root / ".codex",
                             _claude_tiles={"at": 0.0, "key": None, "value": None},
                             _codex_live_cache={"at": 0.0, "value": {}}, _codex_memo=app.LastResult(),
-                            _summary_memo=app.LastResult(), _gemini_paths={}, _gemini_caches={}), \
+                            _summary_memo=app.LastResult(), _gemini_caches={}), \
                 patch.object(app, "keychain_services", return_value=list(keychain)), \
                 patch.object(app.subprocess, "run", side_effect=security), \
                 patch.object(app, "claude_profile_info", return_value={}), \

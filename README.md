@@ -29,6 +29,7 @@ El código actual incluye mejoras locales que aún no forman parte de esa descar
 - **Calcular el valor de tu consumo:** saber cuánto costarían los tokens utilizados a precio de API, tanto en euros como en dólares.
 - **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel.
 - **Comparar proyectos:** descubrir cuáles consumen más tokens y cuáles tendrían un mayor coste de API.
+- **Presumir de perfil:** una tarjeta con tus tokens, rachas, sesión más larga, modelos y huella, filtrable por herramienta, cuenta y periodo, que puedes exportar como imagen.
 - **Estimar electricidad y agua:** consultar estimaciones orientativas, no mediciones, y distinguir refrigeración directa de consumo total de agua.
 
 El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción. Si faltan tarifas, las cifras se marcan como parciales o sin precio conocido.

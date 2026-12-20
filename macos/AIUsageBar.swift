@@ -9,6 +9,7 @@
 
 import Cocoa
 import ServiceManagement
+import UniformTypeIdentifiers
 import WebKit
 
 private final class LocalRequestDelegate: NSObject, URLSessionTaskDelegate {
@@ -301,7 +302,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let base = baseURL, let capability = base.fragment, !updatingTitle else { return }
         let requested = manual
         manual = false
-        let path = "api/usage?bar=1" + (requested ? "&refresh=1" : "")
+        let path = "api/usage?bar=1&wait=1" + (requested ? "&refresh=1" : "")
         var request = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 6)
         request.setValue(capability, forHTTPHeaderField: "X-ChosToken")
         updatingTitle = true
@@ -335,7 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 if self.manual {
                     self.updateTitle()
                 } else if pending {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
                         if self.baseURL == base { self.updateTitle() }
                     }
                 } else {
@@ -403,6 +404,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             let size = NSSize(width: min(1180, frame.width - 30), height: min(780, frame.height - 44))
             let view = WKWebView(frame: NSRect(origin: .zero, size: size))
             view.navigationDelegate = self
+            view.uiDelegate = self
             view.setValue(false, forKey: "drawsBackground")
             let controller = NSViewController()
             controller.view = view
@@ -479,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             w.isReleasedWhenClosed = false
             let view = WKWebView(frame: w.contentLayoutRect)
             view.navigationDelegate = self
+            view.uiDelegate = self
             view.autoresizingMask = [.width, .height]
             view.load(URLRequest(url: base))
             w.contentView = view
@@ -534,6 +537,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             return
         }
         decisionHandler(.allow)
+    }
+}
+
+// El panel solo abre selectores de imágenes (la foto del perfil, que se guarda en local).
+extension AppDelegate: WKUIDelegate {
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.allowedContentTypes = [.jpeg, .png, .webP, .heic]
+        panel.message = "Elige una foto para tu perfil"
+        NSApp.activate(ignoringOtherApps: true)
+        panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
     }
 }
 

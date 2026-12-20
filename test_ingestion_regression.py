@@ -101,13 +101,62 @@ class IngestionRegression(unittest.TestCase):
             {"id": "bad", "timestamp": "2026-01-03T11:00:00Z", "tokens": {"input": {"valor": 8}}},
         ]}), encoding="utf-8")
         cache = app.FileCache(app.parse_gemini_file)
-        with patch.multiple(app, gemini_files=cache, _gemini_memo=app.LastResult(), _gemini_paths={}), \
+        with patch.multiple(app, gemini_files=cache, _gemini_memo=app.LastResult()), \
                 patch.object(app, "gemini_profiles", return_value=[(root, "Gemini CLI")]):
             first = app.gemini_cli_records()
             marker.write_text("carpetaDosDistinta", encoding="utf-8")
             second = app.gemini_cli_records()
         self.assertEqual([(r[4], r[5]) for r in first], [(5, "carpetaUno")])
         self.assertEqual([(r[4], r[5]) for r in second], [(5, "carpetaDosDistinta")])
+
+    def test_gemini_detecta_altas_bajas_y_reutiliza_el_proyecto(self):
+        root = self.directory / ".gemini"
+        project = root / "tmp" / "proyecto"
+        chats = project / "chats"
+        chats.mkdir(parents=True)
+        marker = project / ".project_root"
+        marker.write_text("demo", encoding="utf-8")
+        for i in range(5):
+            (chats / f"session-{i}.json").write_text('{"messages":[]}', encoding="utf-8")
+        (chats / "session-5.json.bak").touch()
+        (chats / "otra.json").touch()
+        with patch.object(app.os, "lstat", wraps=os.lstat) as probe:
+            files = list(app.gemini_session_files(root, "Gemini CLI"))
+        self.assertEqual(len(files), 5)
+        self.assertEqual(sum(Path(c.args[0]) == marker for c in probe.call_args_list), 1)
+        self.assertTrue(all(stamp == app.file_stamp(marker) for _, _, _, stamp in files))
+        with patch.object(app, "gemini_profiles", return_value=[(root, "Gemini CLI")]), \
+                patch.multiple(app, _gemini_memo=app.LastResult(), _activity={},
+                               gemini_files=app.FileCache(app.parse_gemini_file),
+                               gemini_activity_files=app.FileCache(app.parse_gemini_activity)):
+            self.assertEqual(app.gemini_cli_records(), [])
+            new = chats / "session-nueva.jsonl"
+            new.write_text(json.dumps({"type": "gemini", "id": "nueva", "timestamp": "2026-01-03T11:00:00Z",
+                                       "tokens": {"input": 42}}), encoding="utf-8")
+            self.assertEqual([r[4] for r in app.gemini_cli_records()], [42])
+            new.unlink()
+            self.assertEqual(app.gemini_cli_records(), [])
+
+    def test_base_con_diario_y_referencias_excluidas(self):
+        folder = self.directory / "conversations"
+        folder.mkdir()
+        db = folder / "uno.db"
+        db.touch()
+        wal = folder / "uno.db-wal"
+        wal.write_bytes(b"diario")
+        self.assertEqual(list(app.conversation_files(self.directory)), [(str(db), app.file_stamp(db))])
+        target = self.directory / "otro"
+        target.mkdir()
+        (target / "session-1.json").touch()
+        project = self.directory / "tmp" / "proyecto"
+        project.mkdir(parents=True)
+        try:
+            (project / "chats").symlink_to(target, target_is_directory=True)
+            (folder / "uno.db-shm").symlink_to(wal)
+        except OSError:
+            self.skipTest("La cuenta no puede crear enlaces simbólicos.")
+        self.assertEqual(list(app.conversation_files(self.directory)), [])
+        self.assertEqual(list(app.gemini_session_files(self.directory, "Gemini CLI")), [])
 
     def test_antigravity_separa_proveedores_y_periodos_inciertos(self):
         today = dt.date.today().isoformat()
