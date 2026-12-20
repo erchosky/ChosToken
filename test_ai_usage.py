@@ -208,6 +208,25 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(len(summary["spend"]["days"]), 50)
         self.assertEqual(len(set(p["name"] for p in summary["projects"])), 2)
 
+    def test_proyectos_por_herramienta_incluyen_los_que_quedan_fuera_del_top_general(self):
+        day = dt.date.today().isoformat()
+        registros = [(day, "anthropic", "Claude · Trabajo", "m", 100, str(self.root / f"claude-{i}"), 0)
+                     for i in range(13)]
+        shared = str(self.root / "compartido")
+        registros.extend([
+            (day, "openai", "Codex · Personal", "m", 30, shared, 0),
+            (day, "gemini", "Antigravity", "m", 20, shared, 0),
+            (day, "openai", "Codex", "m", 10, str(self.root / "codex"), 0),
+        ])
+
+        summary = app.usage_summary([registros])
+        filtered = summary["projectsByTool"]
+        self.assertEqual(summary["projects"], filtered["claude"])
+        self.assertEqual(len(filtered["claude"]), 12)
+        self.assertEqual([p["name"] for p in filtered["codex"]], ["compartido", "codex"])
+        self.assertEqual(filtered["antigravity"], [filtered["codex"][0]])
+        self.assertEqual(filtered["codex"][0]["tokens"], 50)
+
     def test_estado_ilegible(self):
         app.STATE_FILE.write_bytes(b"{")
         with patch.object(app.sys, "stderr"):

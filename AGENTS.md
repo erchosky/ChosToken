@@ -21,8 +21,8 @@ Este archivo es para quien programa.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
-   LiteLLM, al cambio de open.er-api.com y, solo cuando se pulsa en el panel, a la última release de
-   GitHub (`api.github.com` y las descargas de `github.com` / `*.githubusercontent.com`, ver Actualizaciones).
+   LiteLLM, al cambio de open.er-api.com y a la última release de GitHub (`api.github.com`, ver Actualizaciones).
+   La descarga de una actualización se inicia al elegirla en el panel (`github.com` / `*.githubusercontent.com`).
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
 6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
@@ -114,8 +114,11 @@ datos reales: no usa promedios ni referencias inventadas. `POST /api/perfil/expo
 
 ### Actualizaciones
 
-El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "descargar"}` y consulta el estado con
-`GET /api/actualizacion`. `check_update()` lee `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
+Al abrir el panel y cada 30 minutos mientras está visible, el panel comprueba si hay una release nueva y muestra
+un diálogo cuando la encuentra. También puede comprobarse desde «Buscar actualizaciones». El panel pide
+`POST /api/actualizacion` con `{"action": "buscar" | "descargar"}` y consulta el estado con
+`GET /api/actualizacion`. La descarga y el reinicio requieren acciones del usuario. `check_update()` lee
+`releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
 archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows.zip`). `is_newer_release()` compara la
 etiqueta `v<versión>-<commit>` con `build-info.json`. `download_update()` descarga (redirecciones solo HTTPS a GitHub),
 comprueba tamaño y SHA-256, extrae solo la carpeta de la app (`update_prefix`, sin enlaces, rutas raras ni restos del

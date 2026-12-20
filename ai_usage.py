@@ -31,7 +31,7 @@ import datetime as dt
 import glob
 import io
 from functools import lru_cache
-from itertools import chain
+from itertools import chain, islice
 import json
 import math
 import mmap
@@ -3818,6 +3818,21 @@ def usage_summary(sources):
     for entry in chain(models.values(), tools.values(), projects.values(), day_costs.values(),
                        (cost_total,)):
         finalize_cost(entry)
+
+    def project_row(project):
+        return dict(
+            {key: value for key, value in project.items() if key != "path"},
+            tools=sorted(({"tool": tool, "tokens": tokens} for tool, tokens in project["tools"].items()),
+                         key=lambda item: -item["tokens"]),
+            models=sorted(project["models"], key=project["models"].get, reverse=True)[:3],
+        )
+
+    ranked_projects = sorted(projects.values(), key=lambda p: -p["tokens"])
+    projects_by_tool = {}
+    for service in ("claude", "codex", "antigravity"):
+        matching = (p for p in ranked_projects if any(service_of(tool) == service for tool in p["tools"]))
+        projects_by_tool[service] = [project_row(p) for p in islice(matching, 12)]
+
     return {
         "spend": {
             "providers": [{"provider": f, "label": LABELS.get(f, f.title()), "tokens": t}
@@ -3847,10 +3862,8 @@ def usage_summary(sources):
             "reference": IMPACT_REFERENCE,
         },
         "streak": streak,
-        "projects": [dict({k: v for k, v in p.items() if k != "path"}, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
-                                          key=lambda x: -x["tokens"]),
-                          models=[m for m, _ in sorted(p["models"].items(), key=lambda kv: -kv[1])[:3]])
-                     for p in sorted(projects.values(), key=lambda p: -p["tokens"])[:12]],
+        "projects": [project_row(p) for p in ranked_projects[:12]],
+        "projectsByTool": projects_by_tool,
     }
 
 
