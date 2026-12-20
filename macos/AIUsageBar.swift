@@ -10,6 +10,7 @@
 import Cocoa
 import ServiceManagement
 import UniformTypeIdentifiers
+import UserNotifications
 import WebKit
 
 private final class LocalRequestDelegate: NSObject, URLSessionTaskDelegate {
@@ -38,6 +39,12 @@ private final class PanelWebView: WKWebView {
         lastMouseDown = event
         super.mouseDown(with: event)
     }
+}
+
+private struct PendingAlert {
+    let id: String
+    let title: String
+    let body: String
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
@@ -71,6 +78,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var retryWork: DispatchWorkItem?
     private var engineOutput: FileHandle?
     private var engineProblem: String?
+    private var seenAlertIds = Set<String>()
+    private var notificationsAuthRequested = false
+    private var notificationsAuthorized: Bool?
+    private var pendingAlerts: [PendingAlert] = []
     private lazy var localSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.connectionProxyDictionary = [
@@ -128,6 +139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         popover.behavior = .transient
         popover.animates = true
         popover.delegate = self
+
+        if let center = notificationCenter() {
+            center.delegate = self
+        }
 
         wantWindow = !UserDefaults.standard.bool(forKey: "vistaInicial")
         startServer()
@@ -328,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         guard let base = baseURL, let capability = base.fragment, !updatingTitle else { return }
         let requested = manual
         manual = false
-        let path = "api/usage?bar=1&wait=1" + (requested ? "&refresh=1" : "")
+        let path = "api/usage?compact=1&wait=1" + (requested ? "&refresh=1" : "")
         var request = URLRequest(url: URL(string: path, relativeTo: base)!, timeoutInterval: 6)
         request.setValue(capability, forHTTPHeaderField: "X-ChosToken")
         updatingTitle = true
@@ -353,9 +368,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 }
                 self.pollFailures = 0
                 let pending = response.statusCode == 202 || response.value(forHTTPHeaderField: "X-ChosToken-Updating") == "1"
-                if let data, let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                    self.retries = 0
-                    self.displayLimits(rows)
+                if let data, let json = try? JSONSerialization.jsonObject(with: data) {
+                    if let payload = json as? [String: Any], let rows = payload["bar"] as? [[String: Any]] {
+                        self.retries = 0
+                        self.displayLimits(rows)
+                        self.handleAlerts(from: payload)
+                    } else if let rows = json as? [[String: Any]] {
+                        self.retries = 0
+                        self.displayLimits(rows)
+                    } else if !pending {
+                        self.showProblem("No se pudieron leer los límites")
+                    }
                 } else if !pending {
                     self.showProblem("No se pudieron leer los límites")
                 }
@@ -400,6 +423,102 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         ])
         if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
         button.toolTip = "Lo más ajustado: \(name)\n\n" + lines.joined(separator: "\n")
+    }
+
+    // MARK: - Notificaciones
+
+    /// Solo toca UNUserNotificationCenter dentro de un paquete .app válido; fuera de él macOS lanza una excepción.
+    private func notificationCenter() -> UNUserNotificationCenter? {
+        guard Bundle.main.bundleIdentifier != nil,
+              Bundle.main.bundleURL.pathExtension == "app" else {
+            return nil
+        }
+        return UNUserNotificationCenter.current()
+    }
+
+    private func resolvedAlertLanguage(_ lang: String?) -> String {
+        switch lang?.lowercased() {
+        case "es": return "es"
+        case "en": return "en"
+        default:
+            let preferred = Locale.preferredLanguages.first?.lowercased() ?? "es"
+            return preferred.hasPrefix("es") ? "es" : "en"
+        }
+    }
+
+    private func localizedAlertText(_ value: Any?, lang: String) -> String? {
+        if let direct = (value as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) {
+            return direct.isEmpty ? nil : direct
+        }
+        guard let dict = value as? [String: Any] else { return nil }
+        let fallback = lang == "es" ? "en" : "es"
+        if let primary = (dict[lang] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !primary.isEmpty {
+            return primary
+        }
+        if let secondary = (dict[fallback] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !secondary.isEmpty {
+            return secondary
+        }
+        return nil
+    }
+
+    private func handleAlerts(from payload: [String: Any]) {
+        let enabled = (payload["notifyEnabled"] as? Bool) ?? true
+        guard enabled,
+              let alerts = payload["alerts"] as? [[String: Any]],
+              !alerts.isEmpty,
+              let center = notificationCenter() else {
+            return
+        }
+        let lang = resolvedAlertLanguage(payload["lang"] as? String)
+        var fresh: [PendingAlert] = []
+        for alert in alerts {
+            guard let id = alert["id"] as? String, !id.isEmpty, !seenAlertIds.contains(id) else {
+                continue
+            }
+            seenAlertIds.insert(id)
+            let title = localizedAlertText(alert["title"], lang: lang) ?? "ChosToken"
+            let body = localizedAlertText(alert["body"], lang: lang) ?? ""
+            if body.isEmpty && title == "ChosToken" { continue }
+            fresh.append(PendingAlert(id: id, title: title, body: body))
+        }
+        if seenAlertIds.count > 500 {
+            let currentIds = Set(alerts.compactMap { $0["id"] as? String })
+            seenAlertIds.formIntersection(currentIds)
+        }
+        guard !fresh.isEmpty else { return }
+
+        if notificationsAuthorized == true {
+            for alert in fresh { deliverNotification(alert, center: center) }
+            return
+        }
+        if notificationsAuthorized == false {
+            return
+        }
+        pendingAlerts.append(contentsOf: fresh)
+        guard !notificationsAuthRequested else { return }
+        notificationsAuthRequested = true
+        center.delegate = self
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.notificationsAuthorized = granted
+                let queued = self.pendingAlerts
+                self.pendingAlerts.removeAll()
+                guard granted, let center = self.notificationCenter() else { return }
+                for alert in queued {
+                    self.deliverNotification(alert, center: center)
+                }
+            }
+        }
+    }
+
+    private func deliverNotification(_ alert: PendingAlert, center: UNUserNotificationCenter) {
+        let content = UNMutableNotificationContent()
+        content.title = alert.title
+        content.body = alert.body
+        content.sound = .default
+        let request = UNNotificationRequest(identifier: "chostoken.alert.\(alert.id)", content: content, trigger: nil)
+        center.add(request) { _ in }
     }
 
     // MARK: - Clics
@@ -766,6 +885,26 @@ extension AppDelegate: WKUIDelegate {
         panel.message = "Elige una foto para tu perfil"
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
+    }
+}
+
+// Notificaciones nativas: muestra el aviso aunque la app esté activa y abre la ventana al pulsarlo.
+extension AppDelegate: UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            DispatchQueue.main.async { [weak self] in
+                self?.openWindow()
+            }
+        }
+        completionHandler()
     }
 }
 
