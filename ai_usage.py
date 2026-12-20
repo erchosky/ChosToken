@@ -67,7 +67,7 @@ ANTIGRAVITY_DIRS = [GEMINI_DIR / name for name in
                     ("antigravity", "antigravity-ide", "antigravity-insiders", "antigravity-cli")]
 DAYS = 30
 SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
-VERSION = "1.0"  # única fuente de la versión: la usan las peticiones y distribuir.py
+VERSION = "1.1"  # única fuente de la versión: la usan las peticiones y distribuir.py
 USER_AGENT = f"ChosToken/{VERSION}"
 
 

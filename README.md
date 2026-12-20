@@ -6,7 +6,7 @@ Creé ChosToken porque utilizo varias herramientas de inteligencia artificial pa
 
 La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos tokens he gastado, cuándo se reinician los límites y en qué proyectos estoy consumiendo más. También quería hacerme una idea de cuánto dinero equivaldría todo ese consumo si utilizara las API.
 
-[**Descargar la versión publicada ChosToken 1.0 para Mac y Windows**](../../releases/latest)
+[**Descargar la versión publicada ChosToken 1.1 para Mac y Windows**](../../releases/latest)
 
 El código actual incluye mejoras locales que aún no forman parte de esa descarga. Las notas siguientes describen el código de esta revisión.
 
@@ -48,7 +48,7 @@ Antigravity y la aplicación de Gemini para Mac se detectan automáticamente cua
 
 ## Descarga e instalación
 
-Descarga [ChosToken-1.0.zip](../../releases/latest) y descomprime el archivo completo. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
+Descarga [la última versión](../../releases/latest) (`ChosToken-1.1-macOS.zip`, `ChosToken-1.1-Windows.zip` o el completo) y descomprime el archivo entero. Desde la 1.1, la app se actualiza sola: al final del panel, pulsa **Buscar actualizaciones**. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
 
 ### macOS
 
