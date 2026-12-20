@@ -1554,8 +1554,7 @@ _profile_info: dict = {}
 def claude_profile_info(token: str) -> dict:
     """Email y tipo de plan de una sesión (solo lectura)."""
     request = urllib.request.Request(
-        CLAUDE_OAUTH[0], CODEX_OAUTH[0],
-    "https://api.anthropic.com/api/oauth/profile",
+        "https://api.anthropic.com/api/oauth/profile",
         headers={"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20",
                  "User-Agent": USER_AGENT, "Accept": "application/json"})
     try:
@@ -1708,7 +1707,15 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
         if email:
             ACCOUNT_NAMES[account] = email
         name = "Claude · " + profile_name(profile, email, account)
-        is_free = info["orgType"] == "claude_free" if info.get("orgType") else claude_account_reference(account) in free
+        # Sin respuesta del perfil, el plan de la propia sesión manda sobre la marca guardada:
+        # una cuenta que pasa de gratis a Pro no debe quedarse en «Plan gratis».
+        session_plan = str(session.get("plan") or "").lower()
+        if info.get("orgType"):
+            is_free = info["orgType"] == "claude_free"
+        elif session_plan:
+            is_free = session_plan == "free"
+        else:
+            is_free = claude_account_reference(account) in free
         if is_free:
             return account, True, {"name": name, "key": tile_key("claude", account), "status": "paused",
                                    "windows": [], "plan": "Free",
