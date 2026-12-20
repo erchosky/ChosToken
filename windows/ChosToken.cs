@@ -44,6 +44,7 @@ sealed class ChosToken : Form
     readonly Button openBrowser = new Button { Dock = DockStyle.Bottom, Height = 42, Text = Idioma.T("Abrir en el navegador", "Open in browser"), Visible = false };
     readonly IntPtr jobHandle;
     readonly string buildLabel;
+    readonly HashSet<string> seenAlertIds = new HashSet<string>(StringComparer.Ordinal);
     static readonly Color HeaderColor = Color.FromArgb(19, 21, 29);  // cabecera del panel (#13151d)
     static readonly Color PanelColor = Color.FromArgb(13, 15, 21);   // fondo del panel (#0d0f15)
     Panel nativeBar;  // barra mínima propia mientras el panel aún no tiene controles de ventana
@@ -127,6 +128,7 @@ sealed class ChosToken : Form
         tray.Text = "ChosToken";
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) OpenPanel(); };
+        tray.BalloonTipClicked += (s, e) => OpenPanel();
         tray.Visible = true;
         Shown += (s, e) => StartEngine();
         timer.Tick += (s, e) => RefreshUsage(false);
@@ -673,7 +675,7 @@ sealed class ChosToken : Form
         var url = address;
         var child = engine;
         try {
-            var path = "api/usage?bar=1&wait=1" + (pending ? "&refresh=1" : "");
+            var path = "api/usage?compact=1&wait=1" + (pending ? "&refresh=1" : "");
             pending = false;
             using (var request = new HttpRequestMessage(HttpMethod.Get, new Uri(url, path))) {
                 request.Headers.Add("X-ChosToken", url.Fragment.Substring(1));
@@ -682,7 +684,17 @@ sealed class ChosToken : Form
                     reply.EnsureSuccessStatusCode();
                     bool loading = reply.StatusCode == System.Net.HttpStatusCode.Accepted;
                     if (!loading) {
-                        var rows = new JavaScriptSerializer().Deserialize<Quota[]>(await reply.Content.ReadAsStringAsync());
+                        var payloadText = await reply.Content.ReadAsStringAsync();
+                        var serializer = new JavaScriptSerializer();
+                        Quota[] rows = null;
+                        CompactUsage compact = null;
+                        var trimmed = payloadText == null ? "" : payloadText.TrimStart();
+                        if (trimmed.StartsWith("[", StringComparison.Ordinal)) {
+                            rows = serializer.Deserialize<Quota[]>(payloadText);
+                        } else if (trimmed.Length > 0) {
+                            compact = serializer.Deserialize<CompactUsage>(payloadText);
+                            rows = compact != null ? compact.bar : null;
+                        }
                         Quota lowest = null;
                         if (rows != null) {
                             foreach (var row in rows)
@@ -692,6 +704,7 @@ sealed class ChosToken : Form
                             lowest.remaining.ToString("0.#") + Idioma.T("% disponible · ", "% left · ") + lowest.name);
                         string label = text.Substring(0, Math.Min(63, text.Length));
                         if (tray.Text != label) tray.Text = label;
+                        if (compact != null) ShowProactiveAlerts(compact);
                     }
                     failures = 0;
                     pollFailures = 0;
@@ -716,12 +729,90 @@ sealed class ChosToken : Form
         }
     }
 
+    static string ResolveAlertLanguage(string lang)
+    {
+        if (string.Equals(lang, "es", StringComparison.OrdinalIgnoreCase)) return "es";
+        if (string.Equals(lang, "en", StringComparison.OrdinalIgnoreCase)) return "en";
+        return Idioma.Spanish ? "es" : "en";
+    }
+
+    static string LocalizedAlertText(object value, string lang)
+    {
+        var direct = value as string;
+        if (!string.IsNullOrEmpty(direct)) return direct;
+        var map = value as IDictionary<string, object>;
+        if (map == null) return null;
+        string fallback = lang == "es" ? "en" : "es";
+        object chosen;
+        if (map.TryGetValue(lang, out chosen)) {
+            var text = chosen as string;
+            if (!string.IsNullOrEmpty(text)) return text;
+        }
+        if (map.TryGetValue(fallback, out chosen)) {
+            var text = chosen as string;
+            if (!string.IsNullOrEmpty(text)) return text;
+        }
+        return null;
+    }
+
+    void ShowProactiveAlerts(CompactUsage compact)
+    {
+        if (exiting || IsDisposed) return;
+        if (compact.notifyEnabled == false || compact.alerts == null || compact.alerts.Length == 0) return;
+        string lang = ResolveAlertLanguage(compact.lang);
+        foreach (var alert in compact.alerts) {
+            if (alert == null || string.IsNullOrEmpty(alert.id) || !seenAlertIds.Add(alert.id)) continue;
+            string title = LocalizedAlertText(alert.title, lang);
+            string body = LocalizedAlertText(alert.body, lang);
+            if (string.IsNullOrWhiteSpace(title)) title = "ChosToken";
+            if (string.IsNullOrWhiteSpace(body)) {
+                if (title == "ChosToken") continue;
+                body = title;
+            }
+            ToolTipIcon icon = string.Equals(alert.type, "low", StringComparison.OrdinalIgnoreCase)
+                ? ToolTipIcon.Warning : ToolTipIcon.Info;
+            try {
+                tray.ShowBalloonTip(7000, title, body, icon);
+            } catch (Exception ex) {
+                LogErrorLine("Error al mostrar aviso en la bandeja: " + ex.GetType().Name);
+            }
+        }
+        if (seenAlertIds.Count > 500) {
+            var currentIds = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var alert in compact.alerts)
+                if (alert != null && !string.IsNullOrEmpty(alert.id)) currentIds.Add(alert.id);
+            seenAlertIds.IntersectWith(currentIds);
+        }
+    }
+
     public sealed class Quota
     {
         public string name { get; set; }
         public bool offline { get; set; }
         public bool stale { get; set; }
         public double remaining { get; set; }
+    }
+
+    public sealed class CompactUsage
+    {
+        public Quota[] bar { get; set; }
+        public bool? notifyEnabled { get; set; }
+        public string lang { get; set; }
+        public AlertItem[] alerts { get; set; }
+    }
+
+    public sealed class AlertItem
+    {
+        public string id { get; set; }
+        public string type { get; set; }
+        public string tileKey { get; set; }
+        public string provider { get; set; }
+        public string windowLabel { get; set; }
+        public double? remainingPercent { get; set; }
+        public double? exhaustsInMinutes { get; set; }
+        public object title { get; set; }
+        public object body { get; set; }
+        public long createdAt { get; set; }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
