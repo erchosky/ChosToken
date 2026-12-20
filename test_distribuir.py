@@ -132,5 +132,70 @@ class Distribucion(unittest.TestCase):
             pack.validate_archive(target, {"ChosToken/prueba.txt": digest}, manifest)
 
 
+class Instalador(unittest.TestCase):
+    """El instalador de Windows con un ISCC simulado: no hace falta Inno Setup para probarlo."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.app = self.root / "app"
+        self.app.mkdir()
+        (self.app / "ChosToken.exe").write_bytes(b"app")
+        self.output = self.root / "salida"
+
+    def fake_iscc(self, *args, **kwargs):
+        self.calls.append(args)
+        out = next(a for a in args if a.startswith("/DOutputDir="))[len("/DOutputDir="):]
+        (Path(out) / f"ChosToken-{pack.VERSION}-Setup.exe").write_bytes(b"instalador")
+
+    def build(self, environ=None):
+        self.calls = []
+        compiler = self.root / "ISCC.exe"
+        environ = {"CHOSTOKEN_SIGNTOOL": "", **(environ or {})}
+        with patch.object(pack, "inno_compiler", return_value=compiler), \
+                patch.object(pack, "run", side_effect=self.fake_iscc), \
+                patch.dict(pack.os.environ, environ):
+            return pack.windows_setup(self.app, self.root, self.output)
+
+    def test_sin_inno_setup_no_falla_ni_crea_instalador(self):
+        with patch.object(pack, "inno_compiler", return_value=None), patch.object(pack, "run") as run:
+            self.assertIsNone(pack.windows_setup(self.app, self.root, self.output))
+            run.assert_not_called()
+
+    def test_pasa_version_carpeta_e_icono_y_devuelve_el_setup(self):
+        setup = self.build()
+        self.assertEqual(setup, self.output / f"ChosToken-{pack.VERSION}-Setup.exe")
+        args = self.calls[0]
+        self.assertIn(f"/DAppVersion={pack.VERSION}", args)
+        self.assertIn(f"/DSourceDir={self.app}", args)
+        self.assertIn(f"/DIconFile={self.root / 'app.ico'}", args)
+        self.assertTrue(args[-1].endswith("instalador.iss"))
+        self.assertFalse(any(a.startswith("/DSignTool") for a in args))
+
+    def test_firma_solo_si_se_indica_la_herramienta(self):
+        self.build({"CHOSTOKEN_SIGNTOOL": "signtool sign /a $f"})
+        self.assertIn("/DSignTool=chostoken", self.calls[0])
+        self.assertIn("/Schostoken=signtool sign /a $f", self.calls[0])
+
+    def test_publica_el_setup_junto_a_la_entrega(self):
+        setup = self.build()
+        folder = self.root / "dist"
+        folder.mkdir()
+        pack.publish_setup(setup, folder)
+        self.assertEqual((folder / setup.name).read_bytes(), b"instalador")
+        pack.publish_setup(None, folder)  # sin instalador no hace nada
+
+    def test_el_guion_instala_en_archivos_de_programa_y_abre_sin_administrador(self):
+        script = (pack.ROOT / "windows/instalador.iss").read_text(encoding="utf-8-sig")
+        self.assertIn("windows/instalador.iss", pack.PROJECT_FILES)
+        for line in ("AppId={{8F3C2A6E-5B1D-4E7A-9C42-1D6B0E9F7A31}", "PrivilegesRequired=admin",
+                     r"DefaultDirName={autopf}\ChosToken", "DisableDirPage=no", "CloseApplications=yes",
+                     'MessagesFile: "compiler:Languages\\Spanish.isl"'):
+            self.assertIn(line, script)
+        run = next(line for line in script.splitlines() if line.startswith('Filename: "{app}\\ChosToken.exe"'))
+        self.assertIn("runasoriginaluser", run)
+
+
 if __name__ == "__main__":
     unittest.main()
