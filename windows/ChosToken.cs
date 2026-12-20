@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.Core;
 
 [assembly: System.Reflection.AssemblyTitle("ChosToken")]
 [assembly: System.Reflection.AssemblyProduct("ChosToken")]
-[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
 
 sealed class ChosToken : Form
 {
