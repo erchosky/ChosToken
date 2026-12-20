@@ -44,6 +44,10 @@ sealed class ChosToken : Form
     readonly Button openBrowser = new Button { Dock = DockStyle.Bottom, Height = 42, Text = Idioma.T("Abrir en el navegador", "Open in browser"), Visible = false };
     readonly IntPtr jobHandle;
     readonly string buildLabel;
+    static readonly Color HeaderColor = Color.FromArgb(19, 21, 29);  // cabecera del panel (#13151d)
+    static readonly Color PanelColor = Color.FromArgb(13, 15, 21);   // fondo del panel (#0d0f15)
+    Panel nativeBar;  // barra mínima propia mientras el panel aún no tiene controles de ventana
+    Button nativeMaximize;
     WebView2 web;
     Process engine;
     Uri address;
@@ -78,7 +82,8 @@ sealed class ChosToken : Form
         startHidden = background;
         jobHandle = CreateKillOnCloseJob();
         buildLabel = ReadBuildLabel(folder);
-        Text = "ChosToken · " + buildLabel;
+        // La versión va en «Acerca de»; la barra de tareas solo muestra el nombre.
+        Text = "ChosToken";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition = FormStartPosition.CenterScreen;
         var bounds = Screen.PrimaryScreen.WorkingArea;
@@ -86,10 +91,14 @@ sealed class ChosToken : Form
         float scale = DeviceDpi / 96f;
         Size = new Size(Math.Min(bounds.Width - 40, (int)(1380 * scale)), Math.Min(bounds.Height - 40, (int)(900 * scale)));
         MinimumSize = new Size((int)(560 * scale), (int)(420 * scale));
-        BackColor = Color.FromArgb(13, 15, 21);
+        // El fondo de la ventana es el de la cabecera del panel: la franja superior para redimensionar no se nota.
+        BackColor = HeaderColor;
         ForeColor = Color.White;
+        message.BackColor = PanelColor;
         Controls.Add(message);
         Controls.Add(openBrowser);
+        BuildNativeBar(scale);
+        UpdateTopGrip();
         openBrowser.Click += (s, e) => OpenFallbackBrowser();
         var menu = new ContextMenuStrip();
         // Mismo orden y textos que el menú de la barra de macOS. En negrita, la acción del clic izquierdo.
@@ -397,6 +406,7 @@ sealed class ChosToken : Form
     {
         var old = web;
         web = null;
+        if (nativeBar != null) nativeBar.Visible = true;
         if (old == null) return;
         Controls.Remove(old);
         try { old.Dispose(); } catch (Exception ex) { LogErrorLine("Error al liberar el panel integrado: " + ex.GetType().Name); }
@@ -447,7 +457,7 @@ sealed class ChosToken : Form
         creatingWeb = true;
         try {
             if (current == null) {
-                current = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
+                current = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = PanelColor };
                 web = current;
                 Controls.Add(current);
                 // Sin control activo, al activar la ventana WinForms hace una selección «dirigida» que
@@ -460,10 +470,19 @@ sealed class ChosToken : Form
                 if (exiting || !ReferenceEquals(address, url) || web != current) return;
                 // La barra de estado enseñaba abajo a la izquierda la dirección del enlace con foco.
                 current.CoreWebView2.Settings.IsStatusBarEnabled = false;
+                // En WebView2 antiguo se mantiene la cabecera nativa sin impedir que se cargue el panel.
+                try {
+                    current.CoreWebView2.Settings.IsNonClientRegionSupportEnabled = true;
+                    await current.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("window.chosTokenVentana=true;");
+                } catch (Exception ex) {
+                    LogErrorLine("La cabecera integrada no está disponible: " + ex.GetType().Name);
+                }
+                if (exiting || !ReferenceEquals(address, url) || web != current) return;
                 current.CoreWebView2.NavigationStarting += (s, e) => {
                     Uri dest;
                     e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) || address == null ||
                                dest.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority);
+                    if (!e.Cancel && web == current) nativeBar.Visible = true;
                 };
                 current.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; };
                 current.CoreWebView2.WebMessageReceived += (s, e) => OnPanelMessage(e);
@@ -554,7 +573,15 @@ sealed class ChosToken : Form
             // Solo el panel de este motor puede pedir la instalación.
             if (address == null || !Uri.TryCreate(e.Source, UriKind.Absolute, out source) ||
                 source.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority)) return;
-            if (e.TryGetWebMessageAsString() == "instalar-actualizacion") BeginInvoke(new Action(InstallUpdate));
+            var text = e.TryGetWebMessageAsString();
+            if (text == "instalar-actualizacion") BeginInvoke(new Action(InstallUpdate));
+            else if (text == "ventana:lista") {
+                nativeBar.Visible = false;
+                SendWindowState();
+            }
+            else if (text == "ventana:minimizar") BeginInvoke(new Action(() => WindowState = FormWindowState.Minimized));
+            else if (text == "ventana:maximizar") BeginInvoke(new Action(ToggleMaximized));
+            else if (text == "ventana:cerrar") BeginInvoke(new Action(Close));
         } catch { }
     }
 
@@ -723,6 +750,165 @@ sealed class ChosToken : Form
         if (jobHandle != IntPtr.Zero) CloseHandle(jobHandle);
         base.OnFormClosing(e);
     }
+
+    // ---- Ventana propia: sin la barra de título de Windows. Se conserva el marco del sistema (redimensionar por
+    // los bordes, sombra, esquinas redondeadas de Windows 11, encajar con Win+flechas y animaciones); solo se
+    // quita la franja de arriba. La cabecera del panel hace de barra de título y lleva los botones de la ventana.
+    const int WM_NCCALCSIZE = 0x0083, WM_NCHITTEST = 0x0084, WM_NCLBUTTONDOWN = 0x00A1;
+    const int HTCLIENT = 1, HTCAPTION = 2, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14;
+    const int SM_CYFRAME = 33, SM_CXPADDEDBORDER = 92;
+    const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2;
+    const uint SWP_FRAMECHANGED = 0x0020, SWP_NOMOVE = 0x0002, SWP_NOSIZE = 0x0001, SWP_NOZORDER = 0x0004,
+        SWP_NOACTIVATE = 0x0010;
+
+    int Scaled(int pixels) { return (int)Math.Round(pixels * DeviceDpi / 96f); }
+
+    // Franja superior (sobre el panel) desde la que se redimensiona hacia arriba. Maximizada no hace falta.
+    void UpdateTopGrip()
+    {
+        Padding = WindowState == FormWindowState.Maximized ? Padding.Empty : new Padding(0, Scaled(4), 0, 0);
+    }
+
+    void BuildNativeBar(float scale)
+    {
+        nativeBar = new Panel { Dock = DockStyle.Top, Height = (int)(36 * scale), BackColor = HeaderColor,
+            AccessibleRole = AccessibleRole.Grouping, AccessibleName = Idioma.T("Ventana", "Window") };
+        var title = new Label { Dock = DockStyle.Fill, Text = "ChosToken", ForeColor = Color.FromArgb(182, 187, 206),
+            TextAlign = ContentAlignment.MiddleLeft, Padding = new Padding((int)(14 * scale), 0, 0, 0) };
+        title.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
+        title.DoubleClick += (s, e) => ToggleMaximized();
+        var minimize = CreateCaptionButton("–", Idioma.T("Minimizar", "Minimize"), 0, Color.FromArgb(49, 47, 65), scale);
+        nativeMaximize = CreateCaptionButton("□", Idioma.T("Maximizar", "Maximize"), 1, Color.FromArgb(49, 47, 65), scale);
+        var close = CreateCaptionButton("✕", Idioma.T("Cerrar", "Close"), 2, Color.FromArgb(78, 45, 54), scale);
+        minimize.Click += (s, e) => WindowState = FormWindowState.Minimized;
+        nativeMaximize.Click += (s, e) => ToggleMaximized();
+        close.Click += (s, e) => Close();
+        nativeBar.Controls.Add(title);
+        nativeBar.Controls.Add(minimize);
+        nativeBar.Controls.Add(nativeMaximize);
+        nativeBar.Controls.Add(close);
+        Controls.Add(nativeBar);
+        // También se puede arrastrar desde el mensaje de «Abriendo ChosToken…».
+        message.MouseDown += (s, e) => { if (e.Button == MouseButtons.Left) DragWindow(); };
+    }
+
+    static Button CreateCaptionButton(string text, string name, int order, Color hover, float scale)
+    {
+        var button = new Button { Dock = DockStyle.Right, Width = (int)(46 * scale), Text = text, FlatStyle = FlatStyle.Flat,
+            ForeColor = Color.FromArgb(150, 157, 180), BackColor = HeaderColor, TabIndex = order, AccessibleName = name };
+        button.FlatAppearance.BorderSize = 0;
+        button.FlatAppearance.MouseOverBackColor = hover;
+        return button;
+    }
+
+    void DragWindow()
+    {
+        ReleaseCapture();
+        SendMessage(Handle, WM_NCLBUTTONDOWN, (IntPtr)HTCAPTION, IntPtr.Zero);
+    }
+
+    void ToggleMaximized()
+    {
+        WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+    }
+
+    void SendWindowState()
+    {
+        try {
+            if (web != null && web.CoreWebView2 != null)
+                web.CoreWebView2.PostWebMessageAsString(WindowState == FormWindowState.Maximized
+                    ? "ventana:maximizada" : "ventana:normal");
+        } catch (Exception ex) { LogErrorLine("Error al avisar del estado de la ventana: " + ex.GetType().Name); }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        int on = 1, round = DWMWCP_ROUND;
+        // Bordes y sombra oscuros, y esquinas redondeadas en Windows 11 (en Windows 10 se ignora).
+        try { DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, sizeof(int)); } catch { }
+        try { DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int)); } catch { }
+        // Recalcula el marco ya sin la barra de título.
+        SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        UpdateTopGrip();
+        if (nativeMaximize != null) {
+            bool maximized = WindowState == FormWindowState.Maximized;
+            nativeMaximize.Text = maximized ? "❐" : "□";
+            nativeMaximize.AccessibleName = maximized ? Idioma.T("Restaurar", "Restore") : Idioma.T("Maximizar", "Maximize");
+        }
+        SendWindowState();
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        UpdateTopGrip();
+        if (nativeBar != null) {
+            nativeBar.Height = Scaled(36);
+            foreach (Control control in nativeBar.Controls) {
+                if (control is Button) control.Width = Scaled(46);
+                else if (control is Label) control.Padding = new Padding(Scaled(14), 0, 0, 0);
+            }
+        }
+    }
+
+    int FrameThickness()
+    {
+        try {
+            uint dpi = (uint)DeviceDpi;
+            return GetSystemMetricsForDpi(SM_CYFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
+        } catch (EntryPointNotFoundException) {
+            return GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero) {
+            // Windows calcula el marco normal y luego se devuelve la franja del título al área del panel.
+            // Los bordes de los lados y de abajo siguen siendo del sistema: invisibles, pero redimensionan.
+            int top = Marshal.ReadInt32(m.LParam, 4);
+            base.WndProc(ref m);
+            // Maximizada, Windows saca el marco fuera de la pantalla: sin esto se perdería la parte de arriba.
+            Marshal.WriteInt32(m.LParam, 4, top + (IsZoomed(Handle) ? FrameThickness() : 0));
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
+        if (m.Msg == WM_NCHITTEST && (int)m.Result == HTCLIENT && WindowState == FormWindowState.Normal) {
+            // Solo llega aquí en la franja superior que deja libre el panel: redimensionar hacia arriba.
+            var point = PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF)));
+            int grip = Scaled(4), corner = Scaled(12);
+            if (point.Y >= 0 && point.Y < grip)
+                m.Result = (IntPtr)(point.X < corner ? HTTOPLEFT : point.X >= ClientSize.Width - corner ? HTTOPRIGHT : HTTOP);
+        }
+    }
+
+    [DllImport("user32.dll")]
+    static extern bool ReleaseCapture();
+
+    [DllImport("user32.dll")]
+    static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool IsZoomed(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32.dll")]
+    static extern int GetSystemMetricsForDpi(int index, uint dpi);
+
+    [DllImport("user32.dll")]
+    static extern bool SetWindowPos(IntPtr hWnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
 
     // ---- Job Object de Windows: asegura que ningún proceso hijo quede huérfano al cerrar.
     const int JobObjectExtendedLimitInformation = 9;
