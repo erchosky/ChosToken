@@ -1,4 +1,4 @@
-# ChosToken 1.1
+# ChosToken 1.2
 
 Monitor local de cuotas de IA, tokens y valor estimado de API. Descomprime el ZIP antes de abrir la aplicación. Los paquetes de escritorio incluyen Python. El código editable está en Proyecto.
 
