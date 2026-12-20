@@ -2679,11 +2679,12 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
 def find_agy() -> str | None:
     if SYSTEM == "Windows":
         local = os.environ.get("LOCALAPPDATA") or str(HOME / "AppData" / "Local")
+        # La consulta periódica ejecuta directamente la CLI, sin pasar por lanzadores de CMD.
         candidates = [
             os.path.join(local, "agy", "bin", "agy.exe"),
             shutil.which("agy.exe") or "",
-            shutil.which("agy") or "",
         ]
+        return next((path for path in candidates if path.lower().endswith(".exe") and os.path.isfile(path)), None)
     else:
         candidates = [str(HOME / ".local" / "bin" / "agy"), shutil.which("agy") or ""]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
