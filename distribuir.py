@@ -400,7 +400,7 @@ def inno_compiler():
 
 
 def windows_setup(app, work, output, source=None):
-    """Empaqueta la carpeta de la app en ChosToken-<versión>-Setup.exe (Inno Setup, solo en Windows).
+    """Empaqueta la carpeta de la app en ChosToken-<versión>-Windows-Setup.exe (Inno Setup, solo en Windows).
 
     Sin Inno Setup no falla: el ZIP sigue siendo la entrega y se avisa de que falta el instalador.
     Con CHOSTOKEN_SIGNTOOL (orden de firma con $f en lugar del archivo, p. ej. la de signtool.exe)
@@ -416,7 +416,7 @@ def windows_setup(app, work, output, source=None):
     if sign:
         args += ["/DSignTool=chostoken", f"/Schostoken={sign}"]
     run(*args, str(source_file("windows/instalador.iss", source)))
-    setup = output / f"ChosToken-{VERSION}-Setup.exe"
+    setup = output / f"ChosToken-{VERSION}-Windows-Setup.exe"
     if not setup.is_file():
         raise RuntimeError("Inno Setup terminó sin crear el instalador")
     return setup

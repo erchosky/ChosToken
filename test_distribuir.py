@@ -147,7 +147,7 @@ class Instalador(unittest.TestCase):
     def fake_iscc(self, *args, **kwargs):
         self.calls.append(args)
         out = next(a for a in args if a.startswith("/DOutputDir="))[len("/DOutputDir="):]
-        (Path(out) / f"ChosToken-{pack.VERSION}-Setup.exe").write_bytes(b"instalador")
+        (Path(out) / f"ChosToken-{pack.VERSION}-Windows-Setup.exe").write_bytes(b"instalador")
 
     def build(self, environ=None):
         self.calls = []
@@ -165,7 +165,7 @@ class Instalador(unittest.TestCase):
 
     def test_pasa_version_carpeta_e_icono_y_devuelve_el_setup(self):
         setup = self.build()
-        self.assertEqual(setup, self.output / f"ChosToken-{pack.VERSION}-Setup.exe")
+        self.assertEqual(setup, self.output / f"ChosToken-{pack.VERSION}-Windows-Setup.exe")
         args = self.calls[0]
         self.assertIn(f"/DAppVersion={pack.VERSION}", args)
         self.assertIn(f"/DSourceDir={self.app}", args)

@@ -14,7 +14,7 @@
   #define OutputDir "."
 #endif
 #ifndef OutputName
-  #define OutputName "ChosToken-" + AppVersion + "-Setup"
+  #define OutputName "ChosToken-" + AppVersion + "-Windows-Setup"
 #endif
 
 [Setup]
