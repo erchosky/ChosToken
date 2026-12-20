@@ -1,0 +1,233 @@
+// Comprobación, descarga y aviso de actualizaciones (sin innerHTML en las notas de la release).
+import { t, getLocale } from "./i18n.js";
+import { updateRequest } from "./api.js";
+import { state, byId, showChosDialog } from "./state.js";
+
+const updateBridge = () => window.webkit?.messageHandlers?.chostoken
+  ? m => window.webkit.messageHandlers.chostoken.postMessage(m)
+  : window.chrome?.webview ? m => window.chrome.webview.postMessage(m) : null;
+
+const updateCheckInterval = 30 * 60 * 1000;
+let updateState = null;
+let updateTimer = null;
+let updateSearch = null;
+let updateCheckTimer = null;
+let nextAutoCheckAt = 0;
+let pendingUpdate = null;
+const announcedUpdates = new Set();
+
+const updateMB = n => (n / 1048576).toLocaleString(getLocale(), { maximumFractionDigits: 1 }) + " MB";
+const updateName = (version, revision) => "v" + version + (revision && revision !== "local" ? " · " + revision : "");
+
+// Notas de la release (Markdown de GitHub). Se pintan con nodos y textContent, nunca con innerHTML.
+export function renderUpdateNotes(box, markdown) {
+  box.replaceChildren();
+  const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
+  const cut = lines.findIndex(l => /^\s*(#{1,6}\s*)?descargas\s*:?\s*$/i.test(l));
+  const inline = (parent, text) => {
+    text = text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/<[^>]*>/g, "");
+    for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+      if (!part) continue;
+      const tag = part.startsWith("**") && part.endsWith("**") && part.length > 4 ? "b"
+        : part.startsWith("`") && part.endsWith("`") && part.length > 2 ? "code" : null;
+      if (!tag) { parent.append(part.replace(/\*\*|__/g, "")); continue; }
+      const el = document.createElement(tag);
+      el.textContent = tag === "b" ? part.slice(2, -2) : part.slice(1, -1);
+      parent.append(el);
+    }
+  };
+  let list = null, para = null, quote = null;
+  const close = () => { list = para = quote = null; };
+  for (const raw of cut < 0 ? lines : lines.slice(0, cut)) {
+    const line = raw.trim();
+    if (!line || /^(-{3,}|\*{3,}|_{3,})$/.test(line)) { close(); continue; }
+    const heading = line.match(/^#{1,6}\s+(.+?)\s*#*$/);
+    const item = line.match(/^(?:[-*•]|\d+[.)])\s+(.+)$/);
+    const cite = line.match(/^>\s?(.*)$/);
+    if (heading || (!list && !para && !quote && line.length <= 40 && line.endsWith(":") && !item)) {
+      close();
+      const h = document.createElement("h3");
+      inline(h, heading ? heading[1] : line.slice(0, -1));
+      box.append(h);
+    } else if (item) {
+      if (!list) { close(); list = box.appendChild(document.createElement("ul")); }
+      const li = list.appendChild(document.createElement("li"));
+      const label = item[1].match(/^([^:*`]{1,32}):\s+(.+)$/);
+      if (label) {
+        li.appendChild(document.createElement("b")).textContent = label[1] + ":";
+        li.append(" ");
+        inline(li, label[2]);
+      } else inline(li, item[1]);
+    } else if (cite) {
+      if (!quote) { close(); quote = box.appendChild(document.createElement("p")); quote.className = "note-callout"; }
+      else quote.append(" ");
+      inline(quote, cite[1]);
+    } else if (list && /^\s{2,}/.test(raw)) {
+      list.lastElementChild.append(" ");
+      inline(list.lastElementChild, line);
+    } else {
+      if (!para) { close(); para = box.appendChild(document.createElement("p")); }
+      else para.append(" ");
+      inline(para, line);
+    }
+  }
+  return box.childElementCount > 0;
+}
+
+export function renderUpdate(s = updateState) {
+  if (!s) return;
+  updateState = s;
+  const updateDialog = byId("updateDialog");
+  const latest = s.latest, staged = s.staged;
+  const target = staged || latest;
+  byId("versionLabel").textContent = "ChosToken " + updateName(s.current.version, s.current.revision);
+  const led = byId("updateLed"), mode = s.available ? "nueva" : s.latest ? "aldia" : null;
+  led.hidden = !mode;
+  led.className = "update-led" + (mode ? " " + mode : "");
+  byId("updateOpenText").textContent = s.state === "ready" ? t("update.readyOpen")
+    : mode === "nueva" ? t("update.availableOpen") : t("update.check");
+  byId("updateOpen").title = mode === "aldia" ? t("update.upToDateTitle") : "";
+  const text = byId("updateText"), action = byId("updateAction"), hint = byId("updateHint"), notes = byId("updateNotes");
+  const progress = byId("updateProgress"), check = byId("updateCheck"), page = byId("updatePage");
+  const busy = ["checking", "downloading", "verifying"].includes(s.state);
+  const notice = updateDialog.hasAttribute("data-notice") && s.state === "idle" && s.available && latest;
+  updateDialog.toggleAttribute("data-notice", Boolean(notice));
+  byId("updateHeading").textContent = notice ? t("update.newVersionTitle") : t("update.title");
+  byId("updateLater").hidden = !notice;
+  check.hidden = Boolean(notice);
+  const bridge = updateBridge();
+  action.hidden = true; hint.hidden = true; progress.hidden = true;
+  check.disabled = busy;
+  check.textContent = latest ? t("update.checkAgain") : t("update.check");
+  page.hidden = !(latest && s.available && !bridge);
+  if (latest) page.href = latest.url;
+  notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready" && renderUpdateNotes(notes, latest.notes));
+  const installed = t("update.installed", { version: s.current.version });
+  if (s.state === "checking") text.textContent = t("update.checking");
+  else if (s.state === "downloading") {
+    text.textContent = t("update.downloading", { name: target.name || target.tag, received: updateMB(s.received), total: updateMB(s.total) });
+    progress.hidden = false; progress.value = s.total ? s.received / s.total : 0;
+  } else if (s.state === "verifying") {
+    text.textContent = t("update.verifying");
+    progress.hidden = false; progress.removeAttribute("value");
+  } else if (s.state === "ready") {
+    text.textContent = t("update.ready", { tag: target.tag });
+    if (bridge) {
+      action.hidden = false; action.disabled = false;
+      action.textContent = t("update.restartInstall");
+      hint.hidden = false;
+      hint.textContent = t("update.restartHint");
+    } else {
+      hint.hidden = false;
+      hint.textContent = t("update.menuHint");
+    }
+  } else if (s.state === "error") {
+    text.textContent = s.message || t("update.error");
+  } else if (!latest) {
+    text.textContent = installed + " " + t("update.promptCheck");
+  } else if (!s.available) {
+    text.textContent = installed + " " + t("update.isLatest");
+  } else {
+    const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString(getLocale(), { day: "numeric", month: "long", year: "numeric" }) : "";
+    const releaseName = latest.name?.includes(latest.tag) ? latest.name
+      : latest.name ? `${latest.name} (${latest.tag})` : latest.tag;
+    text.textContent = (notice ? t("update.availableNotice", { tag: latest.tag }) : t("update.availableNew", { name: releaseName })) + date + ". " + installed;
+    if (s.canInstall) {
+      action.hidden = false; action.disabled = false;
+      action.textContent = t("update.download");
+    } else {
+      hint.hidden = false;
+      hint.textContent = !s.kind ? t("update.gitHint") : t("update.noAssetHint");
+      page.hidden = false;
+    }
+  }
+  clearTimeout(updateTimer);
+  if (busy) updateTimer = setTimeout(() => updateRequest().then(renderUpdate).catch(() => {}), 600);
+}
+
+function updateFailed() {
+  byId("updateText").textContent = t("update.engineError");
+  byId("updateCheck").disabled = false;
+}
+
+function searchUpdate() {
+  if (!updateSearch) {
+    updateSearch = updateRequest("buscar").finally(() => { updateSearch = null; });
+  }
+  return updateSearch;
+}
+
+export function showPendingUpdate() {
+  if (!state.panelActive || !pendingUpdate || document.querySelector("dialog[open]")) return;
+  const status = pendingUpdate;
+  pendingUpdate = null;
+  if (status !== updateState || announcedUpdates.has(status.latest.tag)) return;
+  announcedUpdates.add(status.latest.tag);
+  const updateDialog = byId("updateDialog");
+  updateDialog.setAttribute("data-notice", "");
+  renderUpdate(status);
+  showChosDialog(updateDialog, document.activeElement);
+}
+
+async function checkUpdateAutomatically() {
+  try {
+    if (!updateState) renderUpdate(await updateRequest());
+    if (!state.panelActive || ["downloading", "verifying", "ready"].includes(updateState.state)) return;
+    const status = await updateRequest("auto");
+    if (byId("updateDialog").open) return;
+    renderUpdate(status);
+    pendingUpdate = status.state === "idle" && status.available && status.latest ? status : null;
+    showPendingUpdate();
+  } catch { /* La comprobación automática se reintentará mientras se use el panel. */ }
+}
+
+export function scheduleUpdateCheck() {
+  if (!state.panelActive) return;
+  const time = Date.now();
+  if (time >= nextAutoCheckAt) {
+    nextAutoCheckAt = time + updateCheckInterval;
+    checkUpdateAutomatically();
+  }
+  updateCheckTimer = setTimeout(scheduleUpdateCheck, nextAutoCheckAt - time);
+}
+
+export function clearUpdateCheckTimer() {
+  clearTimeout(updateCheckTimer);
+}
+
+function checkUpdateManually() {
+  pendingUpdate = null;
+  byId("updateCheck").disabled = true;
+  byId("updateText").textContent = t("update.checking");
+  searchUpdate().then(status => {
+    if (status.state === "idle" && status.available && status.latest && byId("updateDialog").open) {
+      announcedUpdates.add(status.latest.tag);
+    }
+    renderUpdate(status);
+  }).catch(updateFailed);
+}
+
+export function initUpdater() {
+  const updateDialog = byId("updateDialog");
+  byId("updateLater").addEventListener("click", () => updateDialog.close());
+  updateDialog.addEventListener("close", () => updateDialog.removeAttribute("data-notice"));
+  byId("updateOpen").addEventListener("click", e => {
+    showChosDialog(updateDialog, e.currentTarget);
+    if (updateState && ["downloading", "verifying", "ready"].includes(updateState.state)) renderUpdate(updateState);
+    else checkUpdateManually();
+  });
+  byId("updateCheck").addEventListener("click", checkUpdateManually);
+  byId("updateAction").addEventListener("click", () => {
+    const action = byId("updateAction");
+    action.disabled = true;
+    if (updateState?.state === "ready") {
+      const bridge = updateBridge();
+      if (bridge) {
+        byId("updateText").textContent = t("update.closing");
+        bridge("instalar-actualizacion");
+      }
+      return;
+    }
+    updateRequest("descargar").then(renderUpdate).catch(updateFailed);
+  });
+}
