@@ -4674,8 +4674,10 @@ UPDATE_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "releas
 UPDATE_MAX_BYTES = 300 * 1024 * 1024
 UPDATE_NOTES_MAX = 4000
 # Plataforma → (final del nombre del archivo en la release, archivo que marca la carpeta que se instala).
+# En Windows se descarga el instalador: la app vive en Archivos de programa y solo él puede sustituirla.
 UPDATE_ASSETS = {"mac": ("-macOS.zip", "ChosToken.app/Contents/MacOS/ChosToken"),
-                 "windows": ("-Windows.zip", "ChosToken.exe")}
+                 "windows": ("-Windows-Setup.exe", "ChosToken.exe")}
+WINDOWS_SETUP = "ChosToken-Setup.exe"  # nombre del instalador ya comprobado dentro de DATA/actualizacion
 UPDATE_TAG = re.compile(r"v?(\d{1,4}(?:\.\d{1,4}){0,3})(?:-([0-9a-f]{7,40}))?")
 MAC_BUNDLE_ID = "local.chostoken.desktop"
 _update_lock = threading.Lock()
@@ -4837,7 +4839,7 @@ def staged_update(identity: dict | None = None) -> dict | None:
     kind = install_kind()
     if not isinstance(ready, dict) or ready.get("kind") != kind or not kind:
         return None
-    payload = update_dir() / ("ChosToken.app/Contents/MacOS/ChosToken" if kind == "mac" else "ChosToken/ChosToken.exe")
+    payload = update_dir() / ("ChosToken.app/Contents/MacOS/ChosToken" if kind == "mac" else WINDOWS_SETUP)
     if not payload.is_file() or not is_newer_release(ready.get("tag"), identity or build_identity()):
         return None
     return ready
@@ -4945,6 +4947,17 @@ def verify_staged(kind: str, folder: Path, release: dict):
         raise UpdateError("La firma de la app descargada no es válida.")
 
 
+def verify_windows_setup(path: Path):
+    """El instalador ya coincide con el SHA-256 de GitHub; además ha de ser un ejecutable de Windows."""
+    with open(path, "rb") as handle:
+        header = handle.read(64)
+        if len(header) < 64 or header[:2] != b"MZ":
+            raise UpdateError("El instalador descargado no es un ejecutable de Windows.")
+        handle.seek(int.from_bytes(header[60:64], "little"))
+        if handle.read(4) != b"PE\0\0":
+            raise UpdateError("El instalador descargado no es un ejecutable de Windows.")
+
+
 def download_update(release: dict):
     kind = install_kind()
     asset = release["asset"]
@@ -4971,10 +4984,14 @@ def download_update(release: dict):
             raise UpdateError("La descarga no coincide con el SHA-256 que publica GitHub. No se instalará.")
         with _update_lock:
             _update["state"] = "verifying"
-        staging = root / ("ChosToken.app" if kind == "mac" else "ChosToken")
-        extract_update(part, kind, staging)
-        part.unlink()
-        verify_staged(kind, staging, release)
+        if kind == "windows":
+            verify_windows_setup(part)
+            part.replace(root / WINDOWS_SETUP)
+        else:
+            staging = root / "ChosToken.app"
+            extract_update(part, kind, staging)
+            part.unlink()
+            verify_staged(kind, staging, release)
         ready = {"kind": kind, "tag": release["tag"], "version": release["version"], "sha256": asset["sha256"]}
         atomic_write(root / "listo.json", lambda f: f.write(json.dumps(ready).encode()))
         with _update_lock:
