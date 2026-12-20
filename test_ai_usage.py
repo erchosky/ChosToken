@@ -8,7 +8,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import ai_usage as app
 
@@ -284,6 +284,26 @@ class Rendimiento(unittest.TestCase):
             app.claude_limits_uncached([], False)
             self.assertFalse(app._profile_info)
             self.assertEqual(app.claude_limits_uncached([], False)[0]["status"], "paused")
+
+    def test_perfil_claude_consulta_su_endpoint(self):
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"account": {"uuid": "u", "email": "a@b.c"}, "organization": {"organization_type": "claude_pro"}}).encode()
+        with patch.object(app, "open_provider_request", return_value=response) as call:
+            info = app.claude_profile_info("t")
+        self.assertEqual(call.call_args[0][0].full_url, "https://api.anthropic.com/api/oauth/profile")
+        self.assertEqual(info["orgType"], "claude_pro")
+
+    def test_cuenta_que_pasa_a_pro_deja_de_ser_gratis(self):
+        app.save_state("freeAccounts", [app.claude_account_reference("a")])
+        sessions = [{"account": "a", "expires": None, "token": "t", "plan": "pro"}]
+        with patch.object(app, "claude_credentials", return_value=sessions), \
+                patch.object(app, "claude_profile_info", return_value={}), \
+                patch.object(app, "fetch_claude_usage", return_value=([], None)):
+            tile = app.claude_limits_uncached([], False)[0]
+        self.assertEqual(tile["status"], "ok")
+        self.assertEqual(tile["plan"], "Pro")
+        self.assertEqual(app.load_state().get("freeAccounts"), [])
 
     def test_llavero_sin_uuid(self):
         with patch.object(app, "SYSTEM", "Darwin"), \
