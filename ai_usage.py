@@ -31,7 +31,7 @@ import datetime as dt
 import glob
 import io
 from functools import lru_cache
-from itertools import chain, islice
+from itertools import chain
 import json
 import math
 import mmap
@@ -1145,20 +1145,31 @@ def _email_letters(email: str) -> str:
     return re.sub(r"[^a-z0-9]", "", plain)
 
 
-def email_tag(email: str | None) -> str | None:
-    """Las primeras letras del correo (p. ej. «Erch»), nunca el correo entero ni el dominio.
-
-    Si otra cuenta conocida empieza igual, se añade alguna letra más para distinguirlas."""
-    letters = _email_letters(email or "")
-    if not letters:
-        return None
-    others = {_email_letters(e) for e in ACCOUNT_NAMES.values()
-              if isinstance(e, str) and e.lower() != (email or "").lower()}
+def _grow_tag(letters: str, others) -> str:
     size = min(EMAIL_TAG_LETTERS, len(letters))
     while size < min(EMAIL_TAG_MAX, len(letters)) and any(o.startswith(letters[:size]) for o in others):
         size += 1
-    tag = letters[:size]
-    return tag[:1].upper() + tag[1:]
+    return letters[:size]
+
+
+def email_tag(email: str | None) -> str | None:
+    """Las primeras letras del correo (p. ej. «Erch»), nunca el correo entero ni el dominio.
+
+    Si otra cuenta conocida empieza igual, se añade alguna letra más para distinguirlas. Si aun así
+    coinciden (mismas 6 primeras letras), se añaden 3 caracteres de un hash del correo: dos cuentas
+    distintas nunca comparten nombre, porque el perfil y sus planes se agrupan por nombre."""
+    letters = _email_letters(email or "")
+    if not letters:
+        return None
+    own = (email or "").strip().lower()
+    others = [_email_letters(e) for e in ACCOUNT_NAMES.values()
+              if isinstance(e, str) and e.strip().lower() != own]
+    others = [o for o in others if o]
+    tag = _grow_tag(letters, others)
+    clash = any(_grow_tag(o, [x for i, x in enumerate(others) if i != n] + [letters]) == tag
+                for n, o in enumerate(others))
+    name = tag[:1].upper() + tag[1:]
+    return f"{name} {hashlib.sha256(own.encode()).hexdigest()[:3]}" if clash else name
 
 
 def short_name(email: str | None, account: str | None) -> str:
@@ -3861,8 +3872,11 @@ def usage_summary(sources):
     ranked_projects = sorted(projects.values(), key=lambda p: -p["tokens"])
     projects_by_tool = {}
     for service in ("claude", "codex", "antigravity"):
-        matching = (p for p in ranked_projects if any(service_of(tool) == service for tool in p["tools"]))
-        projects_by_tool[service] = [project_row(p) for p in islice(matching, 12)]
+        # Cada lista elige sus 12 proyectos por los tokens de esa herramienta, no por el total de todas.
+        used = {id(p): sum(t for tool, t in p["tools"].items() if service_of(tool) == service)
+                for p in ranked_projects if any(service_of(tool) == service for tool in p["tools"])}
+        matching = sorted((p for p in ranked_projects if id(p) in used), key=lambda p: -used[id(p)])
+        projects_by_tool[service] = [project_row(p) for p in matching[:12]]
 
     return {
         "spend": {

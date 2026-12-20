@@ -128,6 +128,18 @@ class Rendimiento(unittest.TestCase):
     def test_email_tag_distingue_correos_parecidos(self):
         with patch.dict(app.ACCOUNT_NAMES, {"a": "anaperez@example.invalid"}, clear=True):
             self.assertEqual(app.email_tag("ana.otra@example.invalid"), "Anao")
+        # Mismas 6 primeras letras: se distinguen con un sufijo corto y estable, nunca con el correo.
+        with patch.dict(app.ACCOUNT_NAMES, {"a": "carlosmartin@example.invalid",
+                                            "b": "carlosmateo@example.invalid"}, clear=True):
+            first = app.email_tag("carlosmartin@example.invalid")
+            second = app.email_tag("carlosmateo@example.invalid")
+            self.assertNotEqual(first, second)
+            self.assertRegex(first, r"^Carlos [0-9a-f]{3}$")
+            self.assertEqual(first, app.email_tag("CarlosMartin@example.invalid"))
+            self.assertNotIn("example", first + second)
+        # «jo» es prefijo de «jorge», pero sus nombres ya son distintos: sin sufijo.
+        with patch.dict(app.ACCOUNT_NAMES, {"a": "jorge@example.invalid"}, clear=True):
+            self.assertEqual(app.email_tag("jo@example.invalid"), "Jo")
         with patch.dict(app.ACCOUNT_NAMES, {}, clear=True):
             self.assertEqual(app.email_tag("marcosraw@example.invalid"), "Marc")
             self.assertEqual(app.email_tag("jo@example.invalid"), "Jo")
@@ -236,6 +248,19 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual([p["name"] for p in filtered["codex"]], ["compartido", "codex"])
         self.assertEqual(filtered["antigravity"], [filtered["codex"][0]])
         self.assertEqual(filtered["codex"][0]["tokens"], 50)
+
+    def test_proyectos_por_herramienta_se_ordenan_por_esa_herramienta(self):
+        # Un proyecto con mucho Codex y poco Claude no quita sitio en la lista de Claude a uno solo de Claude.
+        day = dt.date.today().isoformat()
+        registros = []
+        for i in range(12):
+            folder = str(self.root / f"mixto-{i}")
+            registros += [(day, "openai", "Codex", "m", 5_000, folder, 0),
+                          (day, "anthropic", "Claude", "m", 1, folder, 0)]
+        registros.append((day, "anthropic", "Claude", "m", 900, str(self.root / "solo-claude"), 0))
+        claude = app.usage_summary([registros])["projectsByTool"]["claude"]
+        self.assertEqual(len(claude), 12)
+        self.assertEqual(claude[0]["name"], "solo-claude")
 
     def test_estado_ilegible(self):
         app.STATE_FILE.write_bytes(b"{")
