@@ -1099,5 +1099,186 @@ class Incoherencias(unittest.TestCase):
         self.assertRegex(app.USER_AGENT, r"^ChosToken/\d")
 
 
+class Actualizaciones(unittest.TestCase):
+    """Actualizador: sin red, con releases y zips ficticios."""
+
+    REV = "a" * 40
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.app_dir = self.root / "Windows"
+        (self.app_dir / "motor").mkdir(parents=True)
+        (self.app_dir / "ChosToken.exe").write_bytes(b"exe")
+        (self.app_dir / "build-info.json").write_text(json.dumps({"version": "1.0", "revision": self.REV}))
+        self.data = self.root / "datos"
+        self.data.mkdir()
+        env = patch.multiple(app, HERE=self.app_dir, DATA=self.data, SYSTEM="Windows", VERSION="1.0",
+                             _update={"state": "idle", "release": None, "received": 0, "total": 0,
+                                      "message": None, "checkedAt": None})
+        env.start()
+        self.addCleanup(env.stop)
+
+    def windows_zip(self, tag_revision="b" * 40, version="1.1", prefix="ChosToken/Windows/", extra=None):
+        import io
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("ChosToken/LEEME.txt", "léeme")
+            archive.writestr(prefix + "ChosToken.exe", "exe nuevo")
+            archive.writestr(prefix + "ai_usage.py", "# motor")
+            archive.writestr(prefix + "motor/pythonw.exe", "py")
+            archive.writestr(prefix + "build-info.json", json.dumps({"version": version, "revision": tag_revision}))
+            archive.writestr("__MACOSX/" + prefix + "._ChosToken.exe", "basura")
+            for name, body in (extra or {}).items():
+                archive.writestr(name, body)
+        return buffer.getvalue()
+
+    def release(self, body, tag="v1.1-bbbbbbb", url=None):
+        import hashlib
+        return {"tag_name": tag, "name": "ChosToken 1.1", "html_url": app.UPDATE_PREFIX + "releases/tag/" + tag,
+                "published_at": "2026-12-20T10:00:00Z", "body": "Novedades",
+                "assets": [{"name": "ChosToken-1.1-macOS.zip", "size": 10, "digest": "sha256:" + "0" * 64,
+                            "browser_download_url": app.UPDATE_PREFIX + "releases/download/x/ChosToken-1.1-macOS.zip"},
+                           {"name": "ChosToken-1.1-Windows.zip", "size": len(body),
+                            "digest": "sha256:" + hashlib.sha256(body).hexdigest(),
+                            "browser_download_url": url or app.UPDATE_PREFIX + "releases/download/x/ChosToken-1.1-Windows.zip"}]}
+
+    def fake_http(self, payload, body):
+        import io
+
+        def open_(request, timeout=None):
+            data = json.dumps(payload).encode() if request.full_url == app.UPDATE_API else body
+            response = io.BytesIO(data)
+            response.__enter__ = lambda *a: response
+            return response
+        return patch.object(app._UPDATE_HTTP, "open", side_effect=open_)
+
+    def run_update(self, payload, body):
+        with self.fake_http(payload, body):
+            status = app.check_update()
+            self.assertTrue(status["canInstall"], status)
+            with patch.object(app.threading, "Thread") as thread:
+                app.start_update_download()
+                target, args = thread.call_args.kwargs["target"], thread.call_args.kwargs["args"]
+            target(*args)
+        return app.update_status()
+
+    def test_comparacion_de_versiones(self):
+        ident = {"version": "1.0", "revision": self.REV}
+        self.assertTrue(app.is_newer_release("v1.1", ident))
+        self.assertTrue(app.is_newer_release("v1.0-bbbbbbb", ident))
+        self.assertFalse(app.is_newer_release("v1.0-aaaaaaa", ident))
+        self.assertFalse(app.is_newer_release("v0.9-bbbbbbb", ident))
+        self.assertFalse(app.is_newer_release("v1.0.0", ident))
+        self.assertFalse(app.is_newer_release("v1.0-bbbbbbb", {"version": "1.0", "revision": "local"}))
+        self.assertFalse(app.is_newer_release("ultima", ident))
+
+    def test_solo_se_aceptan_descargas_del_repositorio(self):
+        body = self.windows_zip()
+        info = app.release_info(self.release(body, url="https://ejemplo.com/ChosToken-1.1-Windows.zip"), "windows")
+        self.assertIsNone(info["asset"])
+        sin_digest = self.release(body)
+        del sin_digest["assets"][1]["digest"]
+        self.assertIsNone(app.release_info(sin_digest, "windows")["asset"])
+        self.assertEqual(app.release_info(self.release(body), "windows")["asset"]["size"], len(body))
+        with self.assertRaises(app.UpdateError):
+            app.release_info({"tag_name": "sin-version"}, "windows")
+
+    def test_redireccion_fuera_de_github(self):
+        handler = app.UpdateRedirect()
+        request = app.urllib.request.Request("https://github.com/x")
+        with self.assertRaises(app.UpdateError):
+            handler.redirect_request(request, None, 302, "", {}, "https://ejemplo.com/zip")
+        with self.assertRaises(app.UpdateError):
+            handler.redirect_request(request, None, 302, "", {}, "http://objects.githubusercontent.com/zip")
+        self.assertIsNotNone(handler.redirect_request(request, None, 302, "", {},
+                                                      "https://release-assets.githubusercontent.com/zip"))
+
+    def test_descarga_comprobada_y_preparada(self):
+        body = self.windows_zip()
+        status = self.run_update(self.release(body), body)
+        self.assertEqual(status["state"], "ready", status)
+        self.assertEqual(status["staged"], {"tag": "v1.1-bbbbbbb", "version": "1.1"})
+        staged = self.data / "actualizacion" / "ChosToken"
+        self.assertEqual((staged / "ChosToken.exe").read_text(), "exe nuevo")
+        self.assertFalse(any(p.name.startswith("._") for p in staged.rglob("*")))
+        self.assertFalse((self.data / "actualizacion" / "descarga.zip.part").exists())
+        # La app nueva arranca: la copia preparada ya está instalada y se borra.
+        (self.app_dir / "build-info.json").write_text(json.dumps({"version": "1.1", "revision": "b" * 40}))
+        with patch.object(app, "VERSION", "1.1"):
+            app.clean_installed_update()
+        self.assertFalse((self.data / "actualizacion").exists())
+
+    def test_zip_en_la_raiz_tambien_vale(self):
+        body = self.windows_zip(prefix="Windows/")
+        self.assertEqual(self.run_update(self.release(body), body)["state"], "ready")
+
+    def test_sha256_distinto_no_instala(self):
+        body = self.windows_zip()
+        payload = self.release(body)
+        with self.fake_http(payload, body[:-1] + b"x"):
+            app.check_update()
+            with patch.object(app.threading, "Thread") as thread:
+                app.start_update_download()
+            thread.call_args.kwargs["target"](*thread.call_args.kwargs["args"])
+        status = app.update_status()
+        self.assertEqual(status["state"], "error")
+        self.assertIn("SHA-256", status["message"])
+        self.assertFalse((self.data / "actualizacion").exists())
+
+    def test_version_del_zip_distinta_de_la_etiqueta(self):
+        body = self.windows_zip(tag_revision="c" * 40)
+        status = self.run_update(self.release(body), body)
+        self.assertEqual(status["state"], "error")
+        self.assertIn("etiqueta", status["message"])
+
+    def test_rutas_peligrosas_y_enlaces(self):
+        for extra in ({"ChosToken/Windows/../../fuera.txt": "x"}, {"/absoluta.txt": "x"},
+                      {"ChosToken/Otra/ChosToken.exe": "segunda app"}):
+            with self.subTest(extra=extra):
+                body = self.windows_zip(extra=extra)
+                status = self.run_update(self.release(body), body)
+                self.assertEqual(status["state"], "error")
+                self.assertFalse((self.root / "fuera.txt").exists())
+        import io
+        import zipfile
+        buffer = io.BytesIO(self.windows_zip())
+        with zipfile.ZipFile(buffer, "a") as archive:
+            link = zipfile.ZipInfo("ChosToken/Windows/enlace")
+            link.external_attr = (0o120777 << 16)
+            archive.writestr(link, "/etc/passwd")
+        body = buffer.getvalue()
+        self.assertEqual(self.run_update(self.release(body), body)["state"], "error")
+
+    def test_permisos_de_ejecucion_en_mac(self):
+        import io
+        import os
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            info = zipfile.ZipInfo("ChosToken.app/Contents/MacOS/ChosToken")
+            info.external_attr = 0o100755 << 16
+            archive.writestr(info, "binario")
+            archive.writestr("ChosToken.app/._Contents", "basura")
+        path = self.root / "mac.zip"
+        path.write_bytes(buffer.getvalue())
+        app.extract_update(path, "mac", self.root / "ext" / "ChosToken.app")
+        binary = self.root / "ext/ChosToken.app/Contents/MacOS/ChosToken"
+        self.assertTrue(os.access(binary, os.X_OK))
+        self.assertFalse((self.root / "ext/ChosToken.app/._Contents").exists())
+
+    def test_proyecto_solo_avisa(self):
+        (self.app_dir / "ChosToken.exe").unlink()
+        body = self.windows_zip()
+        with self.fake_http(self.release(body), body):
+            status = app.check_update()
+        self.assertIsNone(status["kind"])
+        self.assertTrue(status["available"])
+        self.assertFalse(status["canInstall"])
+        self.assertEqual(app.start_update_download()["state"], "idle")
+
+
 if __name__ == "__main__":
     unittest.main()

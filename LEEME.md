@@ -18,6 +18,14 @@ La aplicación tiene firma local y carece de notarización de Apple. macOS puede
 
 El ejecutable está compilado para x64 y carece de firma comercial. Windows puede mostrar un aviso.
 
+## Actualizar
+
+Al final del panel pulsa **Buscar actualizaciones**. ChosToken consulta la última release publicada en GitHub (github.com/erchosky/ChosToken). Si hay una versión nueva, **Descargar e instalar** baja solo el archivo de tu sistema y lo compara con el SHA-256 que publica GitHub. Si no coincide, no se instala nada. Después, **Reiniciar e instalar** cierra ChosToken unos segundos, cambia la app y la vuelve a abrir. Tus datos no se tocan, porque están en otra carpeta. Si algo falla, se mantiene la versión anterior.
+
+- En Mac, la app debe estar en una carpeta en la que puedas escribir (por ejemplo, Aplicaciones) y abierta desde allí, no desde Descargas.
+- En Windows, la carpeta de ChosToken no puede estar en Archivos de programa. Si el panel se abre en el navegador, instala desde el menú del icono: **Instalar actualización**.
+- Desde el proyecto solo se avisa de la versión nueva: actualízalo con git pull.
+
 ## Añadir perfiles secundarios
 
 ChosToken detecta sesiones existentes en el ordenador. Para añadir otra cuenta necesitas tener instalada la herramienta oficial correspondiente y poder ejecutarla en una terminal.
@@ -54,7 +62,7 @@ Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesi
 
 ## Datos y privacidad
 
-La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Cada ejecución genera una clave temporal para acceder a los datos del panel. Si lo abres manualmente, usa la dirección completa que indica el motor y mantenla privada. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
+La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Cada ejecución genera una clave temporal para acceder a los datos del panel. Si lo abres manualmente, usa la dirección completa que indica el motor y mantenla privada. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Solo al pulsar Buscar actualizaciones se consulta la API pública de GitHub (sin cuenta ni token), y solo al pulsar Descargar e instalar se descarga el archivo de la release. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
 
 - En Mac los datos están en ~/Library/Application Support/ChosToken.
 - En Windows están en %LOCALAPPDATA%\ChosToken.
@@ -77,4 +85,10 @@ Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y S
     python3 distribuir.py windows
     python3 distribuir.py todo
 
-Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
+Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. `todo` crea además ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows.zip.
+
+Para publicar una versión que las apps puedan instalar solas, haz la compilación desde un commit limpio y crea la release con la etiqueta `v<versión>-<7 primeros caracteres del commit>` (por ejemplo, v1.1-abc1234) y con los dos zips por plataforma. La app compara su build-info.json con la etiqueta: se actualiza si sube la versión o si, con la misma versión, la release es de otro commit. Una compilación sin revisión (con cambios sin guardar) solo se actualiza cuando sube la versión.
+
+    gh release create v1.1-abc1234 ChosToken-1.1-macOS.zip ChosToken-1.1-Windows.zip --title "ChosToken 1.1"
+
+El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.

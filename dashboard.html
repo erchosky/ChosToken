@@ -68,6 +68,15 @@
   #connect #feedback { color: var(--codex); }
   #connect #feedback.warn { color: var(--warn); }
   #connect #feedback:empty { margin: 0; }
+  .version-line { margin-top: 8px; }
+  .link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 500; font-size: inherit; }
+  .link:hover { background: none; color: white; text-decoration: underline; }
+  #updateBadge { color: var(--codex); }
+  #updateDialog { width: min(94%, 470px); }
+  #updateDialog progress { width: 100%; margin-top: 14px; accent-color: #b6a5ff; }
+  #updateNotes { margin-top: 14px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; color: var(--dim); background: #10121a; border-radius: 9px; padding: 12px; }
+  #updateDialog .steps { margin-top: 18px; }
+  #updatePage { color: var(--accent); padding: 8px 4px; }
   .profiles { display: flex; gap: 9px; flex-wrap: wrap; margin-bottom: 20px; }
   .profiles button { border-radius: 18px; overflow-wrap: anywhere; }
   .profiles button::after { content: "↗"; color: var(--accent); }
@@ -881,6 +890,7 @@
       </div>
     </section>
     <p class="note">Los importes estiman el valor de los tokens a precio de API. <span id="unpriced" class="warning"></span> <button class="info" data-dialog="prices" aria-label="Consultar precios y cambio"><i data-icon="info"></i></button></p>
+    <p class="note version-line"><span id="versionLabel">ChosToken</span> · <button class="link" id="updateOpen">Buscar actualizaciones</button><span id="updateBadge" hidden> · versión nueva lista</span></p>
   </div>
 </main>
 <dialog id="connect" aria-labelledby="connectTitle">
@@ -943,6 +953,14 @@
   <div class="head"><h2 id="pricesTitle">Valor estimado de API</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p>Es lo que costaría pagar por los tokens registrados en este equipo. Si usas una suscripción, este importe no es un cargo adicional.</p>
   <p id="costNote"></p>
+</dialog>
+<dialog id="updateDialog" aria-labelledby="updateTitle">
+  <div class="head"><h2 id="updateTitle"><i data-icon="refresh"></i>Actualizaciones</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p id="updateText" role="status" aria-live="polite"></p>
+  <progress id="updateProgress" max="1" value="0" hidden></progress>
+  <div id="updateNotes" hidden></div>
+  <p class="muted" id="updateHint" hidden></p>
+  <div class="steps"><button id="updateCheck">Buscar actualizaciones</button><button class="primary" id="updateAction" hidden></button><a id="updatePage" target="_blank" rel="noopener noreferrer" hidden>Ver en GitHub</a></div>
 </dialog>
 <dialog id="impactHelp" aria-labelledby="impactHelpTitle">
   <div class="head"><h2 id="impactHelpTitle">Consumo eléctrico y de agua estimado</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
@@ -1927,13 +1945,19 @@ const PF_SERVICES = {
   antigravity: {label: "Antigravity", icon: "antigravity", color: () => COLORS.gemini},
   gemini: {label: "Gemini CLI", icon: "gemini", color: () => "#8fbcff"},
 };
-// Precios de lista mensuales en USD sin impuestos. Cada cuenta puede poner lo que paga de verdad.
+// Precios de lista mensuales: [nombre, precio, moneda]. Sin moneda, USD sin impuestos.
+// Google AI Ultra tiene dos niveles (5x y 20x el uso de AI Pro); van con su precio en España, IVA incluido.
+// Cada cuenta puede poner lo que paga de verdad.
+const PF_GOOGLE_PLANS = [["Gratis", 0], ["Google AI Pro", 19.99],
+  ["Google AI Ultra 5x", 99.99, "EUR"], ["Google AI Ultra 20x", 219.99, "EUR"]];
 const PF_PLANS = {
   claude: [["Free", 0], ["Pro", 20], ["Max 5x", 100], ["Max 20x", 200], ["Team", 30]],
   codex: [["Free", 0], ["Plus", 20], ["Pro", 200], ["Business", 30]],
-  antigravity: [["Gratis", 0], ["Google AI Pro", 19.99], ["Google AI Ultra", 249.99]],
-  gemini: [["Gratis", 0], ["Google AI Pro", 19.99], ["Google AI Ultra", 249.99]],
+  antigravity: PF_GOOGLE_PLANS,
+  gemini: PF_GOOGLE_PLANS,
 };
+const pfPlanPrice = ([, price, cur = "USD"]) =>
+  price.toLocaleString("es-ES", {maximumFractionDigits: 2}) + (cur === "EUR" ? " €" : " $");
 const PF_SKIP = "No contar";
 const PF_EMPTY = "#232736";
 const PF_LEVELS = [.3, .48, .66, .83, 1];
@@ -2018,7 +2042,7 @@ function pfDetectedPlan(st) {
   const detected = data?.profile?.plans?.[st.name];
   if (!detected) return null;
   const found = (PF_PLANS[st.service] || []).find(([label]) => label.toLowerCase() === detected.toLowerCase());
-  return found ? {label: found[0], price: found[1], currency: "USD", auto: true} : {label: detected, price: null, auto: true};
+  return found ? {label: found[0], price: found[1], currency: found[2] || "USD", auto: true} : {label: detected, price: null, auto: true};
 }
 function pfPlanOf(st) {
   const saved = pfInfo.plans?.[st.name];
@@ -3256,14 +3280,15 @@ function pfPlanRows() {
     const known = saved && catalog.find(([label]) => label === saved.label);
     const choice = !saved ? "auto" : saved.label === PF_SKIP ? "skip" : known ? known[0] : "custom";
     const price = saved?.price ?? detected?.price ?? "";
+    const shownCurrency = saved ? saved.currency : detected?.currency;
     const options = `<option value="auto"${choice === "auto" ? " selected" : ""}>Automático</option>` +
-      catalog.map(([label, usd]) => `<option value="${esc(label)}"${choice === label ? " selected" : ""}>${esc(label)} · ${usd} $</option>`).join("") +
+      catalog.map(plan => `<option value="${esc(plan[0])}"${choice === plan[0] ? " selected" : ""}>${esc(plan[0])} · ${pfPlanPrice(plan)}</option>`).join("") +
       `<option value="custom"${choice === "custom" ? " selected" : ""}>Otro precio</option><option value="skip"${choice === "skip" ? " selected" : ""}>${PF_SKIP}</option>`;
     return `<div class="pf-plan" data-name="${esc(st.name)}" data-service="${st.service}">
       <span>${dot(PF_SERVICES[st.service].color())}${esc(st.name)}${detected ? `<small>detectado: ${esc(detected.label)}</small>` : ""}</span>
       <select aria-label="Plan de ${esc(st.name)}" data-plan-select="${i}">${options}</select>
       <input type="number" min="0" max="10000" step="0.01" inputmode="decimal" aria-label="Precio al mes de ${esc(st.name)}" value="${choice === "skip" ? "" : esc(price)}"${choice === "skip" ? " disabled" : ""}>
-      <select aria-label="Moneda de ${esc(st.name)}"${choice === "skip" ? " disabled" : ""}><option value="USD"${saved?.currency !== "EUR" ? " selected" : ""}>$</option><option value="EUR"${saved?.currency === "EUR" ? " selected" : ""}>€</option></select>
+      <select aria-label="Moneda de ${esc(st.name)}"${choice === "skip" ? " disabled" : ""}><option value="USD"${shownCurrency !== "EUR" ? " selected" : ""}>$</option><option value="EUR"${shownCurrency === "EUR" ? " selected" : ""}>€</option></select>
     </div>`;
   }).join("");
 }
@@ -3383,10 +3408,11 @@ byId("pfPlans").addEventListener("change", e => {
   if (select.value === "skip") input.value = "";
   else if (select.value === "auto") {
     const stream = data.profile.streams.find(st => st.name === row.dataset.name);
-    input.value = stream ? pfDetectedPlan(stream)?.price ?? "" : "";
-    currency.value = "USD";
+    const detected = stream ? pfDetectedPlan(stream) : null;
+    input.value = detected?.price ?? "";
+    currency.value = detected?.currency || "USD";
   }
-  else if (found) { input.value = found[1]; currency.value = "USD"; }
+  else if (found) { input.value = found[1]; currency.value = found[2] || "USD"; }
   else if (select.value === "custom") input.focus();
 });
 byId("pfExport").addEventListener("click", pfExport);
@@ -3849,6 +3875,105 @@ document.querySelectorAll("dialog").forEach(d => {
     (target || (view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({preventScroll: true});
   });
 });
+// ---- Actualizaciones: el motor consulta la última release de GitHub, la descarga y la comprueba;
+// la app (Mac o Windows) la instala al cerrarse. Desde el proyecto solo se avisa.
+const updateBridge = () => window.webkit?.messageHandlers?.chostoken
+  ? m => window.webkit.messageHandlers.chostoken.postMessage(m)
+  : window.chrome?.webview ? m => window.chrome.webview.postMessage(m) : null;
+let updateState = null, updateTimer = null;
+async function updateRequest(action) {
+  const res = await apiRequest("/api/actualizacion", action
+    ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action})} : {});
+  if (!res.ok) throw new Error("Sin respuesta del motor.");
+  return res.json();
+}
+const updateMB = n => (n / 1048576).toLocaleString("es-ES", {maximumFractionDigits: 1}) + " MB";
+const updateName = (version, revision) => "v" + version + (revision && revision !== "local" ? " · " + revision : "");
+function renderUpdate(s) {
+  updateState = s;
+  const latest = s.latest, staged = s.staged;
+  const target = staged || latest;
+  byId("versionLabel").textContent = "ChosToken " + updateName(s.current.version, s.current.revision);
+  byId("updateBadge").hidden = s.state !== "ready";
+  const text = byId("updateText"), action = byId("updateAction"), hint = byId("updateHint"), notes = byId("updateNotes");
+  const progress = byId("updateProgress"), check = byId("updateCheck"), page = byId("updatePage");
+  const busy = ["checking", "downloading", "verifying"].includes(s.state);
+  const bridge = updateBridge();
+  action.hidden = true; hint.hidden = true; progress.hidden = true;
+  check.disabled = busy;
+  check.textContent = latest ? "Buscar de nuevo" : "Buscar actualizaciones";
+  page.hidden = !(latest && s.available && !bridge);
+  if (latest) page.href = latest.url;
+  notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready");
+  if (!notes.hidden) notes.textContent = latest.notes;
+  const installed = "Tienes " + updateName(s.current.version, s.current.revision) + ".";
+  if (s.state === "checking") text.textContent = "Buscando la última versión en GitHub…";
+  else if (s.state === "downloading") {
+    text.textContent = `Descargando ${target.name || target.tag}… ${updateMB(s.received)} de ${updateMB(s.total)}`;
+    progress.hidden = false; progress.value = s.total ? s.received / s.total : 0;
+  } else if (s.state === "verifying") {
+    text.textContent = "Comprobando la descarga…";
+    progress.hidden = false; progress.removeAttribute("value");
+  } else if (s.state === "ready") {
+    text.textContent = `La versión ${target.tag} está descargada y comprobada.`;
+    if (bridge) {
+      action.hidden = false; action.disabled = false;
+      action.textContent = "Reiniciar e instalar";
+      hint.hidden = false;
+      hint.textContent = "ChosToken se cerrará unos segundos y se abrirá solo con la versión nueva. Tus datos no se tocan.";
+    } else {
+      hint.hidden = false;
+      hint.textContent = "Para instalarla, abre el menú del icono de ChosToken y elige «Instalar actualización».";
+    }
+  } else if (s.state === "error") {
+    text.textContent = s.message || "No se pudo completar la actualización.";
+  } else if (!latest) {
+    text.textContent = installed + " Pulsa el botón para comprobar si hay una versión nueva.";
+  } else if (!s.available) {
+    text.textContent = installed + " Es la última versión publicada.";
+  } else {
+    const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString("es-ES", {day: "numeric", month: "long", year: "numeric"}) : "";
+    text.textContent = `Hay una versión nueva: ${latest.name}${date}. ${installed}`;
+    if (s.canInstall) {
+      action.hidden = false; action.disabled = false;
+      action.textContent = "Descargar e instalar";
+    } else {
+      hint.hidden = false;
+      hint.textContent = !s.kind
+        ? "Estás usando el proyecto: actualízalo con git pull o descarga la versión desde GitHub."
+        : "La release no incluye el archivo para tu sistema. Descárgala desde GitHub.";
+      page.hidden = false;
+    }
+  }
+  clearTimeout(updateTimer);
+  if (busy) updateTimer = setTimeout(() => updateRequest().then(renderUpdate).catch(() => {}), 600);
+}
+function updateFailed() {
+  byId("updateText").textContent = "No se pudo hablar con el motor de ChosToken.";
+  byId("updateCheck").disabled = false;
+}
+byId("updateOpen").addEventListener("click", e => {
+  showChosDialog(byId("updateDialog"), e.currentTarget);
+  // Al abrirlo se busca directamente, salvo que ya haya una descarga en marcha o lista.
+  if (updateState && ["downloading", "verifying", "ready"].includes(updateState.state)) renderUpdate(updateState);
+  else { byId("updateText").textContent = "Buscando la última versión en GitHub…"; updateRequest("buscar").then(renderUpdate).catch(updateFailed); }
+});
+byId("updateCheck").addEventListener("click", () => {
+  byId("updateCheck").disabled = true;
+  byId("updateText").textContent = "Buscando la última versión en GitHub…";
+  updateRequest("buscar").then(renderUpdate).catch(updateFailed);
+});
+byId("updateAction").addEventListener("click", () => {
+  const action = byId("updateAction");
+  action.disabled = true;
+  if (updateState?.state === "ready") {
+    const bridge = updateBridge();
+    if (bridge) { byId("updateText").textContent = "Cerrando ChosToken para instalar…"; bridge("instalar-actualizacion"); }
+    return;
+  }
+  updateRequest("descargar").then(renderUpdate).catch(updateFailed);
+});
+updateRequest().then(renderUpdate).catch(() => {});
 let panelOpen = true, panelActive = null;
 let pollTimer, clockTimer;
 function setPanelOpen(open) {

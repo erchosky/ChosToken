@@ -260,7 +260,7 @@ def motor_mac(work, dest, sdk_cache=None):
 # Todo lo que importa ai_usage.py, comprobado con el motor ya recortado.
 MOTOR_CHECK = ("import sys, argparse, base64, bisect, collections, concurrent.futures, datetime, glob, hashlib, "
                "http.server, json, mmap, ntpath, pickle, platform, shutil, signal, sqlite3, ssl, subprocess, "
-               "tempfile, threading, urllib.request, webbrowser, encodings.idna, unicodedata; "
+               "tempfile, threading, urllib.request, webbrowser, zipfile, encodings.idna, unicodedata; "
                "assert sys.prefix == sys.argv[1]; "
                # Además se carga el propio motor: si importa algo que se ha recortado, la compilación falla aquí.
                "sys.path.insert(0, sys.argv[2]); import ai_usage")
@@ -441,10 +441,13 @@ def validate_archive(path, expected, manifest):
                     raise ValueError(f"No se pudo verificar el contenido empaquetado: {name}")
 
 
-def create_archive(stage, archive_path):
+def create_archive(stage, archive_path, include=None):
+    """include: si se da, solo entran esas carpetas o archivos de primer nivel de stage."""
     files = []
     for path in sorted(stage.rglob("*")):
         relative = path.relative_to(stage)
+        if include is not None and relative.parts[0] not in include:
+            continue
         if path.is_symlink() or any(
             part.startswith(".env") or part in (".git", ".local", ".cache", "__pycache__", "dist")
             or part.endswith(".log") for part in relative.parts
@@ -518,6 +521,14 @@ def main():
             checksum.write_text(f"{digest}  {name}\n", encoding="utf-8")
             checksum.replace(output / (name + ".sha256"))
             print(f"{target_zip.name}: {digest}")
+            # Uno por plataforma para la release de GitHub: el actualizador de la app busca los que
+            # acaban en -macOS.zip y -Windows.zip (con LEEME.txt y su SHA256SUMS dentro).
+            for folder in ("macOS", "Windows"):
+                platform_zip = Path(tmp) / f"{folder}.zip"
+                create_archive(stage, platform_zip, {folder, "LEEME.txt"})
+                published = output / f"ChosToken-{VERSION}-{folder}.zip"
+                platform_zip.replace(published)
+                print(f"{published.name}: {file_sha256(published)}")
 
 
 if __name__ == "__main__":
