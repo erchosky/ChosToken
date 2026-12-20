@@ -93,7 +93,44 @@ def unpack(name, work, sdk_cache=None):
     return dest
 
 
-PANEL = ("dashboard.html", "ai_usage.py", "precios.json", "assets/logo.png")
+PANEL_BASE = ("dashboard.html", "ai_usage.py", "precios.json", "assets/logo.png")
+WEB_EXTENSIONS = (".css", ".js", ".png", ".svg", ".json")
+
+
+def discover_tree(folder: str, extensions: tuple[str, ...], source: Path | None = None) -> tuple[str, ...]:
+    """Devuelve rutas relativas POSIX ordenadas bajo `folder` con las extensiones permitidas.
+
+    Si la carpeta no existe o está vacía, devuelve una tupla vacía."""
+    base_root = ROOT if source is None else source
+    folder_path = base_root / folder
+    if not folder_path.is_dir() or folder_path.is_symlink():
+        return ()
+    root_resolved = base_root.resolve()
+    found = []
+    for path in sorted(folder_path.rglob("*")):
+        if path.is_symlink() or not path.is_file():
+            continue
+        rel = path.relative_to(base_root)
+        if any(part in ("__pycache__", ".git", ".cache") or part.startswith(".") for part in rel.parts):
+            continue
+        if path.suffix.lower() not in extensions:
+            continue
+        if not path.resolve().is_relative_to(root_resolved):
+            continue
+        found.append(rel.as_posix())
+    return tuple(found)
+
+
+def panel_files(source: Path | None = None) -> tuple[str, ...]:
+    """Archivos necesarios para ejecutar el motor y servir el panel modular."""
+    return (
+        PANEL_BASE
+        + discover_tree("chostoken", (".py",), source)
+        + discover_tree("web", WEB_EXTENSIONS, source)
+    )
+
+
+PANEL = panel_files(ROOT)
 LAUNCHERS = tuple(
     f"{name}.{ext}"
     for name in ("Abrir ChosToken", "Conectar otra cuenta de Claude",
@@ -104,13 +141,17 @@ WIZARD_ART = tuple(f"windows/{name}" for name in (
     "asistente-grande-164.png", "asistente-grande-328.png",
     "asistente-pequeno-55.png", "asistente-pequeno-110.png",
 ))
+_OPTIONAL_PROJECT_FILES = tuple(
+    name for name in ("README.md", "README.en.md", "CONTRIBUTING.md", "test_i18n.py")
+    if (ROOT / name).is_file()
+)
 PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
     "LEEME.md", "AGENTS.md", "AUDITORIA.md", "AUDITORIA_RENDIMIENTO.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
-    "test_ai_usage.py", "test_cost_impact.py", "test_distribuir.py",
+    "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
     "test_ingestion_regression.py", "test_perfil.py", "probar_offline.py",
-)
+) + _OPTIONAL_PROJECT_FILES
 
 
 def source_file(name, source=None):
@@ -261,10 +302,10 @@ def motor_mac(work, dest, sdk_cache=None):
         run(exe, "-B", "-s", "-S", "-c", MOTOR_CHECK, dest, dest.parent, env=dict(env, CHOSTOKEN_DATA=data))
 
 
-# Todo lo que importa ai_usage.py, comprobado con el motor ya recortado.
+# Todo lo que importa ai_usage.py (y chostoken/), comprobado con el motor ya recortado.
 MOTOR_CHECK = ("import sys, argparse, base64, bisect, collections, concurrent.futures, datetime, glob, hashlib, "
                "http.server, json, mmap, ntpath, pickle, platform, shutil, signal, sqlite3, ssl, subprocess, "
-               "tempfile, threading, urllib.request, webbrowser, zipfile, encodings.idna, unicodedata; "
+               "tempfile, threading, types, urllib.request, webbrowser, zipfile, encodings.idna, unicodedata; "
                "assert sys.prefix == sys.argv[1]; "
                # Además se carga el propio motor: si importa algo que se ha recortado, la compilación falla aquí.
                "sys.path.insert(0, sys.argv[2]); import ai_usage")
@@ -276,7 +317,7 @@ def mac(work, out, info, sdk_cache=None, source=None):
     resources = contents / "Resources"
     binaries = contents / "MacOS"
     binaries.mkdir(parents=True)
-    copy_files(resources, PANEL, source)
+    copy_files(resources, panel_files(source) if source is not None else PANEL, source)
     write_build_info(resources, info)
     iconset = work / "AppIcon.iconset"
     iconset.mkdir(exist_ok=True)
@@ -362,7 +403,7 @@ def windows(work, out, info, sdk_cache=None, source=None):
     wv = unpack("wv.zip", work, sdk_cache)
     shutil.copytree(unpack("win.zip", work, sdk_cache), out / "motor")
     prune_windows_motor(out / "motor")
-    copy_files(out, PANEL, source)
+    copy_files(out, panel_files(source) if source is not None else PANEL, source)
     write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))

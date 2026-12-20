@@ -91,8 +91,10 @@ es.FaltaWebView=Para ver el panel dentro de ChosToken hace falta Microsoft Edge 
 Name: "escritorio"; Description: "{cm:Escritorio}"; GroupDescription: "{cm:Accesos}"
 
 [InstallDelete]
-; El Python incluido se sustituye entero: así no quedan módulos de una versión anterior.
+; El Python incluido, el paquete del motor y los activos web se sustituyen enteros: así no quedan restos antiguos.
 Type: filesandordirs; Name: "{app}\motor"
+Type: filesandordirs; Name: "{app}\chostoken"
+Type: filesandordirs; Name: "{app}\web"
 
 [Files]
 #ifdef SignTool
