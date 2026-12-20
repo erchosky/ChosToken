@@ -94,6 +94,8 @@ Con Inno Setup 6 instalado (o su ISCC.exe en CHOSTOKEN_ISCC), `windows` y `todo`
 
 Para publicar una versión que las apps puedan instalar solas, sube VERSION en ai_usage.py si hace falta, haz commit y crea la release desde ese commit con la etiqueta `v<versión>-<7 primeros caracteres del commit>` (por ejemplo, v1.2-abc1234). Al publicarla, el flujo «Compilar la release» de GitHub Actions compila en un Mac y en un Windows de GitHub y sube los tres archivos: ChosToken-<versión>-completo.zip, ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows-Setup.exe. Antes comprueba que la etiqueta coincide con VERSION y con el commit. La app compara su build-info.json con la etiqueta: se actualiza si sube la versión o si, con la misma versión, la release es de otro commit. Una compilación sin revisión (con cambios sin guardar) solo se actualiza cuando sube la versión.
 
+El texto de la release es lo que la gente lee en el aviso de versión nueva. Parte de `.github/plantilla-notas.md`: frases cortas, listas con «- Etiqueta: texto» y títulos de una línea acabados en «:» («Novedades:», «Cómo actualizar:»). Así se lee bien en GitHub, con formato en el aviso de la 1.3 en adelante y también sin formato en las apps 1.1 y 1.2, que lo enseñan como texto. Evita negritas, comillas invertidas y «##»: en esas apps se ven los símbolos. La sección «Descargas:» va la última, porque el aviso de la app no la enseña.
+
     gh release create v1.2-abc1234 --target abc1234 --title "ChosToken 1.2" --notes "Novedades"
 
 El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
