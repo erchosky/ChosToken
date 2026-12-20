@@ -113,16 +113,26 @@ class Rendimiento(unittest.TestCase):
         self.assertNotIn(image_id, keys)
         self.assertIn(app.gemini_image_reference(image_id), keys)
 
-    def test_nombre_implicito_no_expone_email_ni_id(self):
+    def test_nombre_implicito_solo_primeras_letras(self):
         mocked_email = "nombre.privado@example.invalid"
         account = "identificador-no-publico"
         name = app.short_name(mocked_email, account)
-        self.assertNotIn("nombre", name)
+        self.assertEqual(name, "Nomb")  # solo las 4 primeras letras, sin dominio ni id
+        self.assertNotIn("@", name)
         self.assertNotIn("identificador", name)
         self.assertNotIn("knownAccounts", app.load_state())
         self.assertEqual(name, app.short_name(None, account))
         self.assertEqual(app.claude_account_reference(app.claude_account_reference(account)),
                          app.claude_account_reference(account))
+
+    def test_email_tag_distingue_correos_parecidos(self):
+        with patch.dict(app.ACCOUNT_NAMES, {"a": "anaperez@example.invalid"}, clear=True):
+            self.assertEqual(app.email_tag("ana.otra@example.invalid"), "Anao")
+        with patch.dict(app.ACCOUNT_NAMES, {}, clear=True):
+            self.assertEqual(app.email_tag("marcosraw@example.invalid"), "Marc")
+            self.assertEqual(app.email_tag("jo@example.invalid"), "Jo")
+            self.assertEqual(app.email_tag("Íñigo@example.invalid"), "Inig")
+            self.assertIsNone(app.email_tag("@example.invalid"))
 
     def test_estado_en_paralelo(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -1116,7 +1126,7 @@ class Actualizaciones(unittest.TestCase):
         self.data.mkdir()
         env = patch.multiple(app, HERE=self.app_dir, DATA=self.data, SYSTEM="Windows", VERSION="1.0",
                              _update={"state": "idle", "release": None, "received": 0, "total": 0,
-                                      "message": None, "checkedAt": None})
+                                      "message": None, "checkedAt": None}, _update_auto=[None])
         env.start()
         self.addCleanup(env.stop)
 
@@ -1268,6 +1278,16 @@ class Actualizaciones(unittest.TestCase):
         binary = self.root / "ext/ChosToken.app/Contents/MacOS/ChosToken"
         self.assertTrue(os.access(binary, os.X_OK))
         self.assertFalse((self.root / "ext/ChosToken.app/._Contents").exists())
+
+    def test_comprobacion_automatica_espaciada(self):
+        body = self.windows_zip()
+        with self.fake_http(self.release(body), body) as http:
+            self.assertTrue(app.auto_check_update()["available"])
+            self.assertTrue(app.auto_check_update()["available"])
+            self.assertEqual(http.call_count, 1)
+            app._update_auto[0] -= app.UPDATE_AUTO_SECONDS
+            app.auto_check_update()
+            self.assertEqual(http.call_count, 2)
 
     def test_proyecto_solo_avisa(self):
         (self.app_dir / "ChosToken.exe").unlink()

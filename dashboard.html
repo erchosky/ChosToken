@@ -71,7 +71,14 @@
   .version-line { margin-top: 8px; }
   .link { background: none; border: 0; padding: 0; color: var(--accent); font-weight: 500; font-size: inherit; }
   .link:hover { background: none; color: white; text-decoration: underline; }
-  #updateBadge { color: var(--codex); }
+  /* LED del pie: verde si estás al día, rojo si hay una versión nueva. Se enciende sin tener que pulsar. */
+  .update-led { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+  .update-led.aldia { background: var(--codex); box-shadow: 0 0 6px rgba(82, 217, 179, .7); }
+  .update-led.nueva { background: var(--critical); box-shadow: 0 0 7px rgba(255, 114, 127, .85); }
+  @media (prefers-reduced-motion: no-preference) {
+    .update-led.nueva { animation: latido 1.6s ease-in-out infinite; }
+    @keyframes latido { 50% { opacity: .35; box-shadow: none; } }
+  }
   #updateDialog { width: min(94%, 470px); }
   #updateDialog progress { width: 100%; margin-top: 14px; accent-color: #b6a5ff; }
   #updateNotes { margin-top: 14px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; color: var(--dim); background: #10121a; border-radius: 9px; padding: 12px; }
@@ -459,7 +466,11 @@
   .pf-row { display: flex; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
   .pf-row span { color: var(--dim); }
   .pf-row b { font-weight: 560; text-align: right; overflow-wrap: anywhere; }
-  .pf-fun { margin-top: 14px; color: var(--dim); font-size: 13px; }
+  .pf-fun { margin-top: 14px; color: var(--dim); font-size: 13px; cursor: pointer; border-radius: 6px; }
+  .pf-fun:hover { color: var(--text); }
+  .pf-fun:empty { cursor: default; }
+  .pf-fun { transition: opacity .22s ease; }
+  .pf-fun.pf-swap { opacity: 0; }
   .pf-model { font-size: 13px; }
   .pf-model .top { display: flex; justify-content: space-between; gap: 6px 10px; padding: 0; flex-wrap: wrap; }
   .pf-model .top span { color: var(--faint); }
@@ -864,8 +875,8 @@
           <div class="pf-grid">
             <section class="box"><div class="head"><h2><i data-icon="layers"></i>Desglose de tokens</h2>
                 <div class="switch" role="group" aria-label="Incluir la lectura de caché"><button data-pfmix="all">Con caché leída</button><button data-pfmix="nocache">Sin caché leída</button></div></div>
-              <div id="pfMix"></div><p class="pf-fun" id="pfFun"></p></section>
-            <section class="box"><h2><i data-icon="clock"></i>Reloj de 24 horas</h2><div class="pf-clock" id="pfClock"></div><p class="pf-fun" id="pfHourText"></p></section>
+              <div id="pfMix"></div><p class="pf-fun" id="pfFun" role="button" tabindex="0" title="Pulsa para ver otra comparación"></p></section>
+            <section class="box"><h2><i data-icon="clock"></i>Reloj de 24 horas</h2><div class="pf-clock" id="pfClock"></div><p class="pf-fun" id="pfHourText" role="button" tabindex="0" title="Pulsa para ver otro dato"></p></section>
           </div>
         </div>
         <div role="tabpanel" id="pfModelsPanel" aria-labelledby="pfModelsTab" tabindex="0" hidden>
@@ -890,7 +901,7 @@
       </div>
     </section>
     <p class="note">Los importes estiman el valor de los tokens a precio de API. <span id="unpriced" class="warning"></span> <button class="info" data-dialog="prices" aria-label="Consultar precios y cambio"><i data-icon="info"></i></button></p>
-    <p class="note version-line"><span id="versionLabel">ChosToken</span> · <button class="link" id="updateOpen">Buscar actualizaciones</button><span id="updateBadge" hidden> · versión nueva lista</span></p>
+    <p class="note version-line"><span id="versionLabel">ChosToken</span> · <button class="link" id="updateOpen"><span class="update-led" id="updateLed" hidden aria-hidden="true"></span><span id="updateOpenText">Buscar actualizaciones</span></button></p>
   </div>
 </main>
 <dialog id="connect" aria-labelledby="connectTitle">
@@ -1964,10 +1975,36 @@ const PF_LEVELS = [.3, .48, .66, .83, 1];
 const PF_WEEKDAYS = ["lun", "", "mié", "", "vie", "", ""];
 const PF_MIX = [["Entrada", 7, "#86b6ff"], ["Salida", 8, "#ff956e"], ["Caché leída", 9, "#52d9b3"], ["Caché escrita", 10, "#b3a2ff"]];
 const PF_MILESTONES = [1e6, 1e7, 1e8, 5e8, 1e9, 2.5e9, 5e9, 1e10, 2.5e10, 5e10, 1e11, 2.5e11, 5e11, 1e12];
-const PF_BOOKS = [  // tokens aproximados de cada obra (entrada + salida)
-  ["El principito", 28e3], ["1984", 123e3], ["El Señor de los Anillos", 640e3],
-  ["Don Quijote", 760e3], ["la Biblia", 1.05e6], ["toda la saga de Harry Potter", 1.4e6],
+// Referencias aproximadas en tokens: ~1,33 tokens por palabra en inglés y ~2 en español.
+const PF_BOOKS = [
+  ["un tuit", 70], ["la letra de una canción", 400], ["un artículo de Wikipedia", 900],
+  ["un cuento de los hermanos Grimm", 3e3], ["un artículo científico", 9e3],
+  ["todo lo que habla una persona en un día", 21e3], ["El principito", 28e3], ["la Constitución española", 30e3],
+  ["el guion de una película", 33e3], ["El viejo y el mar", 36e3], ["una tesis doctoral", 110e3], ["1984", 123e3],
+  ["El Hobbit", 127e3], ["Cien años de soledad", 260e3], ["El Señor de los Anillos", 640e3], ["Don Quijote", 760e3],
+  ["Guerra y paz", 780e3], ["la Biblia", 1.05e6], ["todos los diálogos de Friends", 1.2e6],
+  ["las obras completas de Shakespeare", 1.2e6], ["toda la saga de Harry Potter", 1.4e6],
+  ["En busca del tiempo perdido", 1.7e6], ["los cinco libros de Canción de hielo y fuego", 2.4e6],
+  ["todos los diálogos de Los Simpson", 3.6e6], ["todo lo que habla una persona en un año", 7.8e6],
+  ["todo lo que habla una persona en toda su vida", 6e8], ["una biblioteca de 10.000 libros", 1.3e9],
+  ["toda la Wikipedia en inglés", 6.3e9],
 ];
+// Alturas en metros para la pila de folios y distancias en metros para el texto en una línea.
+const PF_HEIGHTS = [["una lata de refresco", .12], ["una mesa", .75], ["una persona", 1.75], ["una jirafa", 5.5],
+  ["un edificio de 10 plantas", 30], ["la Sagrada Familia", 172.5], ["la Torre Eiffel", 330], ["el Burj Khalifa", 828],
+  ["el Everest", 8849], ["un avión en crucero", 11e3], ["la Estación Espacial Internacional", 408e3]];
+const PF_DISTANCES = [["una piscina olímpica", 50], ["un campo de fútbol", 105], ["la Gran Vía de Madrid", 1300],
+  ["una maratón", 42195], ["el camino de Madrid a Toledo", 70e3], ["el camino de Madrid a Valencia", 355e3],
+  ["el camino de Madrid a Barcelona", 505e3], ["la Península de punta a punta", 1e6],
+  ["el vuelo de Madrid a Nueva York", 5.77e6], ["la vuelta al mundo", 40075e3], ["la distancia a la Luna", 384400e3]];
+// Precios orientativos en euros, electricidad en Wh y agua en mL.
+const PF_THINGS = [["cafés", 1.5], ["entradas de cine", 9, "unas"], ["menús del día", 13], ["meses de Netflix", 13],
+  ["videojuegos nuevos", 70], ["consolas", 500, "unas"], ["iPhones", 1100], ["coches utilitarios", 18e3]];
+const PF_ENERGY = [["horas de bombilla LED", 10], ["cargas de móvil", 15], ["cargas de portátil", 60],
+  ["km en coche eléctrico", 150], ["días de nevera", 1000], ["meses de luz de un hogar", 270e3]];
+const PF_WATER = [["vasos de agua", 250], ["botellas de 1,5 L", 1500], ["duchas de 5 minutos", 5e4],
+  ["bañeras llenas", 15e4], ["piscinas olímpicas", 2.5e9]];
+const PF_WORDS_PER_TOKEN = .75, PF_TOKENS_PER_PAGE = 400, PF_ROTATE_MS = 12000;
 const PF_LEVEL_NAMES = [[1e10, "Diamante", "#b9f2ff"], [1e9, "Platino", "#d9dcf2"], [1e8, "Oro", "#ffd36b"],
   [1e7, "Plata", "#c8ccd8"], [0, "Bronce", "#e0a273"]];
 let pfState = {services: [], off: [], period: "365", mode: "daily", mix: "all"};
@@ -2220,13 +2257,129 @@ function pfAggregate(history = pfHistory()) {
 function pfLevel(tokens) {
   return PF_LEVEL_NAMES.find(([min]) => tokens >= min);
 }
-function pfFunLine(a) {
-  const io = a.sum[7] + a.sum[8];
-  if (!(io > 0)) return "";
-  const book = [...PF_BOOKS].reverse().find(([, t]) => io / t >= 2) || PF_BOOKS[0];
-  const times = io / book[1];
-  return `Tu entrada y tu salida equivalen a ~${times >= 10 ? integer.format(times) : decimal.format(times)}× ${book[0]} (aprox.).`;
+// Las dos frases (desglose y reloj) giran a la vez: cambian cada día, cada 12 s y con un clic.
+let pfTick = 0;
+function pfPick(list) {
+  if (!list.length) return "";
+  const seed = pfDiff("2024-01-01", dateKey(new Date()));
+  return list[(seed + pfTick) % list.length];
 }
+const pfTimes = x => (x >= 10 ? integer : decimal).format(x);
+const pfPlural = (n, one, many) => `${pfTimes(n)} ${n >= 1 && n < 1.5 ? one : many}`;
+function pfSpan(sec) {
+  const h = sec / 3600, d = h / 24;
+  if (h < 1) return `${integer.format(Math.max(1, sec / 60))} min`;
+  if (h < 48) return `${decimal.format(h)} h`;
+  if (d < 60) return `${integer.format(d)} días`;
+  if (d < 730) return `${integer.format(d / 30.44)} meses`;
+  return `${decimal.format(d / 365.25)} años`;
+}
+function pfMeters(m) {
+  if (m < 1) return `${integer.format(Math.max(1, m * 100))} cm`;
+  if (m < 1000) return `${decimal.format(m)} m`;
+  return `${(m >= 1e5 ? integer : decimal).format(m / 1000)} km`;
+}
+// Cosas de la lista que caben entre `min` y `max` veces en `value`, de la más grande a la más pequeña.
+function pfFits(list, value, min = 2, max = 5000) {
+  return list.filter(([, unit]) => value / unit >= min && value / unit <= max).reverse();
+}
+// Coge hasta `n` elementos repartidos por toda la lista, para que haya escalas distintas.
+function pfSpread(list, n) {
+  if (list.length <= n) return list;
+  return Array.from({length: n}, (_, i) => list[Math.round(i * (list.length - 1) / (n - 1))]);
+}
+function pfFunLines(a) {
+  const io = a.sum[7] + a.sum[8], out = a.sum[8], cat = {};
+  const add = (kind, text) => { (cat[kind] = cat[kind] || []).push(text); };
+  if (!(io > 0) && !(a.sum[0] > 0)) return [];
+  // 1. Obras y textos: de un tuit a la Wikipedia, según lo que hayas movido.
+  if (io > 0) {
+    const fits = pfFits(PF_BOOKS, io);
+    if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
+    const forms = [
+      (x, n) => `Tu entrada y tu salida equivalen a ~${x}× ${n} (aprox.).`,
+      (x, n) => `Con todo lo que has movido con la IA cabrían ~${x}× ${n}.`,
+      (x, n) => `En texto puro, lo tuyo da para ~${x}× ${n} (aprox.).`,
+      (x, n) => `Para hacerte una idea: es como ~${x}× ${n}.`,
+    ];
+    pfSpread(fits, 4).forEach(([name, t], i) => add("obras", forms[i % forms.length](pfTimes(io / t), name)));
+  }
+  // 2. Progreso: hitos, niveles y rachas, con el ritmo real del periodo.
+  const perDay = a.sum[0] / Math.max(1, a.span);
+  const level = pfLevel(a.allTime), next = PF_LEVEL_NAMES[PF_LEVEL_NAMES.indexOf(level) - 1];
+  // Solo se da el plazo si es razonable: decir «en 18 años» no anima a nadie.
+  const eta = goal => perDay > 0 && (goal - a.allTime) / perDay <= 730 ? ` A tu ritmo, en ~${pfSpan((goal - a.allTime) / perDay * 86400)}.` : "";
+  const days = a.activeKeys.length;
+  if (days <= 3 || a.allTime < 1e6) {
+    add("progreso", `Acabas de empezar: ${compact(a.allTime)} tokens en ${pfPlural(days, "día", "días")}. Cada conversación suma.`);
+    if (a.first) add("progreso", `Tu primer día con la IA fue el ${pfLongDay(a.first)}. Esto no ha hecho más que empezar.`);
+  }
+  const milestone = PF_MILESTONES.find(m => m > a.allTime);
+  if (milestone && !(next && milestone === next[0])) add("progreso", `Siguiente hito: ${compact(milestone)} tokens. Te faltan ${compact(milestone - a.allTime)}.${eta(milestone)}`);
+  add("progreso", next ? `Nivel ${level[1]}: te quedan ${compact(next[0] - a.allTime)} tokens para ${next[1]}.${eta(next[0])}`
+    : `Nivel Diamante: ${compact(a.allTime)} tokens. Ya no hay nivel más alto, solo récords.`);
+  if (a.current >= 2) add("progreso", a.current >= a.record && a.record >= 3
+    ? `¡Estás en tu mejor racha: ${a.current} días seguidos!` : `Llevas ${a.current} días seguidos usando la IA. Récord: ${a.record}.`);
+  if (a.span >= 7 && a.active) add("progreso", `Has usado la IA ${a.active} de los ${a.span} días del periodo (${pfPct(100 * a.active / a.span, a.active / a.span < .01 ? 1 : 0)}).`);
+  // 3. Tiempo humano: leer, escuchar o teclear lo que te ha escrito la IA.
+  if (out > 0) {
+    const words = out * PF_WORDS_PER_TOKEN;
+    add("tiempo", `Leer de corrido todo lo que te ha escrito la IA, a 250 palabras por minuto, te llevaría ~${pfSpan(words / 250 * 60)} sin parar.`);
+    add("tiempo", `Como audiolibro (150 palabras por minuto), lo que te ha escrito la IA duraría ~${pfSpan(words / 150 * 60)}.`);
+    const work = words / 40 / 60 / 8;
+    add("tiempo", work >= 440
+      ? `Teclear a mano lo que te ha escrito la IA (40 palabras por minuto, 8 h al día) te llevaría ~${decimal.format(work / 220)} años laborables.`
+      : `Teclear a mano lo que te ha escrito la IA (40 palabras por minuto, 8 h al día) te llevaría ~${pfPlural(Math.max(1, work), "jornada", "jornadas")}.`);
+    if (a.agentSeconds > 600) {
+      const wpm = words / (a.agentSeconds / 60);
+      if (wpm >= 40) add("tiempo", `Mientras trabaja, la IA te escribe a ~${integer.format(wpm)} palabras por minuto: ${pfTimes(wpm / 40)}× más rápido que tecleando.`);
+    }
+  }
+  // 4. Papel: pila de folios y texto en una sola línea (~4 caracteres por token, 2,5 mm cada uno).
+  if (io > 0) {
+    const pages = io / PF_TOKENS_PER_PAGE, pile = pages * .05 / 1000;  // 0,1 mm por folio a doble cara
+    const tall = [...PF_HEIGHTS].reverse().find(([, h]) => pile >= h);
+    add("papel", `Impreso a doble cara serían ~${integer.format(Math.max(1, pages))} páginas: una pila de ${pfMeters(pile)}` +
+      (tall ? (pile / tall[1] >= 2 ? `, ${pfTimes(pile / tall[1])}× la altura de ${tall[0]}.` : `, más alta que ${tall[0]}.`) : "."));
+    const line = io * 4 * .0025;
+    const far = [...PF_DISTANCES].reverse().find(([, d]) => line >= d);
+    add("papel", `Escrito en una sola línea, tu texto mediría ${pfMeters(line)}` +
+      (far ? (line / far[1] >= 2 ? `: como recorrer ${pfTimes(line / far[1])} veces ${far[0]}.` : `: más que ${far[0]}.`) : "."));
+  }
+  // 5. Dinero, electricidad y agua: los valores reales del periodo convertidos en cosas.
+  const eur = a.sum[2] * pfRate();
+  if (eur > 0) {
+    const value = (a.sum[3] ? "al menos " : "") + money(a.sum[2]);
+    pfSpread(pfFits(PF_THINGS, eur, 3, 9999), 2).forEach(([name, price, some = "unos"]) =>
+      add("dinero", `A precio de API, lo de este periodo valdría ${value}: ${some} ${integer.format(eur / price)} ${name}.`));
+    if (a.active) add("dinero", `Cada día que usas la IA mueves ~${money(a.sum[2] / a.active)} a precio de API.`);
+  }
+  pfSpread(pfFits(PF_ENERGY, a.sum[4], 2, 99999), 2).forEach(([name, wh]) =>
+    add("energia", `La electricidad estimada (${formatWh(a.sum[4])}) daría para ~${integer.format(a.sum[4] / wh)} ${name}.`));
+  const water = pfWater(a);
+  pfSpread(pfFits(PF_WATER, water, 2, 99999), 2).forEach(([name, ml]) =>
+    add("agua", `El agua estimada (${formatWater(water)}) daría para ~${integer.format(water / ml)} ${name}.`));
+  // 6. Cómo trabajas: herramientas, archivos, modelos y agentes.
+  const act = a.act;
+  if (act.t && act.p) add("trabajo", `La IA ha usado herramientas ${integer.format(act.t)} veces: ~${pfTimes(act.t / act.p)} por cada cosa que le pides.`);
+  if (act.files.size) add("trabajo", `Entre todos tus agentes han tocado ${pfPlural(act.files.size, "archivo distinto", "archivos distintos")}.`);
+  const tool = [...act.tools].sort((x, y) => y[1] - x[1])[0];
+  if (tool) add("trabajo", `Tu herramienta estrella es ${tool[0]}: ${pfPlural(tool[1], "vez", "veces")} en este periodo.`);
+  const mcp = [...act.mcp].sort((x, y) => y[1] - x[1])[0];
+  if (mcp) add("trabajo", `Tu servidor MCP favorito es ${mcp[0]}, con ${pfPlural(mcp[1], "llamada", "llamadas")}.`);
+  if (act.c) add("trabajo", `Tus conversaciones se han llenado y compactado ${pfPlural(act.c, "vez", "veces")}.`);
+  if (act.l) add("trabajo", `Has chocado con un límite de uso ${pfPlural(act.l, "vez", "veces")} en este periodo.`);
+  if (a.subSessions) add("trabajo", `Tus agentes han lanzado ${pfPlural(a.subSessions, "subagente", "subagentes")} para repartirse el trabajo.`);
+  if (a.together && a.together.n >= 2) add("trabajo", `Tu récord: ${a.together.n} agentes trabajando a la vez.`);
+  const usedModels = a.models.filter(m => m.v[0] > 0);
+  if (usedModels.length >= 2) add("trabajo", `Has usado ${usedModels.length} modelos distintos; tu favorito, ${usedModels[0].name}, se lleva el ${pfPct(100 * usedModels[0].v[0] / a.sum[0])}.`);
+  // Una de cada tipo por vuelta, para que cada cambio enseñe algo distinto.
+  const order = ["obras", "progreso", "tiempo", "papel", "dinero", "trabajo", "energia", "agua"];
+  const lines = [];
+  for (let i = 0; order.some(k => cat[k] && cat[k][i]); i++) for (const k of order) if (cat[k] && cat[k][i]) lines.push(cat[k][i]);
+  return lines;
+}
+function pfFunLine(a) { return pfPick(pfFunLines(a)); }
 function pfMoney(a) { return costText(a.sum[2], a.sum[3], a.sum[0] - a.sum[3]); }
 function pfWater(a) { return waterScope === "direct" ? a.sum[5] : a.sum[6]; }
 function pfCacheRate(a) {
@@ -2644,14 +2797,107 @@ function pfClockSvg(a, size = 260) {
     `<text x="${c}" y="${c - 2}" text-anchor="middle" class="pf-clock-big">${a.peak}:00</text><text x="${c}" y="${c + 16}" text-anchor="middle">hora punta</text>`;
   return `<svg viewBox="-18 -18 ${size + 36} ${size + 36}" width="${size + 36}" height="${size + 36}" role="img" aria-label="Tokens por hora del día${a.peak === null ? "" : `; la hora punta es a las ${a.peak}:00`}">${ring}${wedges}${labels}${center}</svg>`;
 }
+const PF_CHRONOTYPES = [  // [hasta la hora, títulos posibles]; la hora punta decide el tipo
+  [3, ["Búho nocturno: tu hora punta es de madrugada, a las H.", "Criatura de la noche: a las H es cuando más tokens quemas.", "Turno de noche: tu pico llega a las H."]],
+  [6, ["Insomne: tu hora punta llega cuando casi todo el mundo duerme, a las H.", "Vampiro digital: tu pico es a las H, en plena madrugada."]],
+  [9, ["Alondra: tu hora punta llega antes de las 9, a las H.", "Madrugón productivo: a las H ya estás a tope."]],
+  [12, ["Madrugador: quemas más tokens por la mañana, sobre las H.", "Mañanero: tu pico llega a las H, con el café recién hecho."]],
+  [14, ["Hora del vermú: tu pico cae justo antes de comer, a las H.", "Mediodía a tope: tu hora punta es a las H."]],
+  [16, ["Antisiesta: tu hora punta llega después de comer, a las H.", "Ni siesta ni nada: a las H es cuando más tiras de la IA."]],
+  [18, ["Tu fuerte es la tarde: hora punta a las H.", "Tarde productiva: tu pico llega a las H."]],
+  [21, ["Segunda jornada: tu pico llega al caer la tarde, a las H.", "After work: a las H es cuando más tokens gastas."]],
+  [24, ["Noctámbulo: tu fuerte es la noche, a las H.", "Prime time: tu hora punta es a las H, cuando otros ven la tele."]],
+];
+const PF_BLOCKS = [["la madrugada", 0, 6], ["la mañana", 6, 12], ["la tarde", 12, 18], ["la noche", 18, 24]];
+const PF_DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+const pfClockTime = epoch => { const d = new Date(epoch * 1000); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+function pfHourFacts(a) {
+  const t = a.hourTokens, total = t.reduce((x, y) => x + y, 0);
+  if (!(total > 0)) return [];
+  const share = (from, to) => 100 * t.slice(from, to).reduce((x, y) => x + y, 0) / total;
+  const facts = [];
+  const night = Math.round(share(0, 6));
+  if (night >= 5) facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h.`);
+  const block = PF_BLOCKS.map(([name, from, to]) => [name, from, to, share(from, to)]).sort((x, y) => y[3] - x[3])[0];
+  facts.push(`La franja que más pesa es ${block[0]} (${block[1]}–${block[2]} h): ${pfPct(block[3])} de tus tokens.`);
+  const sorted = [...t].sort((x, y) => y - x);
+  let half = 0, acc = 0;
+  while (acc < total / 2) acc += sorted[half++];
+  if (half <= 4) facts.push(`La mitad de tus tokens se concentran en solo ${half} ${half === 1 ? "hora" : "horas"} del día.`);
+  else if (half >= 8) facts.push(`Repartes mucho: hacen falta ${half} horas distintas para juntar la mitad de tus tokens.`);
+  const top = Math.round(100 * sorted[0] / total);
+  if (top >= 12) facts.push(`La hora de las ${a.peak}:00, ella sola, se lleva el ${top} % de tus tokens.`);
+  // El tramo más largo sin un solo token, dando la vuelta a la medianoche: marca tu jornada.
+  let gap = null;
+  for (let h = 0; h < 24; h++) {
+    if (t[h] || !t[(h + 23) % 24]) continue;
+    let n = 0;
+    while (n < 24 && !t[(h + n) % 24]) n++;
+    if (!gap || n > gap.n) gap = {h, n};
+  }
+  if (gap && gap.n >= 3) {
+    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token: tu descanso sagrado.`);
+    facts.push(`Tu jornada con la IA arranca a las ${(gap.h + gap.n) % 24} h y se apaga a las ${gap.h} h.`);
+  } else if (t.every(Boolean)) facts.push("No hay hora del día en la que no hayas usado la IA alguna vez.");
+  const msgPeak = a.hours.some(Boolean) ? a.hours.indexOf(Math.max(...a.hours)) : null;
+  if (msgPeak !== null && msgPeak !== a.peak)
+    facts.push(`Escribes más mensajes a las ${msgPeak}:00, pero los tokens se disparan a las ${a.peak}:00.`);
+  // Días de la semana del periodo
+  const week = new Array(7).fill(0);
+  for (const [key, d] of a.days) if (key >= a.range.start && key <= a.range.end) week[pfDate(key).getDay()] += d.v[0];
+  const weekTotal = week.reduce((x, y) => x + y, 0);
+  if (weekTotal > 0) {
+    const weekend = Math.round(100 * (week[0] + week[6]) / weekTotal);
+    if (weekend >= 5) facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens.`);
+    else if (a.active >= 10 && a.span >= 14) facts.push("Respetas el fin de semana: casi no tocas la IA en sábado ni domingo.");
+    const best = week.indexOf(Math.max(...week));
+    facts.push(`Tu día fuerte es el ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} de tus tokens.`);
+    const quiet = week.indexOf(Math.min(...week));
+    if (quiet !== best && a.span >= 14) facts.push(`El ${PF_DAY_NAMES[quiet]} es tu día más tranquilo: solo ${pfPct(100 * week[quiet] / weekTotal)} de tus tokens.`);
+  }
+  // Sesiones y récords del periodo
+  if (a.longest) facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} y empezó a las ${pfClockTime(a.longest.s[1])}.`);
+  if (a.sessions && a.active) facts.push(`Abres de media ${pfTimes(a.sessions / a.active)} sesiones por cada día que usas la IA.`);
+  if (a.maxDay) facts.push(`Tu día récord fue el ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens.`);
+  return facts;
+}
 function pfHourLine(a) {
   if (a.peak === null) return "";
-  const total = a.hourTokens.reduce((x, y) => x + y, 0);
-  const night = Math.round(100 * a.hourTokens.slice(0, 6).reduce((x, y) => x + y, 0) / Math.max(1, total));
-  return (a.peak < 6 ? "Búho nocturno: tu hora punta es de madrugada." : a.peak < 12 ? "Madrugador: quemas más tokens por la mañana." :
-    a.peak < 18 ? "Tu fuerte es la tarde." : "Tu fuerte es la noche.") +
-    (night >= 5 ? ` El ${night} % de tus tokens se gastan entre las 0 y las 6 h.` : "");
+  const title = pfPick(PF_CHRONOTYPES.find(([until]) => a.peak < until)[1]).replace("H", `${a.peak}:00`);
+  const fact = pfPick(pfHourFacts(a));
+  return fact ? `${title} ${fact}` : title;
 }
+// Las dos frases cambian juntas: cada 12 s (si el perfil está a la vista y no tienes el ratón encima),
+// con un clic o con Intro. Con «reducir movimiento» solo cambian al pulsar.
+const pfRotating = [["pfFun", () => pfFunLine(pfLast)], ["pfHourText", () => pfHourLine(pfLast)]];
+const pfCalm = matchMedia("(prefers-reduced-motion: reduce)");
+let pfRotateTimer = null;
+function pfRotate() {
+  if (!pfLast) return;
+  pfTick++;
+  for (const [id, line] of pfRotating) {
+    const el = byId(id);
+    if (pfCalm.matches) { el.textContent = line(); continue; }
+    el.classList.add("pf-swap");
+    setTimeout(() => { el.textContent = line(); el.classList.remove("pf-swap"); }, 220);
+  }
+}
+function pfRotateLater() {
+  clearInterval(pfRotateTimer);
+  if (pfCalm.matches) return;
+  pfRotateTimer = setInterval(() => {
+    const els = pfRotating.map(([id]) => byId(id));
+    if (document.hidden || !els[0].offsetParent || els.some(el => el.matches(":hover, :focus"))) return;
+    pfRotate();
+  }, PF_ROTATE_MS);
+}
+for (const [id] of pfRotating) {
+  const el = byId(id);
+  const next = () => { pfRotate(); pfRotateLater(); };
+  el.addEventListener("click", next);
+  el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); next(); } });
+}
+pfRotateLater();
 
 // Curvas del fondo de la cabecera. Se dibujan una sola vez, sin animación.
 byId("pfRibbon").innerHTML = Array.from({length: 16}, (_, i) =>
@@ -3894,7 +4140,13 @@ function renderUpdate(s) {
   const latest = s.latest, staged = s.staged;
   const target = staged || latest;
   byId("versionLabel").textContent = "ChosToken " + updateName(s.current.version, s.current.revision);
-  byId("updateBadge").hidden = s.state !== "ready";
+  // El LED usa lo último que se sabe de GitHub: si una búsqueda posterior falla, no se apaga.
+  const led = byId("updateLed"), mode = s.available ? "nueva" : s.latest ? "aldia" : null;
+  led.hidden = !mode;
+  led.className = "update-led" + (mode ? " " + mode : "");
+  byId("updateOpenText").textContent = s.state === "ready" ? "Actualización lista para instalar"
+    : mode === "nueva" ? "Hay una actualización" : "Buscar actualizaciones";
+  byId("updateOpen").title = mode === "aldia" ? "Tienes la última versión" : "";
   const text = byId("updateText"), action = byId("updateAction"), hint = byId("updateHint"), notes = byId("updateNotes");
   const progress = byId("updateProgress"), check = byId("updateCheck"), page = byId("updatePage");
   const busy = ["checking", "downloading", "verifying"].includes(s.state);
@@ -3906,7 +4158,7 @@ function renderUpdate(s) {
   if (latest) page.href = latest.url;
   notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready");
   if (!notes.hidden) notes.textContent = latest.notes;
-  const installed = "Tienes " + updateName(s.current.version, s.current.revision) + ".";
+  const installed = "Tienes v" + s.current.version + ".";
   if (s.state === "checking") text.textContent = "Buscando la última versión en GitHub…";
   else if (s.state === "downloading") {
     text.textContent = `Descargando ${target.name || target.tag}… ${updateMB(s.received)} de ${updateMB(s.total)}`;
@@ -3930,7 +4182,7 @@ function renderUpdate(s) {
   } else if (!latest) {
     text.textContent = installed + " Pulsa el botón para comprobar si hay una versión nueva.";
   } else if (!s.available) {
-    text.textContent = installed + " Es la última versión publicada.";
+    text.textContent = installed + " Es la última versión.";
   } else {
     const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString("es-ES", {day: "numeric", month: "long", year: "numeric"}) : "";
     text.textContent = `Hay una versión nueva: ${latest.name}${date}. ${installed}`;
@@ -3973,7 +4225,8 @@ byId("updateAction").addEventListener("click", () => {
   }
   updateRequest("descargar").then(renderUpdate).catch(updateFailed);
 });
-updateRequest().then(renderUpdate).catch(() => {});
+// Primero el estado que ya conoce el motor y luego la comprobación automática (el motor la espacia).
+updateRequest().then(renderUpdate).then(() => updateRequest("auto")).then(renderUpdate).catch(() => {});
 let panelOpen = true, panelActive = null;
 let pollTimer, clockTimer;
 function setPanelOpen(open) {
