@@ -450,10 +450,16 @@ sealed class ChosToken : Form
                 current = new WebView2 { Dock = DockStyle.Fill, DefaultBackgroundColor = BackColor };
                 web = current;
                 Controls.Add(current);
+                // Sin control activo, al activar la ventana WinForms hace una selección «dirigida» que
+                // WebView2 traduce en un Tab: el foco caía en el primer enlace («Saltar al contenido»).
+                // Con el panel como control activo, el foco vuelve sin elegir ningún elemento de la página.
+                ActiveControl = current;
                 var env = await CoreWebView2Environment.CreateAsync(null, Path.Combine(data, "WebView"));
                 if (exiting || !ReferenceEquals(address, url) || web != current) return;
                 await current.EnsureCoreWebView2Async(env);
                 if (exiting || !ReferenceEquals(address, url) || web != current) return;
+                // La barra de estado enseñaba abajo a la izquierda la dirección del enlace con foco.
+                current.CoreWebView2.Settings.IsStatusBarEnabled = false;
                 current.CoreWebView2.NavigationStarting += (s, e) => {
                     Uri dest;
                     e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) || address == null ||
