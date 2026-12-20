@@ -117,6 +117,39 @@
   .status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--codex); box-shadow: 0 0 0 4px #52d9b311; }
   .status.problem::before, .status.updating::before { background: var(--warn); }
   #refresh[aria-disabled="true"] { opacity: .6; cursor: wait; }
+  /* Ventana propia de Windows (la app añade la clase ventana-windows): la cabecera hace de barra de título.
+     Se arrastra desde cualquier hueco libre; doble clic maximiza. En Mac y en el navegador no cambia nada. */
+  .ventana { display: none; }
+  .ventana-windows { --ventana-boton: 46px; --ventana-espacio: calc(3 * var(--ventana-boton)); scroll-padding-top: var(--ventana-alto, 0px); }
+  .ventana-windows .pf-tabs { top: var(--ventana-alto, 0px); }
+  .ventana-windows header { position: sticky; top: 0; z-index: 20; padding-right: var(--ventana-espacio); -webkit-app-region: drag; app-region: drag; }
+  .ventana-windows header :is(a, button, input, select, [role="group"]) { -webkit-app-region: no-drag; app-region: no-drag; }
+  .ventana-windows .ventana { display: flex; position: absolute; top: 0; right: 0; -webkit-app-region: no-drag; app-region: no-drag; }
+  .ventana button { width: var(--ventana-boton); height: 34px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--faint); }
+  .ventana button:focus-visible { outline-offset: -3px; }
+  @media (max-width: 1050px) {
+    .ventana-windows header { padding-right: 0; }
+    .ventana-windows header .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; padding-top: 6px; }
+    .ventana-windows header .identity { grid-row: 1; grid-column: 1; justify-self: start; }
+    .ventana-windows header .actions { grid-row: 1; grid-column: 2; margin: 0 var(--ventana-espacio) 0 0; }
+    .ventana-windows header nav { grid-row: 2; grid-column: 1 / -1; width: auto; justify-content: space-between; }
+  }
+  @media (max-width: 670px) {
+    .ventana-windows { --ventana-boton: 38px; }
+    .ventana-windows header .status { display: none; }
+  }
+  .ventana button:hover { background: #b3a2ff1f; color: var(--accent); }
+  .ventana button:active { background: #b3a2ff33; }
+  .ventana button.cerrar:hover { background: #ff727f2b; color: var(--critical); }
+  .ventana svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+  .ventana .restaurar, .ventana .maximizada .maximizar { display: none; }
+  .ventana .maximizada .restaurar { display: block; }
+  /* Barra de desplazamiento fina con los colores del panel. */
+  .ventana-windows ::-webkit-scrollbar { width: 10px; height: 10px; }
+  .ventana-windows ::-webkit-scrollbar-track, .ventana-windows ::-webkit-scrollbar-corner { background: transparent; }
+  .ventana-windows ::-webkit-scrollbar-thumb { background: #2a2e3b; border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+  .ventana-windows ::-webkit-scrollbar-thumb:hover { background: #4b5068; background-clip: padding-box; }
+  .ventana-windows ::-webkit-scrollbar-thumb:active { background: #b3a2ff88; background-clip: padding-box; }
   .switch { display: inline-flex; border-radius: 9px; background: #10121a; border: 1px solid var(--border); padding: 3px; gap: 2px; }
   .switch button { background: transparent; color: var(--faint); border: 0; border-radius: 6px; padding: 5px 11px; font-size: 12px; white-space: nowrap; }
   .switch button:hover { color: white; }
@@ -781,6 +814,11 @@
       <button id="refresh" aria-label="Actualizar datos" title="Actualizar datos"><i data-icon="refresh"></i><span>Actualizar</span></button>
     </div>
   </div>
+  <div class="ventana" id="ventana" role="group" aria-label="Ventana">
+    <button type="button" data-ventana="minimizar" aria-label="Minimizar" title="Minimizar"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.5 6h9"/></svg></button>
+    <button type="button" data-ventana="maximizar" aria-label="Maximizar" title="Maximizar"><svg class="maximizar" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" rx="1.5"/></svg><svg class="restaurar" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="3.5" width="7" height="7" rx="1.3"/><path d="M4 3.5V2.8a1.3 1.3 0 0 1 1.3-1.3h3.9a1.3 1.3 0 0 1 1.3 1.3v3.9a1.3 1.3 0 0 1-1.3 1.3h-.7"/></svg></button>
+    <button type="button" class="cerrar" data-ventana="cerrar" aria-label="Cerrar" title="Cerrar"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
+  </div>
 </header>
 <main class="wrap" id="contenido" tabindex="-1">
   <p id="error" role="alert" hidden></p>
@@ -1111,6 +1149,7 @@
 </dialog>
 <script>
 "use strict";
+// Cada anfitrión nativo habilita solo los controles de su plataforma.
 const pageParams = new URLSearchParams(location.search);
 if (pageParams.has("embed")) document.documentElement.classList.add("embed");
 if (pageParams.has("mac")) document.documentElement.classList.add("mac-window");
@@ -1514,6 +1553,7 @@ if (LANG === "en") {
     }
   }).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: TRANSLATED_ATTRS});
 }
+// La detección de los controles de Windows se hace al conectar sus eventos.
 const byId = id => document.getElementById(id);
 const CAP_STORAGE_KEY = "chostoken.localAccess";
 const CAP_PATTERN = /^[a-f0-9]{64}$/;
@@ -4996,6 +5036,33 @@ document.querySelectorAll("dialog").forEach(d => {
     showPendingUpdate();
   });
 });
+// ---- Ventana propia de Windows: botones de minimizar, maximizar y cerrar en la cabecera. La app de Windows
+// añade la clase ventana-windows antes de cargar el panel y avisa de si la ventana está maximizada.
+if (window.chosTokenVentana === true && window.chrome?.webview &&
+    (CSS.supports("app-region", "drag") || CSS.supports("-webkit-app-region", "drag"))) {
+  const ventana = byId("ventana");
+  const maximize = ventana.querySelector('[data-ventana="maximizar"]');
+  const root = document.documentElement;
+  const header = ventana.closest("header");
+  root.classList.add("ventana-windows");
+  const setHeaderHeight = () => root.style.setProperty("--ventana-alto", Math.ceil(header.getBoundingClientRect().height) + "px");
+  setHeaderHeight();
+  new ResizeObserver(setHeaderHeight).observe(header);
+  ventana.addEventListener("click", event => {
+    const button = event.target.closest("[data-ventana]");
+    if (button) window.chrome.webview.postMessage("ventana:" + button.dataset.ventana);
+  });
+  window.chrome.webview.addEventListener("message", event => {
+    if (event.data !== "ventana:maximizada" && event.data !== "ventana:normal") return;
+    const maximized = event.data === "ventana:maximizada";
+    maximize.classList.toggle("maximizada", maximized);
+    const label = tr(maximized ? "Restaurar" : "Maximizar");
+    maximize.setAttribute("aria-label", label);
+    maximize.title = label;
+  });
+  // Hasta este aviso, la ventana nativa conserva sus controles aunque el panel falle al cargar.
+  window.chrome.webview.postMessage("ventana:lista");
+}
 // ---- Actualizaciones: el motor consulta la última release de GitHub, la descarga y la comprueba;
 // la app (Mac o Windows) la instala al cerrarse. Desde el proyecto solo se avisa.
 const updateBridge = () => window.webkit?.messageHandlers?.chostoken
