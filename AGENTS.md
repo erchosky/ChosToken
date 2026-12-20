@@ -121,7 +121,7 @@ consulta GitHub la primera vez y luego cada `UPDATE_AUTO_SECONDS` (6 h). Con eso
 (`#updateLed`: verde al día, rojo si hay versión nueva) y, si hay una release nueva, se muestra un aviso una vez
 por versión («Más tarde» lo cierra). «Buscar actualizaciones» manda `buscar` y consulta GitHub en el momento.
 El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "auto" | "descargar"}` y consulta el estado con
-`GET /api/actualizacion`. La descarga y el reinicio requieren acciones del usuario. `check_update()` lee
+`GET /api/actualizacion`. La descarga y el reinicio requieren acciones del usuario. Las notas de la release (`notes`, hasta `UPDATE_NOTES_MAX`) las pinta `renderUpdateNotes()` con nodos y `textContent`, nunca `innerHTML`: párrafos, listas, títulos, citas, negrita y código; los enlaces y el HTML quedan como texto y se omite desde «Descargas». Plantilla: `.github/plantilla-notas.md`. `check_update()` lee
 `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
 archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows-Setup.exe`). `is_newer_release()` compara la
 etiqueta `v<versión>-<commit>` con `build-info.json`. `download_update()` descarga (redirecciones solo HTTPS a GitHub),
