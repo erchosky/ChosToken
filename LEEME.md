@@ -1,4 +1,4 @@
-# ChosToken 1.0
+# ChosToken 1.1
 
 Monitor local de cuotas de IA, tokens y valor estimado de API. Descomprime el ZIP antes de abrir la aplicación. Los paquetes de escritorio incluyen Python. El código editable está en Proyecto.
 
@@ -85,7 +85,7 @@ Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y S
     python3 distribuir.py windows
     python3 distribuir.py todo
 
-Estos comandos crean ChosToken.app, dist/Windows o ChosToken-1.0-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. `todo` crea además ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows.zip.
+Estos comandos crean ChosToken.app, dist/Windows o ChosToken-<versión>-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. `todo` crea además ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows.zip.
 
 Para publicar una versión que las apps puedan instalar solas, haz la compilación desde un commit limpio y crea la release con la etiqueta `v<versión>-<7 primeros caracteres del commit>` (por ejemplo, v1.1-abc1234) y con los dos zips por plataforma. La app compara su build-info.json con la etiqueta: se actualiza si sube la versión o si, con la misma versión, la release es de otro commit. Una compilación sin revisión (con cambios sin guardar) solo se actualiza cuando sube la versión.
 
