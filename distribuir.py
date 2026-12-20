@@ -103,7 +103,7 @@ LAUNCHERS = tuple(
 PROJECT_FILES = PANEL + LAUNCHERS + (
     ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
-    "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest",
+    "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
     "test_ai_usage.py", "test_cost_impact.py", "test_distribuir.py",
     "test_ingestion_regression.py", "test_perfil.py", "probar_offline.py",
 )
@@ -389,6 +389,48 @@ def windows(work, out, info, sdk_cache=None, source=None):
         *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)))
 
 
+def inno_compiler():
+    """ISCC.exe de Inno Setup 6 (CHOSTOKEN_ISCC, el PATH o sus carpetas de instalación). None si no está."""
+    candidates = [os.environ.get("CHOSTOKEN_ISCC"), shutil.which("ISCC")]
+    for variable, folder in (("LOCALAPPDATA", "Programs/Inno Setup 6"), ("ProgramFiles(x86)", "Inno Setup 6"),
+                             ("ProgramFiles", "Inno Setup 6")):
+        if os.environ.get(variable):
+            candidates.append(str(Path(os.environ[variable]) / folder / "ISCC.exe"))
+    return next((Path(c) for c in candidates if c and Path(c).is_file()), None)
+
+
+def windows_setup(app, work, output, source=None):
+    """Empaqueta la carpeta de la app en ChosToken-<versión>-Setup.exe (Inno Setup, solo en Windows).
+
+    Sin Inno Setup no falla: el ZIP sigue siendo la entrega y se avisa de que falta el instalador.
+    Con CHOSTOKEN_SIGNTOOL (orden de firma con $f en lugar del archivo, p. ej. la de signtool.exe)
+    se firman el instalador, su desinstalador y el ChosToken.exe que contiene."""
+    compiler = inno_compiler()
+    if compiler is None:
+        print("Sin Inno Setup 6 (ISCC.exe): no se crea el instalador. Instálalo o indica CHOSTOKEN_ISCC.")
+        return None
+    output.mkdir(parents=True, exist_ok=True)
+    args = [str(compiler), "/Q", f"/DAppVersion={VERSION}", f"/DSourceDir={app}", f"/DOutputDir={output}",
+            f"/DIconFile={work / 'app.ico'}"]
+    sign = os.environ.get("CHOSTOKEN_SIGNTOOL")
+    if sign:
+        args += ["/DSignTool=chostoken", f"/Schostoken={sign}"]
+    run(*args, str(source_file("windows/instalador.iss", source)))
+    setup = output / f"ChosToken-{VERSION}-Setup.exe"
+    if not setup.is_file():
+        raise RuntimeError("Inno Setup terminó sin crear el instalador")
+    return setup
+
+
+def publish_setup(setup, folder):
+    """Deja el instalador junto a la entrega y muestra su SHA-256 para la release."""
+    if setup is None:
+        return
+    target = folder / setup.name
+    setup.replace(target)
+    print(f"{target.name}: {file_sha256(target)}")
+
+
 def project(out, info, source=None):
     copy_files(out, PROJECT_FILES, source)
     write_build_info(out, info)
@@ -501,10 +543,14 @@ def main():
             publish_directory(stage / "ChosToken.app", destination, "Contents/MacOS/ChosToken")
         elif target == "windows":
             windows(work, stage, info, cache, sources)
+            setup = windows_setup(stage, work, Path(tmp) / "instalador", sources)
             publish_directory(stage, destination, "ChosToken.exe")
+            publish_setup(setup, destination.parent)
         else:
             mac(work, stage / "macOS", info, cache, sources)
             windows(work, stage / "Windows", info, cache, sources)
+            # En macOS no suele haber Inno Setup: entonces solo salen los ZIP.
+            publish_setup(windows_setup(stage / "Windows", work, Path(tmp) / "instalador", sources), output)
             project(stage / "Proyecto", info, sources)
             shutil.copy(source_file("LEEME.md", sources), stage / "LEEME.txt")
             staged_zip = Path(tmp) / "portable.zip"
