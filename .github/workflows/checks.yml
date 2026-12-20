@@ -1,4 +1,4 @@
-name: Pruebas offline
+name: Pruebas y compilación
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -19,3 +19,55 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Probar fuentes con perfiles ficticios, sin empaquetar ni publicar
         run: python -B probar_offline.py
+      - name: Verificar paridad de traducciones (ES/EN)
+        run: python -B -m unittest test_i18n -v
+
+  swift-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compilar lanzador nativo de macOS (arm64 y x86_64)
+        run: |
+          swiftc -O -target arm64-apple-macosx12.0 -o "${RUNNER_TEMP}/chostoken-arm64" macos/AIUsageBar.swift
+          swiftc -O -target x86_64-apple-macosx12.0 -o "${RUNNER_TEMP}/chostoken-x86_64" macos/AIUsageBar.swift
+          swiftc -typecheck macos/AppIcon.swift
+
+  csharp-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\chostoken-sdk
+          key: chostoken-sdk-win-${{ hashFiles('distribuir.py') }}
+      - name: Compilar lanzador nativo de Windows (C# + WebView2)
+        env:
+          CHOSTOKEN_SDK: ${{ runner.temp }}\chostoken-sdk
+        run: |
+          python -B distribuir.py windows --salida "${{ runner.temp }}\salida"
+          if (-not (Test-Path "${{ runner.temp }}\salida\dist\Windows\ChosToken.exe")) {
+            throw "No se generó ChosToken.exe"
+          }
+
+  e2e-frontend:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Instalar Playwright y Chromium (solo en CI)
+        run: |
+          python -m pip install --no-cache-dir playwright
+          python -m playwright install chromium --with-deps
+      - name: Ejecutar pruebas E2E del panel
+        run: python -B tests/e2e/run_e2e.py

@@ -5,7 +5,7 @@ Monitor local de cuotas de IA, tokens y valor estimado de API. Descomprime el ZI
 ## macOS
 
 1. Mueve macOS/ChosToken.app a Aplicaciones y ábrela. Compatible con Apple Silicon e Intel a partir de macOS 12. Para el asistente de cuentas se recomienda 12.3 o posterior.
-2. Pulsa el emblema CT de la barra de menús para ver el panel. El porcentaje junto al icono indica la cuota disponible más baja entre las lecturas actuales. Pasa el puntero por encima para consultar el detalle.
+2. Pulsa el emblema CT de la barra de menús para ver el panel. El porcentaje junto al icono indica la cuota disponible más baja entre las lecturas actuales. Pasa el puntero por encima para consultar el detalle. Cuando los avisos proactivos están activos, macOS muestra una notificación nativa si una cuota baja del umbral elegido o se reinicia; al pulsarla se abre el panel.
 3. Con clic derecho: Abrir en ventana, Actualizar ahora, Abrir carpeta de datos, Abrir al iniciar sesión (macOS 13 o posterior) y Salir de ChosToken. En la ventana funcionan ⌘R para actualizar y ⌘W para cerrarla.
 
 La aplicación tiene firma local y carece de notarización de Apple. macOS puede pedir autorización o impedir la apertura según la configuración del equipo.
@@ -13,7 +13,7 @@ La aplicación tiene firma local y carece de notarización de Apple. macOS puede
 ## Windows
 
 1. Descarga `ChosToken-<versión>-Windows-Setup.exe` y ábrelo. Se instala en Archivos de programa (puedes elegir otra carpeta), pide permiso de administrador y crea el acceso en el menú Inicio y, si lo marcas, en el escritorio. Requiere Windows 10 u 11 x64 con .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime: el instalador comprueba ambos. Se desinstala desde «Agregar o quitar programas» y conserva tus datos.
-2. Cerrar la ventana la oculta en el área de notificación. Pulsa el icono para volver al panel. Con clic derecho: Abrir ChosToken, Actualizar ahora, Abrir carpeta de datos, Iniciar con Windows (arranca oculto en el área de notificación) y Salir de ChosToken.
+2. Cerrar la ventana la oculta en el área de notificación. Pulsa el icono para volver al panel. Con clic derecho: Abrir ChosToken, Actualizar ahora, Abrir carpeta de datos, Iniciar con Windows (arranca oculto en el área de notificación) y Salir de ChosToken. Cuando los avisos proactivos están activos, el icono muestra notificaciones nativas si una cuota baja del umbral elegido o se reinicia; al pulsarlas se abre la ventana.
 3. El motor se ejecuta en segundo plano con `pythonw.exe` (sin ventanas de consola) y registra avisos en `%LOCALAPPDATA%\ChosToken\motor.log`. Si WebView2 no está disponible, se intenta abrir el panel en el navegador predeterminado.
 
 El instalador está compilado para x64 y todavía carece de firma comercial: Windows puede mostrar el aviso de SmartScreen («Más información» → «Ejecutar de todas formas») y el permiso de administrador dirá «Editor desconocido». El ZIP completo sigue incluyendo la carpeta Windows portátil para quien prefiera no instalar.
@@ -61,7 +61,11 @@ Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesi
   - El detalle de actividad depende de los registros de Claude Code, Codex y Gemini CLI. El panel indica cuándo faltan datos, como ocurre con Antigravity. No guarda el texto de los prompts ni las rutas de archivos en el perfil.
   - En **Editar perfil** puedes cambiar el nombre, alias y foto o ajustar el precio mensual de cada cuenta. El plan se detecta si la herramienta lo indica. Puedes excluir una cuenta del cálculo del rendimiento. Los cambios de foto se guardan al instante. Pulsa **Exportar imagen** para guardar tu tarjeta en PNG en Descargas.
 - Si una cuenta no tiene nombre elegido, se muestra con las 4 primeras letras de su correo (por ejemplo «Erch» o «Nina»; alguna más si dos correos empiezan igual). Nunca se muestra el correo entero ni el dominio.
-- Para cambiar nombres puedes crear nombres.json en la carpeta de datos con una equivalencia como {"trabajo":"Oficina"}. Usa fragmentos sin correo completo. Los perfiles secundarios utilizan preferentemente su alias de carpeta.
+- Pulsa el icono de **Preferencias** (engranaje) en la cabecera del panel para configurar:
+  - **Tema:** Sistema, Oscuro o Claro (se aplica al instante y también al exportar la imagen del perfil).
+  - **Idioma:** Automático, Español o English, con cambio inmediato sin recargar el panel.
+  - **Notificaciones:** activa o desactiva los avisos proactivos de cuota, elige el umbral de porcentaje restante (5 %, 10 %, 15 %, 20 %, 25 % o 30 %) y decide si avisar cuando una ventana se reinicia.
+  - **Nombres de cuentas:** renombra cualquier cuenta detectada directamente desde el panel (máximo 32 caracteres, sin direcciones de correo ni `@`) o restablece su nombre original. También sigue siendo compatible el archivo `nombres.json` en la carpeta de datos (con una equivalencia como `{"trabajo":"Oficina"}`, usando fragmentos sin correo completo). Los perfiles secundarios utilizan preferentemente su alias de carpeta.
 
 ## Datos y privacidad
 
@@ -75,12 +79,13 @@ La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicacion
 
 ## Desarrollo y compilación
 
-El motor funciona con Python 3.9 o posterior y su biblioteca estándar. El panel HTML no usa frameworks ni CDN. Desde Proyecto puedes ejecutar en macOS, Windows o Linux los siguientes comandos. En Windows sustituye python3 por py -3 si lo necesitas.
+El motor (`ai_usage.py` y el paquete `chostoken/`) funciona con Python 3.9 o posterior y su biblioteca estándar. El panel (`dashboard.html` y `web/`) usa CSS y módulos ES nativos sin frameworks, sin paso de compilación ni CDN. Desde Proyecto puedes ejecutar en macOS, Windows o Linux los siguientes comandos. En Windows sustituye python3 por py -3 si lo necesitas.
 
     python3 -B probar_offline.py
+    python3 -B -m unittest test_i18n -v
     python3 ai_usage.py --no-open
 
-La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Para abrir el panel manualmente, usa la dirección temporal completa que indica el programa, incluido el fragmento final. No la compartas.
+La suite usa perfiles ficticios, no empaqueta, no publica y solo permite conexiones Python a loopback. Las pruebas E2E del panel viven en `tests/e2e/run_e2e.py` (con Playwright instalado solo en CI o en un entorno virtual local aparte). Para abrir el panel manualmente, usa la dirección temporal completa que indica el programa, incluido el fragmento final. No la compartas.
 
 Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y Swift 5.7 o posterior; para el destino Windows puedes usar macOS con SDK de .NET o Windows con un compilador C# compatible. La compilación obtiene CPython 3.14.11 desde Python.org y las referencias de .NET y WebView2 desde NuGet. No instala paquetes de pip. CHOSTOKEN_SDK permite guardar únicamente las descargas en un directorio privado: cada compilación vuelve a verificar el archivo y lo extrae en una etapa nueva.
 
