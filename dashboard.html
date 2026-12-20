@@ -2000,13 +2000,6 @@ const PF_DISTANCES = [["una piscina olímpica", 50], ["un campo de fútbol", 105
   ["una maratón", 42195], ["el camino de Madrid a Toledo", 70e3], ["el camino de Madrid a Valencia", 355e3],
   ["el camino de Madrid a Barcelona", 505e3], ["la Península de punta a punta", 1e6],
   ["el vuelo de Madrid a Nueva York", 5.77e6], ["la vuelta al mundo", 40075e3], ["la distancia a la Luna", 384400e3]];
-// Precios orientativos en euros, electricidad en Wh y agua en mL.
-const PF_THINGS = [["cafés", 1.5], ["entradas de cine", 9, "unas"], ["menús del día", 13], ["meses de Netflix", 13],
-  ["videojuegos nuevos", 70], ["consolas", 500, "unas"], ["iPhones", 1100], ["coches utilitarios", 18e3]];
-const PF_ENERGY = [["horas de bombilla LED", 10], ["cargas de móvil", 15], ["cargas de portátil", 60],
-  ["km en coche eléctrico", 150], ["días de nevera", 1000], ["meses de luz de un hogar", 270e3]];
-const PF_WATER = [["vasos de agua", 250], ["botellas de 1,5 L", 1500], ["duchas de 5 minutos", 5e4],
-  ["bañeras llenas", 15e4], ["piscinas olímpicas", 2.5e9]];
 const PF_WORDS_PER_TOKEN = .75, PF_TOKENS_PER_PAGE = 400, PF_ROTATE_MS = 12000;
 const PF_LEVEL_NAMES = [[1e10, "Diamante", "#b9f2ff"], [1e9, "Platino", "#d9dcf2"], [1e8, "Oro", "#ffd36b"],
   [1e7, "Plata", "#c8ccd8"], [0, "Bronce", "#e0a273"]];
@@ -2261,11 +2254,19 @@ function pfLevel(tokens) {
   return PF_LEVEL_NAMES.find(([min]) => tokens >= min);
 }
 // Las dos frases (desglose y reloj) giran a la vez: cambian cada día, cada 12 s y con un clic.
+// La semilla mezcla el día con la huella numérica del perfil para que cada persona vea un orden propio.
 let pfTick = 0;
-function pfPick(list) {
+function pfSeed(a) {
+  const day = pfDiff("2024-01-01", dateKey(new Date()));
+  if (!a) return day;
+  const sig = Math.round(a.sum[0] / 997) + Math.round(a.sum[7] / 313) * 3 + Math.round(a.sum[8] / 211) * 7 +
+    (a.peak ?? 0) * 17 + (a.active || 0) * 31 + (a.sessions || 0) * 13;
+  return Math.abs((day * 37 + sig) | 0);
+}
+function pfPick(list, seedOrOffset = 0, offset = 0) {
   if (!list.length) return "";
-  const seed = pfDiff("2024-01-01", dateKey(new Date()));
-  return list[(seed + pfTick) % list.length];
+  const base = typeof seedOrOffset === "object" ? pfSeed(seedOrOffset) : pfSeed(null) + seedOrOffset;
+  return list[(base + pfTick + offset) % list.length];
 }
 const pfTimes = x => (x >= 10 ? integer : decimal).format(x);
 const pfPlural = (n, one, many) => `${pfTimes(n)} ${n >= 1 && n < 1.5 ? one : many}`;
@@ -2291,98 +2292,265 @@ function pfSpread(list, n) {
   if (list.length <= n) return list;
   return Array.from({length: n}, (_, i) => list[Math.round(i * (list.length - 1) / (n - 1))]);
 }
-function pfFunLines(a) {
-  const io = a.sum[7] + a.sum[8], out = a.sum[8], cat = {};
-  const add = (kind, text) => { (cat[kind] = cat[kind] || []).push(text); };
-  if (!(io > 0) && !(a.sum[0] > 0)) return [];
-  // 1. Obras y textos: de un tuit a la Wikipedia, según lo que hayas movido.
-  if (io > 0) {
-    const fits = pfFits(PF_BOOKS, io);
-    if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
-    const forms = [
-      (x, n) => `Tu entrada y tu salida equivalen a ~${x}× ${n} (aprox.).`,
-      (x, n) => `Con todo lo que has movido con la IA cabrían ~${x}× ${n}.`,
-      (x, n) => `En texto puro, lo tuyo da para ~${x}× ${n} (aprox.).`,
-      (x, n) => `Para hacerte una idea: es como ~${x}× ${n}.`,
-    ];
-    pfSpread(fits, 4).forEach(([name, t], i) => add("obras", forms[i % forms.length](pfTimes(io / t), name)));
-  }
-  // 2. Progreso: hitos, niveles y rachas, con el ritmo real del periodo.
-  const perDay = a.sum[0] / Math.max(1, a.span);
-  const level = pfLevel(a.allTime), next = PF_LEVEL_NAMES[PF_LEVEL_NAMES.indexOf(level) - 1];
-  // Solo se da el plazo si es razonable: decir «en 18 años» no anima a nadie.
-  const eta = goal => perDay > 0 && (goal - a.allTime) / perDay <= 730 ? ` A tu ritmo, en ~${pfSpan((goal - a.allTime) / perDay * 86400)}.` : "";
-  const days = a.activeKeys.length;
-  if (days <= 3 || a.allTime < 1e6) {
-    add("progreso", `Acabas de empezar: ${compact(a.allTime)} tokens en ${pfPlural(days, "día", "días")}. Cada conversación suma.`);
-    if (a.first) add("progreso", `Tu primer día con la IA fue el ${pfLongDay(a.first)}. Esto no ha hecho más que empezar.`);
-  }
-  const milestone = PF_MILESTONES.find(m => m > a.allTime);
-  if (milestone && !(next && milestone === next[0])) add("progreso", `Siguiente hito: ${compact(milestone)} tokens. Te faltan ${compact(milestone - a.allTime)}.${eta(milestone)}`);
-  add("progreso", next ? `Nivel ${level[1]}: te quedan ${compact(next[0] - a.allTime)} tokens para ${next[1]}.${eta(next[0])}`
-    : `Nivel Diamante: ${compact(a.allTime)} tokens. Ya no hay nivel más alto, solo récords.`);
-  if (a.current >= 2) add("progreso", a.current >= a.record && a.record >= 3
-    ? `¡Estás en tu mejor racha: ${a.current} días seguidos!` : `Llevas ${a.current} días seguidos usando la IA. Récord: ${a.record}.`);
-  if (a.span >= 7 && a.active) add("progreso", `Has usado la IA ${a.active} de los ${a.span} días del periodo (${pfPct(100 * a.active / a.span, a.active / a.span < .01 ? 1 : 0)}).`);
-  // 3. Tiempo humano: leer, escuchar o teclear lo que te ha escrito la IA.
-  if (out > 0) {
-    const words = out * PF_WORDS_PER_TOKEN;
-    add("tiempo", `Leer de corrido todo lo que te ha escrito la IA, a 250 palabras por minuto, te llevaría ~${pfSpan(words / 250 * 60)} sin parar.`);
-    add("tiempo", `Como audiolibro (150 palabras por minuto), lo que te ha escrito la IA duraría ~${pfSpan(words / 150 * 60)}.`);
-    const work = words / 40 / 60 / 8;
-    add("tiempo", work >= 440
-      ? `Teclear a mano lo que te ha escrito la IA (40 palabras por minuto, 8 h al día) te llevaría ~${decimal.format(work / 220)} años laborables.`
-      : `Teclear a mano lo que te ha escrito la IA (40 palabras por minuto, 8 h al día) te llevaría ~${pfPlural(Math.max(1, work), "jornada", "jornadas")}.`);
-    if (a.agentSeconds > 600) {
-      const wpm = words / (a.agentSeconds / 60);
-      if (wpm >= 40) add("tiempo", `Mientras trabaja, la IA te escribe a ~${integer.format(wpm)} palabras por minuto: ${pfTimes(wpm / 40)}× más rápido que tecleando.`);
+function pfFunLines(a, {trollOnly = false, mix = pfState.mix} = {}) {
+  const total = a.sum[0], inp = a.sum[7], out = a.sum[8], read = a.sum[9], write = a.sum[10], raw = a.sum[11];
+  const nocache = mix === "nocache";
+  const shown = Math.max(0, total - (nocache ? read : 0));
+  const io = inp + out, cat = {};
+  const add = (kind, text, troll = false) => { (cat[kind] = cat[kind] || []).push({text, troll}); };
+  if (!(io > 0) && !(total > 0)) return [];
+
+  const cacheRate = pfCacheRate(a);
+  if (nocache) {
+    // === MODO «SIN CACHÉ LEÍDA»: frases exclusivas sobre Entrada, Salida, Caché escrita y Total sin caché leída ===
+    const barTotal = inp + out + write;
+    const inpPct = barTotal > 0 ? 100 * inp / barTotal : 0;
+    const outPct = barTotal > 0 ? 100 * out / barTotal : 0;
+    const wrPct = barTotal > 0 ? 100 * write / barTotal : 0;
+    if (read > 0 && shown > 0) {
+      add("desglose", `Ocultando los ${compact(read)} de caché leída te quedan ${compact(shown)} «frescos». Es como pesarte sin ropa ni móvil: tranquiliza la conciencia, pero no engaña a nadie.`, true);
+      add("desglose", `Has barrido ${compact(read)} tokens de caché leída debajo de la alfombra para quedarte en ${compact(shown)}. Qué limpio queda todo cuando escondes la basura.`, true);
+      add("desglose", `Quitando la caché leída pasas de ${compact(total)} a ${compact(shown)}: maquillaje contable que ni un político en campaña.`, true);
+      add("desglose", `Sin caché leída son ${compact(shown)} tokens nuevos: ${pfPct(inpPct, 1)} entrada, ${pfPct(outPct, 1)} salida${write > 0 ? ` y ${pfPct(wrPct, 1)} caché escrita` : ""}.`, false);
+      add("desglose", `En esta vista sin caché leída (${compact(shown)}), la entrada manda con el ${pfPct(inpPct, 1)} de la barra que tienes delante.`, false);
+    } else if (shown > 0) {
+      add("desglose", `Aquí no hay caché leída que esconder: los ${compact(shown)} tokens que ves son todos crudos y sin anestesia.`, true);
+      add("desglose", `Sin caché leída sigues exactamente igual (${compact(shown)}): no reciclas ni el aire que respiras.`, true);
+    }
+    if (write > 0 && barTotal > 0) {
+      if (wrPct >= 30) {
+        add("desglose", `El ${pfPct(wrPct, 1)} de lo que ves sin caché leída es caché escrita (${compact(write)}): guardando contexto como un viejo con síndrome de Diógenes en el trastero.`, true);
+        add("desglose", `Con ${compact(write)} de caché escrita (${pfPct(wrPct, 1)} de esta barra), guardas más basura «por si acaso» que en la carpeta de Descargas.`, true);
+      } else if (wrPct >= 10) {
+        add("desglose", `La caché escrita se lleva el ${pfPct(wrPct, 1)} de tu barra sin caché leída (${compact(write)} tokens).`, false);
+      }
+    }
+    // Proporción visible en la barra sin caché leída
+    if (inp > 0 && out > 0) {
+      if (inp / out >= 8) {
+        add("ratio", `Sin caché leída, tu entrada (${compact(inp)}) multiplica por ${pfTimes(inp / out)} a la salida (${compact(out)}): le tiras la enciclopedia entera para que te suelte un «sí, bro».`, true);
+        add("ratio", `En esta vista: ${pfPct(inpPct, 1)} entrada frente a un miserable ${pfPct(outPct, 1)} de salida. Le metes unas chapas que ni tu cuñado en Nochebuena.`, true);
+        add("ratio", `Ratio ${pfTimes(inp / out)}:1 sin caché: le vomitas contexto a cubos y la pobre IA solo puede asentir y cobrar.`, true);
+      } else if (inp / out >= 2.5) {
+        add("ratio", `Sin caché leída, tu entrada (${compact(inp)}, ${pfPct(inpPct, 1)}) aplasta a tu salida (${compact(out)}, ${pfPct(outPct, 1)}): tú sueltas el tocho y ella hace el resumen porque leer da alergia.`, true);
+        add("ratio", `Metes ${pfTimes(inp / out)}× más entrada que salida en esta vista: pagas para tener a alguien que trague tus parrafadas sin silenciarte el chat.`, true);
+        add("ratio", `Por cada token de salida (${compact(out)}) que ves arriba, metiste ${pfTimes(inp / out)} de entrada (${compact(inp)}).`, false);
+      } else if (out / inp >= 2.5) {
+        add("ratio", `Sin caché leída, la salida (${compact(out)}, ${pfPct(outPct, 1)}) barre a tu entrada (${compact(inp)}): escribes dos palabras de mierda y ella te saca la carrera.`, true);
+        add("ratio", `Ratio 1:${pfTimes(out / inp)} sin caché: tú pones «arréglalo» y ella te entrega una tesis. Luego presume en la oficina de lo duro que curras.`, true);
+        add("ratio", `La IA escupe ${pfTimes(out / inp)}× más de lo que tú tecleas (${compact(out)} vs ${compact(inp)}): explotación laboral sin nómina ni sindicato.`, true);
+      } else if (out / inp >= 1.4) {
+        add("ratio", `En esta vista sin caché, la IA curra ${pfTimes(out / inp)}× más que tú (${compact(out)} de salida por ${compact(inp)} de entrada).`, true);
+        add("ratio", `Salida (${compact(out)}) supera en ${pfTimes(out / inp)}× a tu entrada (${compact(inp)}) en esta barra.`, false);
+      } else {
+        add("ratio", `Sin caché leída, entrada (${pfPct(inpPct, 1)}) y salida (${pfPct(outPct, 1)}) van casi a la par: tienes mejor diálogo con un servidor que con media familia.`, true);
+        add("ratio", `En modo sin caché, entrada (${compact(inp)}) y salida (${compact(out)}) están bastante equilibradas.`, false);
+      }
+    }
+    if (write > read && write > 5e4) {
+      add("ratio", `Aquí arriba se nota la tragedia: ${compact(write)} en caché escrita y casi nada leído. Pagas trastero para guardar cajas vacías.`, true);
+    }
+    if (raw > 0 && shown > 0 && raw / shown >= .4) {
+      add("ratio", `Incluso quitando la caché leída, el ${pfPct(100 * raw / shown)} (${compact(raw)}) sigue sin desglose: más opaco que un presupuesto de obra.`, true);
+    }
+    // Volumen sin caché leída (6 tramos exclusivos de esta vista)
+    const v = shown > 0 ? shown : total;
+    if (v < 1e5) {
+      add("volumen", `Solo ${compact(v)} tokens sin caché leída: esto ni despierta al servidor del modo ahorro. Tu microondas ha trabajado más hoy.`, true);
+      add("volumen", `${compact(v)} tokens frescos: entras de puntillas como si cada palabra te la cobraran en un riñón.`, true);
+      add("volumen", `Con ${compact(v)} tokens sin caché leída todavía usas tu propio cerebro. Disfrútalo mientras te quede.`, true);
+      add("volumen", `Volumen ligero sin caché leída: ${compact(v)} tokens en el periodo.`, false);
+    } else if (v < 2e6) {
+      add("volumen", `${compact(v)} tokens sin caché leída: estás en la fase «yo controlo, solo la uso para cositas». Menuda mentira.`, true);
+      add("volumen", `Llevas ${compact(v)} tokens frescos: suficiente para aparentar que haces algo cuando pasa alguien por detrás.`, true);
+      add("volumen", `${compact(v)} tokens nuevos: ni poco ni una salvajada, justo el punto donde empiezas a olvidarte de redactar un correo solo.`, true);
+    } else if (v < 2e7) {
+      add("volumen", `${compact(v)} tokens sin caché leída: ya tienes el dedo deformado de darle a Intro y cero capacidad para pensar sin prompt.`, true);
+      add("volumen", `Sin contar la caché leída ya van ${compact(v)} tokens: el día que se caiga el servicio te vas a quedar mirando la pared como una planta.`, true);
+      add("volumen", `${compact(v)} tokens frescos en el periodo: si mañana quitan la IA, vuelves a hacer fuego frotando dos piedras.`, true);
+    } else if (v < 1e8) {
+      add("volumen", `${compact(v)} tokens sin caché leída: esto ya no es una ayuda, es tener un becario encerrado en un sótano picando 24/7.`, true);
+      add("volumen", `Has soltado ${compact(v)} tokens frescos. Tu cerebro ya solo vale para copiar, pegar y quejarte de que «no era eso».`, true);
+      add("volumen", `${compact(v)} tokens nuevos sin trampa de caché: tus conversaciones tienen más trama que tu vida real.`, true);
+    } else if (v < 5e8) {
+      add("volumen", `${compact(v)} tokens reales sin caché leída: aunque ocultes la caché sigues fundiendo silicio como si te pagaran por derretir polos.`, true);
+      add("volumen", `Ni quitando la caché disimulas: ${compact(v)} tokens frescos. En el datacenter ya tienen un extintor con tu nombre.`, true);
+      add("volumen", `${compact(v)} tokens sin caché leída: la IA ya sabe tus traumas, tu código y tus excusas mejor que tu pareja y tu psicólogo juntos.`, true);
+      add("volumen", `Llevas ${compact(v)} tokens frescos en la barra: esto ya no es productividad, es un problema serio de dependencia.`, true);
+    } else {
+      add("volumen", `${compact(v)} tokens SIN caché leída. ¿Pero tú qué coño estás construyendo, una app o un sustituto de la raza humana?`, true);
+      add("volumen", `Ni borrando la caché leída bajas de ${compact(v)} tokens: eres oficialmente el motivo por el que nos clavan subidas de tarifa cada año.`, true);
+      add("volumen", `${compact(v)} tokens frescos: si las GPUs montaran sindicato, tu foto estaría quemándose en la puerta.`, true);
+    }
+    // Equivalencias exclusivas del modo «Sin caché leída»
+    if (io > 0) {
+      const fits = pfFits(PF_BOOKS, io);
+      if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
+      const forms = [
+        [(x, n) => `Sin caché leída, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y te aseguro que no has leído ni el índice.`, true],
+        [(x, n) => `Solo entre entrada y salida (${compact(io)}) has movido ~${x}× ${n}. Luego dices que «no te da la vida para leer».`, true],
+        [(x, n) => `Quitando caché, tus ${compact(io)} tokens de texto dan para ~${x}× ${n} (aprox.).`, false],
+      ];
+      pfSpread(fits, 3).forEach(([name, t], i) => {
+        const [fn, troll] = forms[i % forms.length];
+        add("obras", fn(pfTimes(io / t), name), troll);
+      });
+    }
+    if (out > 0) {
+      const words = out * PF_WORDS_PER_TOKEN;
+      const work = words / 40 / 60 / 8;
+      const workText = work >= 440 ? `${decimal.format(work / 220)} años laborables` : pfPlural(Math.max(1, work), "jornada", "jornadas");
+      add("tiempo", `Sin caché delante se ve claro: teclear a mano esos ${compact(out)} de salida te llevaría ~${workText}. Tú sigue diciendo en la reunión que estás «a tope».`, true);
+      add("tiempo", `Leer del tirón los ${compact(out)} tokens que te escupió la IA llevaría ~${pfSpan(words / 250 * 60)} sin parpadear. Tú haces scroll en medio segundo y le das a aceptar.`, true);
+    }
+    if (io > 0) {
+      const pages = io / PF_TOKENS_PER_PAGE, pile = pages * .05 / 1000;
+      const tall = [...PF_HEIGHTS].reverse().find(([, h]) => pile >= h);
+      const tallTail = tall ? (pile / tall[1] >= 2 ? `, ${pfTimes(pile / tall[1])}× ${tall[0]}` : `, más alta que ${tall[0]}`) : "";
+      add("papel", `Imprimir solo tu entrada y salida (${compact(io)}) serían ~${integer.format(Math.max(1, pages))} páginas: una torre de ${pfMeters(pile)}${tallTail}${pile >= 50 ? ". Adiós Amazonas, hola calefacción." : "."}`, pile >= 50);
+    }
+  } else {
+    // === MODO «CON CACHÉ LEÍDA»: frases exclusivas sobre el total completo, reciclaje de caché y escala brutal ===
+    if (cacheRate !== null) {
+      if (cacheRate >= 95) {
+        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: ${compact(read)} tokens reciclados a precio de saldo. Estás atracando a la API sin pasamontañas y encima te dan las gracias.`, true);
+        add("desglose", `El ${pfPct(cacheRate, 1)} de tu contexto sale de caché leída: le pagas céntimos por recordar toda tu vida. Legal, pero moralmente asqueroso.`, true);
+        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: vives del reciclaje de contexto como quien cena sobras cinco días seguidos para no fregar una sartén.`, true);
+        add("desglose", `Con ${compact(read)} tokens de caché leída (${pfPct(cacheRate, 1)}), tu barra verde es básicamente una estafa legal al servidor.`, true);
+        add("desglose", `El ${pfPct(cacheRate, 1)} es caché leída: nunca cierras un chat nuevo, igual que nunca tiras la ropa que «algún día te volverá a valer».`, true);
+        add("desglose", `El ${pfPct(cacheRate, 1)} de tu entrada viene de caché leída: ${compact(read)} tokens que no pagas dos veces.`, false);
+      } else if (cacheRate >= 85) {
+        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: exprimes el contexto como el último culín del bote de pasta de dientes a final de mes.`, true);
+        add("desglose", `Un ${pfPct(cacheRate, 1)} viene de caché leída (${compact(read)} tokens): lo bastante rata para ahorrar, lo bastante vago para no ordenar nada.`, true);
+        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: buen aprovechamiento, la factura no te manda al hospital… de momento.`, true);
+        add("desglose", `El ${pfPct(cacheRate, 1)} de tu contexto (${compact(read)} tokens) sale de caché leída.`, false);
+      } else if (cacheRate >= 60) {
+        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: ni fu ni fa, como jurar que el lunes empiezas la dieta y el gimnasio.`, true);
+        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: ahorras a ratos y quemas el resto, exactamente igual que haces con la nómina.`, true);
+        add("desglose", `Un ${pfPct(cacheRate, 1)} de tu contexto se recicla desde caché (${compact(read)} tokens).`, false);
+      } else if (cacheRate >= 20) {
+        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: la mitad de las veces pagas por contarle el mismo drama otra vez, igual que en terapia.`, true);
+        add("desglose", `Solo un ${pfPct(cacheRate, 1)} de caché leída: cambias de conversación antes de que el modelo se aprenda tu nombre.`, true);
+        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: abres chats nuevos como quien acumula 90 pestañas abiertas en el navegador y no cierra ni una.`, true);
+        add("desglose", `Solo el ${pfPct(cacheRate, 1)} de tus prompts aprovecha caché leída (${compact(read)} tokens).`, false);
+      } else if (cacheRate > 0) {
+        add("desglose", `Caché al ${pfPct(cacheRate, 1)}: pagando tokens a precio de oro como si te sobrara pasta para limpiarte con billetes.`, true);
+        add("desglose", `Un patético ${pfPct(cacheRate, 1)} de caché leída: le presentas tu proyecto desde cero cada diez minutos como si tuviera amnesia.`, true);
+        add("desglose", `Caché leída al ${pfPct(cacheRate, 1)}: si dieran premio por tirar contexto a la basura, ya tendrías estantería propia.`, true);
+      } else if (inp > 0) {
+        add("desglose", `Cero caché leída: todo entra a pelo y a precio completo. En el servidor tienen tu foto enmarcada en el despacho del jefe.`, true);
+        add("desglose", `0 % de caché leída: cada prompt nace huérfano y sin memoria, como tú un lunes a las 8 de la mañana.`, true);
+        add("desglose", `Sin caché leída: los ${compact(inp)} tokens de entrada han entrado todos en crudo.`, false);
+      }
+    }
+    // Relación caché leída vs texto nuevo y amortización de caché escrita
+    if (read > 0 && io > 0 && read / io >= 10) {
+      add("ratio", `Por cada token nuevo de entrada o salida (${compact(io)}), relees ${pfTimes(read / io)} veces el pasado en caché (${compact(read)}). Ni una ex rencorosa remueve tanto el historial.`, true);
+      add("ratio", `El ${pfPct(100 * read / total, 1)} de la barra entera es caché leída: tu entrada (${compact(inp)}) y salida (${compact(out)}) son casi un error de redondeo.`, true);
+    } else if (inp > 0 && out > 0) {
+      if (inp / out >= 4) {
+        add("ratio", `En el total con caché, metes ${pfTimes(inp / out)}× más entrada (${compact(inp)}) que salida (${compact(out)}): tú pones el drama y la IA el «ok».`, true);
+        add("ratio", `Ratio ${pfTimes(inp / out)}:1 de entrada sobre salida: le sueltas unas parrafadas que ni tu grupo de WhatsApp silenciado aguantaría.`, true);
+      } else if (out / inp >= 2) {
+        add("ratio", `Con todo el desglose delante, la IA escribe ${pfTimes(out / inp)}× más que tú (${compact(out)} vs ${compact(inp)}). Subcontratación de neuronas en estado puro.`, true);
+      } else {
+        add("ratio", `Entrada (${compact(inp)}) y salida (${compact(out)}) van parejas dentro de tus ${compact(total)} tokens totales.`, false);
+      }
+    }
+    if (write > 0 && read / write >= 50) {
+      add("ratio", `Cada token escrito en caché (${compact(write)}) se relee ~${pfTimes(read / write)} veces: le sacas más jugo que a una cuenta de streaming compartida con tu ex y tus primos.`, true);
+      add("ratio", `Amortización indecente: escribes ${compact(write)} en caché y los relees ~${pfTimes(read / write)}× (${compact(read)}).`, true);
+      add("ratio", `Cada token escrito en caché se reutiliza ~${pfTimes(read / write)} veces (${compact(read)} leídos).`, false);
+    } else if (write > 0 && read / write >= 15) {
+      add("ratio", `Cada token escrito en caché se lee ~${pfTimes(read / write)} veces: amortizas el contexto mejor que un casero un zulo sin ventanas a 1.200 euros.`, true);
+    } else if (write > read && write > 5e4) {
+      add("ratio", `Escribes más caché (${compact(write)}) de la que lees (${compact(read)}): pagas por almacenar recuerdos que no vuelves a tocar, como tus fotos de 2016.`, true);
+      add("ratio", `Tienes ${compact(write)} en caché escrita y solo ${compact(read)} leída: coleccionas contexto como tuppers sin tapa.`, true);
+    }
+    if (raw > 0 && raw / total >= .4) {
+      add("ratio", `El ${pfPct(100 * raw / total)} de tus ${compact(total)} tokens viene sin desglose: sabemos que quemaste silicio, pero no si fue código o una crisis existencial.`, true);
+      add("ratio", `Sin desglose en el ${pfPct(100 * raw / total)} (${compact(raw)}): transparencia nivel factura de la luz.`, true);
+    }
+    // Volumen total con caché (6 tramos)
+    if (total < 1e5) {
+      add("volumen", `${compact(total)} tokens en total: esto ni calienta la GPU. Una tostadora del chino tiene más carga de cómputo.`, true);
+      add("volumen", `Con ${compact(total)} tokens vas con miedo, como quien pregunta el precio del agua antes de sentarse en la terraza.`, true);
+      add("volumen", `Llevas ${compact(total)} tokens en total: todavía haces el trabajo sucio con tu propio cerebro, qué tierno y qué triste.`, true);
+      add("volumen", `Consumo ligero en el periodo: ${compact(total)} tokens en total.`, false);
+    } else if (total < 2e6) {
+      add("volumen", `${compact(total)} tokens totales: ya no es curiosidad, pero tampoco vas a secar ningún embalse todavía.`, true);
+      add("volumen", `Con ${compact(total)} tokens estás en la fase «yo la uso poco, solo para dudas». Mentira cochina.`, true);
+      add("volumen", `${compact(total)} tokens: lo justo para parecer ocupado cuando pasa el jefe detrás de tu monitor.`, true);
+      add("volumen", `Has movido ${compact(total)} tokens totales en este periodo.`, false);
+    } else if (total < 5e7) {
+      add("volumen", `${compact(total)} tokens totales: ya tienes dependencia química del autocompletado y pánico a una hoja en blanco.`, true);
+      add("volumen", `Llevas ${compact(total)} tokens: si mañana se cae la nube te quedas mirando el techo babeando.`, true);
+      add("volumen", `${compact(total)} tokens en el periodo: hace meses que no escribes tres párrafos sin pedirle permiso a un modelo.`, true);
+    } else if (total < 5e8) {
+      add("volumen", `${compact(total)} tokens totales: ya no usas la IA como herramienta, la tienes secuestrada sin convenio ni vacaciones.`, true);
+      add("volumen", `Has quemado ${compact(total)} tokens. Tu cerebro ya es básicamente un proxy humano entre Slack y el prompt.`, true);
+      add("volumen", `${compact(total)} tokens movidos: el servidor conoce tus miserias mejor que tu terapeuta y tu historial de búsqueda juntos.`, true);
+    } else if (total < 2.5e9) {
+      add("volumen", `${compact(total)} tokens totales: tienes un pasillo entero de servidores sudando la gota gorda solo para aguantarte.`, true);
+      add("volumen", `${compact(total)} tokens en el periodo: cada vez que abres la terminal parpadean las luces del barrio del datacenter.`, true);
+      add("volumen", `Has movido ${compact(total)} tokens. Ya no eres programador ni usuario, diriges una granja clandestina de modelos.`, true);
+    } else {
+      add("volumen", `${compact(total)} tokens en total: a este ritmo te van a poner una central nuclear en el rellano y una estatua en el aparcamiento del datacenter.`, true);
+      add("volumen", `${compact(total)} tokens en un solo periodo. ¿Pero tú qué coño estás montando, una app o intentando hervir el Atlántico?`, true);
+      add("volumen", `Con ${compact(total)} tokens ya no eres cliente, eres el motivo por el que nos suben la suscripción a los demás.`, true);
+      add("volumen", `${compact(total)} tokens quemados: si las GPUs tuvieran sindicato, estarían quemando contenedores con tu cara impresa.`, true);
+      add("volumen", `${compact(total)} tokens: has fundido más silicio que un chaval minando criptos con la electricidad de sus padres.`, true);
+      add("volumen", `${compact(total)} tokens totales: algún día un niño preguntará por qué se secó el río y saldrá tu gráfica en el telediario.`, true);
+    }
+    // Equivalencias en modo «Con caché leída»
+    if (io > 0) {
+      const fits = pfFits(PF_BOOKS, io);
+      if (!fits.length) fits.push([...PF_BOOKS].reverse().find(([, t]) => io >= t) || PF_BOOKS[0]);
+      const forms = [
+        [(x, n) => `Incluso sin contar la caché, tu entrada y salida (${compact(io)}) equivalen a ~${x}× ${n} — y no te has leído ni el prólogo.`, true],
+        [(x, n) => `Tu entrada y tu salida equivalen a ~${x}× ${n} (aprox.).`, false],
+        [(x, n) => `En texto puro, tus ${compact(io)} tokens dan para ~${x}× ${n}. Luego en las cenas dices que «no tienes tiempo de leer».`, true],
+        [(x, n) => `Con los ${compact(io)} tokens de entrada y salida cabrían ~${x}× ${n}.`, false],
+      ];
+      pfSpread(fits, 4).forEach(([name, t], i) => {
+        const [fn, troll] = forms[i % forms.length];
+        add("obras", fn(pfTimes(io / t), name), troll);
+      });
+    }
+    if (out > 0) {
+      const words = out * PF_WORDS_PER_TOKEN;
+      add("tiempo", `Como audiolibro (150 palabras/min), tus ${compact(out)} tokens de salida durarían ~${pfSpan(words / 150 * 60)}.`, false);
+      const work = words / 40 / 60 / 8;
+      const workText = work >= 440 ? `${decimal.format(work / 220)} años laborables` : pfPlural(Math.max(1, work), "jornada", "jornadas");
+      add("tiempo", `Teclear a mano toda tu salida (${compact(out)}) te llevaría ~${workText}. Menos mal que ya nadie te ve las manos debajo de la mesa.`, true);
+      if (a.agentSeconds > 600) {
+        const wpm = words / (a.agentSeconds / 60);
+        if (wpm >= 40) add("tiempo", `Tu salida cayó a ~${integer.format(wpm)} palabras/min: ${pfTimes(wpm / 40)}× más rápido que tecleando, por si aún fingías que escribes tú.`, true);
+      }
+    }
+    if (io > 0) {
+      const line = io * 4 * .0025;
+      const far = [...PF_DISTANCES].reverse().find(([, d]) => line >= d);
+      add("papel", `Escrito en una sola línea, tu texto (${compact(io)}) mediría ${pfMeters(line)}` +
+        (far ? (line / far[1] >= 2 ? `: como recorrer ${pfTimes(line / far[1])} veces ${far[0]}.` : `: más que ${far[0]}.`) : "."), false);
     }
   }
-  // 4. Papel: pila de folios y texto en una sola línea (~4 caracteres por token, 2,5 mm cada uno).
-  if (io > 0) {
-    const pages = io / PF_TOKENS_PER_PAGE, pile = pages * .05 / 1000;  // 0,1 mm por folio a doble cara
-    const tall = [...PF_HEIGHTS].reverse().find(([, h]) => pile >= h);
-    add("papel", `Impreso a doble cara serían ~${integer.format(Math.max(1, pages))} páginas: una pila de ${pfMeters(pile)}` +
-      (tall ? (pile / tall[1] >= 2 ? `, ${pfTimes(pile / tall[1])}× la altura de ${tall[0]}.` : `, más alta que ${tall[0]}.`) : "."));
-    const line = io * 4 * .0025;
-    const far = [...PF_DISTANCES].reverse().find(([, d]) => line >= d);
-    add("papel", `Escrito en una sola línea, tu texto mediría ${pfMeters(line)}` +
-      (far ? (line / far[1] >= 2 ? `: como recorrer ${pfTimes(line / far[1])} veces ${far[0]}.` : `: más que ${far[0]}.`) : "."));
-  }
-  // 5. Dinero, electricidad y agua: los valores reales del periodo convertidos en cosas.
-  const eur = a.sum[2] * pfRate();
-  if (eur > 0) {
-    const value = (a.sum[3] ? "al menos " : "") + money(a.sum[2]);
-    pfSpread(pfFits(PF_THINGS, eur, 3, 9999), 2).forEach(([name, price, some = "unos"]) =>
-      add("dinero", `A precio de API, lo de este periodo valdría ${value}: ${some} ${integer.format(eur / price)} ${name}.`));
-    if (a.active) add("dinero", `Cada día que usas la IA mueves ~${money(a.sum[2] / a.active)} a precio de API.`);
-  }
-  pfSpread(pfFits(PF_ENERGY, a.sum[4], 2, 99999), 2).forEach(([name, wh]) =>
-    add("energia", `La electricidad estimada (${formatWh(a.sum[4])}) daría para ~${integer.format(a.sum[4] / wh)} ${name}.`));
-  const water = pfWater(a);
-  pfSpread(pfFits(PF_WATER, water, 2, 99999), 2).forEach(([name, ml]) =>
-    add("agua", `El agua estimada (${formatWater(water)}) daría para ~${integer.format(water / ml)} ${name}.`));
-  // 6. Cómo trabajas: herramientas, archivos, modelos y agentes.
-  const act = a.act;
-  if (act.t && act.p) add("trabajo", `La IA ha usado herramientas ${integer.format(act.t)} veces: ~${pfTimes(act.t / act.p)} por cada cosa que le pides.`);
-  if (act.files.size) add("trabajo", `Entre todos tus agentes han tocado ${pfPlural(act.files.size, "archivo distinto", "archivos distintos")}.`);
-  const tool = [...act.tools].sort((x, y) => y[1] - x[1])[0];
-  if (tool) add("trabajo", `Tu herramienta estrella es ${tool[0]}: ${pfPlural(tool[1], "vez", "veces")} en este periodo.`);
-  const mcp = [...act.mcp].sort((x, y) => y[1] - x[1])[0];
-  if (mcp) add("trabajo", `Tu servidor MCP favorito es ${mcp[0]}, con ${pfPlural(mcp[1], "llamada", "llamadas")}.`);
-  if (act.c) add("trabajo", `Tus conversaciones se han llenado y compactado ${pfPlural(act.c, "vez", "veces")}.`);
-  if (act.l) add("trabajo", `Has chocado con un límite de uso ${pfPlural(act.l, "vez", "veces")} en este periodo.`);
-  if (a.subSessions) add("trabajo", `Tus agentes han lanzado ${pfPlural(a.subSessions, "subagente", "subagentes")} para repartirse el trabajo.`);
-  if (a.together && a.together.n >= 2) add("trabajo", `Tu récord: ${a.together.n} agentes trabajando a la vez.`);
-  const usedModels = a.models.filter(m => m.v[0] > 0);
-  if (usedModels.length >= 2) add("trabajo", `Has usado ${usedModels.length} modelos distintos; tu favorito, ${usedModels[0].name}, se lleva el ${pfPct(100 * usedModels[0].v[0] / a.sum[0])}.`);
-  // Una de cada tipo por vuelta, para que cada cambio enseñe algo distinto.
-  const order = ["obras", "progreso", "tiempo", "papel", "dinero", "trabajo", "energia", "agua"];
+
+  // Una de cada categoría por vuelta, para que cada cambio enseñe un ángulo distinto del desglose.
+  const order = ["desglose", "volumen", "ratio", "obras", "tiempo", "papel"];
   const lines = [];
-  for (let i = 0; order.some(k => cat[k] && cat[k][i]); i++) for (const k of order) if (cat[k] && cat[k][i]) lines.push(cat[k][i]);
-  return lines;
+  for (let i = 0; order.some(k => cat[k] && cat[k][i]); i++) {
+    for (const k of order) {
+      const item = cat[k] && cat[k][i];
+      if (item && (!trollOnly || item.troll)) lines.push(item.text);
+    }
+  }
+  return lines.length || !trollOnly ? lines : pfFunLines(a, {trollOnly: false, mix});
 }
-function pfFunLine(a) { return pfPick(pfFunLines(a)); }
+function pfFunLine(a, opts = {}) {
+  const mix = opts.mix || pfState.mix;
+  return pfPick(pfFunLines(a, {...opts, mix}), a, mix === "nocache" ? 1 : 0);
+}
 function pfMoney(a) { return costText(a.sum[2], a.sum[3], a.sum[0] - a.sum[3]); }
 function pfWater(a) { return waterScope === "direct" ? a.sum[5] : a.sum[6]; }
 function pfCacheRate(a) {
@@ -2801,15 +2969,86 @@ function pfClockSvg(a, size = 260) {
   return `<svg viewBox="-18 -18 ${size + 36} ${size + 36}" width="${size + 36}" height="${size + 36}" role="img" aria-label="Tokens por hora del día${a.peak === null ? "" : `; la hora punta es a las ${a.peak}:00`}">${ring}${wedges}${labels}${center}</svg>`;
 }
 const PF_CHRONOTYPES = [  // [hasta la hora, títulos posibles]; la hora punta decide el tipo
-  [3, ["Búho nocturno: tu hora punta es de madrugada, a las H.", "Criatura de la noche: a las H es cuando más tokens quemas.", "Turno de noche: tu pico llega a las H."]],
-  [6, ["Insomne: tu hora punta llega cuando casi todo el mundo duerme, a las H.", "Vampiro digital: tu pico es a las H, en plena madrugada."]],
-  [9, ["Alondra: tu hora punta llega antes de las 9, a las H.", "Madrugón productivo: a las H ya estás a tope."]],
-  [12, ["Madrugador: quemas más tokens por la mañana, sobre las H.", "Mañanero: tu pico llega a las H, con el café recién hecho."]],
-  [14, ["Hora del vermú: tu pico cae justo antes de comer, a las H.", "Mediodía a tope: tu hora punta es a las H."]],
-  [16, ["Antisiesta: tu hora punta llega después de comer, a las H.", "Ni siesta ni nada: a las H es cuando más tiras de la IA."]],
-  [18, ["Tu fuerte es la tarde: hora punta a las H.", "Tarde productiva: tu pico llega a las H."]],
-  [21, ["Segunda jornada: tu pico llega al caer la tarde, a las H.", "After work: a las H es cuando más tokens gastas."]],
-  [24, ["Noctámbulo: tu fuerte es la noche, a las H.", "Prime time: tu hora punta es a las H, cuando otros ven la tele."]],
+  [3, [
+    "Búho nocturno: tu hora punta es de madrugada, a las H.",
+    "Criatura de la noche: a las H es cuando más tokens quemas.",
+    "Vida social en coma: a las H con el brillo al máximo mientras el resto del mundo duerme.",
+    "A las H estás en tu salsa: la melatonina salió del chat hace horas.",
+    "Club de la medianoche: tu pico revienta a las H, con el Wi-Fi entero para ti y cero dignidad circadiana.",
+    "A las H, cuando cualquier adulto funcional ya ronca, tú sigues discutiendo a muerte con una máquina.",
+    "Turno de cementerio: tu hora estrella son las H. Mañana tocará jurar que «hoy me acuesto pronto».",
+    "A las H quemando silicio a oscuras: ni las farolas del barrio aguantan este nivel de decadencia.",
+    "Tu pico son las H: oficialmente más cercano a un mapache de contenedor que a un ser humano diurno.",
+  ]],
+  [6, [
+    "Insomne profesional: tu hora punta llega a las H, cuando solo están despiertos los panaderos y la gente con problemas.",
+    "Vampiro digital: tu pico es a las H, en plena madrugada.",
+    "A las H quemando tokens: o no te has acostado o madrugas por puro odio hacia tu propia existencia.",
+    "Hora bruja a las H: el sol aún ni ha pensado en salir y tú ya llevas medio proyecto encima.",
+    "Tu pico cae a las H: tus ojeras ya deberían cotizar aparte en la Seguridad Social.",
+    "A las H a tope: o estás cambiando el mundo o tomando decisiones muy jodidas con tu salud.",
+    "Pico a las H: a esta hora no sale nada bueno en la vida real, solo prompts desesperados.",
+    "A las H sigues dándole: hasta el servidor está mirando el reloj pensando «tío, acuéstate ya».",
+  ]],
+  [9, [
+    "Alondra: tu hora punta llega antes de las 9, a las H.",
+    "A las H ya quemas tokens como si tuvieras la vida solucionada. Qué asco de disciplina.",
+    "Desayuno de campeones a las H: café negro, IA y cero empatía por la gente que duerme.",
+    "A las H ya vas a fuego: o eres de la secta del club de las 5 AM o directamente no has pegado ojo.",
+    "Madrugón sospechoso: a las H ya estás a tope, cuando medio país aún busca las llaves y las ganas de vivir.",
+    "Tu pico llega a las H: productividad matutina que da bastante rabia ajena.",
+    "A las H ya estás fundiendo contexto: o te pagan demasiado o te odias un poquito.",
+  ]],
+  [12, [
+    "Mañanero: tu pico llega a las H, con el café recién hecho.",
+    "Horario decente: a las H haces como que trabajas mientras la IA te salva el pellejo.",
+    "A las H estás on fire: cara de concentración en la oficina, 90 % del curro delegado al modelo.",
+    "Turno de mañana a las H: parece que madrugas para producir, pero en realidad madrugas para promptear.",
+    "Tu pico cae a las H: productividad de escaparate mientras nadie te mire la pantalla.",
+    "Mañana de trinchera a las H: quemando tokens entre reunión inútil y reunión que pudo ser un correo.",
+    "A las H a pleno rendimiento: cobrando la hora de humano mientras trabaja una máquina.",
+  ]],
+  [14, [
+    "Hora del vermú: tu pico cae justo antes de comer, a las H.",
+    "A las H a todo trapo: quemando tokens con el estómago pidiendo auxilio a gritos.",
+    "Sprint de mediodía a las H: intentando sacar algo decente antes de que te pregunten qué coño has hecho toda la mañana.",
+    "Tu pico es a las H: ni el hambre ni la vida real te frenan cuando el prompt entra en racha.",
+    "Mediodía a tope a las H: fingiendo que todo está bajo control antes de desaparecer a comer.",
+    "A las H metiendo turbo: el clásico ataque de pánico precomida cuando ves que no has entregado nada.",
+  ]],
+  [16, [
+    "Antisiesta: tu hora punta llega después de comer, a las H.",
+    "Sobremesa letal a las H: el resto en coma digestivo y tú explotando servidores.",
+    "A las H es tu pico: resistiendo la siesta a base de cafeína y pura cabezonería.",
+    "Turno de digestión a las H: le pasas el marrón a la IA porque tu cerebro está apagado digiriendo.",
+    "Ni siesta ni piedad: a las H es cuando más fuerte tiras de la IA.",
+    "A las H con la comida en la garganta y el prompt echando humo: prioridades claras en esta vida.",
+  ]],
+  [18, [
+    "Tu fuerte es la tarde: hora punta a las H.",
+    "A las H te entra el apretón de última hora para sacar en dos horas lo que procrastinaste desde las 9.",
+    "Tarde de pico y pala a las H: remontando una mañana que se fue entera en mirar el techo.",
+    "Tu hora estrella son las H: pura remontada desesperada antes de fingir que cierras el chiringuito.",
+    "Tarde productiva a las H: cuando por fin te arranca la neurona ya casi toca plegar.",
+    "A las H quemando el último cartucho: el milagro diario de convertir cinco horas de nada en un entregable.",
+  ]],
+  [21, [
+    "Segunda jornada: tu pico llega al caer la tarde, a las H.",
+    "A las H, cuando la gente normal cierra el portátil y se va de cañas, tú le metes quinta a la IA.",
+    "Tu pico es a las H: la hora feliz, pero con tokens en vez de amigos.",
+    "After work de alto rendimiento a las H: desconectar del trabajo trabajando en otra movida peor.",
+    "Atardecer en la trinchera: a las H es cuando de verdad te sueltas la melena.",
+    "A las H en pleno pico: «ahora sí que desconecto» lleva tres semanas siendo una estafa.",
+  ]],
+  [24, [
+    "Noctámbulo: tu fuerte es la noche, a las H.",
+    "Prime time a las H: mientras la gente normal cena y ve una serie, tú haces sudar al datacenter.",
+    "Noche de vicio a las H: «un último prompt y me acuesto», temporada 4.",
+    "Horario de adulto cuestionable: tu pico cae a las H, justo cuando prometiste apagar pantallas.",
+    "A las H estás desatado: la cena se enfría en el plato pero el contexto sigue ardiendo.",
+    "Tu hora punta son las H: cuando apagan las luces del salón y empieza tu verdadero caos.",
+    "A las H a fuego lento: el horario oficial de «solo voy a mirar una cosa rápida» que acaba a las dos.",
+  ]],
 ];
 const PF_BLOCKS = [["la madrugada", 0, 6], ["la mañana", 6, 12], ["la tarde", 12, 18], ["la noche", 18, 24]];
 const PF_DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
@@ -2819,18 +3058,52 @@ function pfHourFacts(a) {
   if (!(total > 0)) return [];
   const share = (from, to) => 100 * t.slice(from, to).reduce((x, y) => x + y, 0) / total;
   const facts = [];
+  // 1. Madrugada (0–6 h)
   const night = Math.round(share(0, 6));
-  if (night >= 5) facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h.`);
+  if (night >= 35) {
+    facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h: tu reloj biológico está oficialmente declarado siniestro total.`);
+    facts.push(`Un ${night} % de tu uso cae de madrugada (0–6 h). La luz del sol ya te debe de dar urticaria.`);
+    facts.push(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: duermes menos que un portero de discoteca con tres cafés.`);
+    facts.push(`El ${night} % de tu actividad es de madrugada: tu cama básicamente es un mueble decorativo carísimo.`);
+  } else if (night >= 15) {
+    facts.push(`El ${night} % de tus tokens se gastan entre las 0 y las 6 h. La almohada ya ni pregunta por ti.`);
+    facts.push(`Entre las 0 y las 6 h quemas el ${night} % de tus tokens: nocturnidad, alevosía y ojeras sin receta.`);
+    facts.push(`Un ${night} % de tus tokens sale de madrugada (0–6 h): mañana tocará ir en piloto automático odiando al mundo.`);
+    facts.push(`El ${night} % entre las 0 y las 6 h: cada vez que dices «me acuesto pronto» se muere un despertador.`);
+  } else if (night >= 5) {
+    facts.push(`El ${night} % de tus tokens cae entre las 0 y las 6 h: algún trasnoche traicionero sí te pegas.`);
+    facts.push(`Un ${night} % de tu consumo pasa entre las 0 y las 6 h: lo justo para cagarte en todo cuando suene la alarma.`);
+  } else if (night > 0) {
+    facts.push(`Solo un ${night} % entre las 0 y las 6 h: algún desliz de madrugada, pero casi pareces persona.`);
+  } else {
+    facts.push("0 % de tokens entre las 0 y las 6 h: duermes como una persona funcional. Qué asco de estabilidad mental.");
+    facts.push("Cero tokens de madrugada (0–6 h): respetas el sueño como si tuvieras la vida y los impuestos al día.");
+  }
+  // 2. Franja dominante y concentración
   const block = PF_BLOCKS.map(([name, from, to]) => [name, from, to, share(from, to)]).sort((x, y) => y[3] - x[3])[0];
   facts.push(`La franja que más pesa es ${block[0]} (${block[1]}–${block[2]} h): ${pfPct(block[3])} de tus tokens.`);
+  if (block[3] >= 55) facts.push(`Más de la mitad de tu uso (${pfPct(block[3])}) vive en ${block[0]}: eres más predecible que un jubilado vigilando una obra.`);
   const sorted = [...t].sort((x, y) => y - x);
   let half = 0, acc = 0;
   while (acc < total / 2) acc += sorted[half++];
-  if (half <= 4) facts.push(`La mitad de tus tokens se concentran en solo ${half} ${half === 1 ? "hora" : "horas"} del día.`);
-  else if (half >= 8) facts.push(`Repartes mucho: hacen falta ${half} horas distintas para juntar la mitad de tus tokens.`);
+  if (half <= 2) facts.push(`La mitad de tus tokens caen en solo ${half} ${half === 1 ? "hora" : "horas"}: entras, revientas el servidor y desapareces como un fugitivo.`);
+  else if (half <= 4) facts.push(`La mitad de tus tokens se concentran en solo ${half} horas del día: ráfagas cortas y sin piedad.`);
+  else if (half >= 9) facts.push(`Hacen falta ${half} horas distintas para juntar la mitad de tus tokens: le das a la IA todo el santo día como si fuera tabaco.`);
+  else if (half >= 8) facts.push(`Repartes el vicio por todo el reloj: hacen falta ${half} horas distintas para juntar la mitad de tus tokens.`);
   const top = Math.round(100 * sorted[0] / total);
-  if (top >= 12) facts.push(`La hora de las ${a.peak}:00, ella sola, se lleva el ${top} % de tus tokens.`);
-  // El tramo más largo sin un solo token, dando la vuelta a la medianoche: marca tu jornada.
+  if (top >= 25) facts.push(`Solo la hora de las ${a.peak}:00 se traga el ${top} % de tus tokens: a esa hora no respondes ni al timbre ni a tu madre.`);
+  else if (top >= 12) facts.push(`La hora de las ${a.peak}:00, ella sola, se lleva el ${top} % de tus tokens.`);
+  else facts.push(`Tu hora punta (${a.peak}:00) solo concentra el ${top} %: vas soltando veneno constante durante todo el día.`);
+  // 3. Cruce sincronizado entre tu reloj y tu intensidad real de tokens
+  if (a.sum[0] >= 5e8 && (a.peak < 6 || a.peak >= 22)) {
+    facts.push(`Quemar ${compact(a.sum[0])} tokens con pico a las ${a.peak}:00 ya no es trasnochar, es tener un problema muy serio con el sueño y el silicio.`);
+    facts.push(`${compact(a.sum[0])} tokens y hora punta a las ${a.peak}:00: tus vecinos duermen y tú estás haciendo horas extra para una máquina.`);
+  } else if (a.sum[0] < 1e6 && (a.peak < 6 || a.peak >= 22)) {
+    facts.push(`Trasnochas a las ${a.peak}:00 pero solo llevas ${compact(a.sum[0])} tokens: desvelo de postureo, todavía te puedes salvar.`);
+  } else if (a.sum[0] >= 5e8 && a.peak >= 9 && a.peak < 18) {
+    facts.push(`Con ${compact(a.sum[0])} tokens y pico a las ${a.peak}:00, en tu trabajo deben pensar que tecleas con ocho brazos.`);
+  }
+  // 4. El tramo más largo sin un solo token, dando la vuelta a la medianoche: marca tu descanso real.
   let gap = null;
   for (let h = 0; h < 24; h++) {
     if (t[h] || !t[(h + 23) % 24]) continue;
@@ -2838,36 +3111,85 @@ function pfHourFacts(a) {
     while (n < 24 && !t[(h + n) % 24]) n++;
     if (!gap || n > gap.n) gap = {h, n};
   }
-  if (gap && gap.n >= 3) {
-    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token: tu descanso sagrado.`);
-    facts.push(`Tu jornada con la IA arranca a las ${(gap.h + gap.n) % 24} h y se apaga a las ${gap.h} h.`);
-  } else if (t.every(Boolean)) facts.push("No hay hora del día en la que no hayas usado la IA alguna vez.");
+  if (gap && gap.n >= 9) {
+    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h de paz): al menos queda alguien en internet que duerme.`);
+    facts.push(`Tu jornada con la IA arranca a las ${(gap.h + gap.n) % 24} h y se apaga a las ${gap.h} h. Horario casi de persona civilizada.`);
+  } else if (gap && gap.n >= 5) {
+    facts.push(`Entre las ${gap.h} y las ${(gap.h + gap.n) % 24} h no gastas ni un token (${gap.n} h): tu ventana oficial de sueño o de fingir vida social.`);
+    facts.push(`Tu reloj se enciende a las ${(gap.h + gap.n) % 24} h y muere a las ${gap.h} h.`);
+  } else if (gap && gap.n >= 2) {
+    facts.push(`Tu mayor pausa sin IA son solo ${gap.n} horas (de ${gap.h} a ${(gap.h + gap.n) % 24} h): duermes menos que un becario en semana de entrega.`);
+    facts.push(`Solo apagas de ${gap.h} a ${(gap.h + gap.n) % 24} h (${gap.n} h): eso no es dormir, es pestañear un poco más largo.`);
+  } else if (gap && gap.n === 1) {
+    facts.push(`Solo hay una hora muerta en todo tu reloj (las ${gap.h}:00): probablemente cuando te duchas, si es que te duchas.`);
+  } else if (t.every(Boolean)) {
+    facts.push("Has usado la IA en las 24 horas del día: ni una hora limpia en el reloj. ¿Duermes por turnos o a ratos en el váter?");
+    facts.push("El reloj está pintado entero, sin un solo hueco: tu médico de cabecera va a pedir el traslado.");
+    facts.push("24 de 24 horas con actividad: el único momento en que descansas es mientras la IA está pensando.");
+    facts.push("Ni una puta hora vacía en el reloj de 24 h: tu ciclo circadiano es una leyenda urbana.");
+  }
   const msgPeak = a.hours.some(Boolean) ? a.hours.indexOf(Math.max(...a.hours)) : null;
-  if (msgPeak !== null && msgPeak !== a.peak)
-    facts.push(`Escribes más mensajes a las ${msgPeak}:00, pero los tokens se disparan a las ${a.peak}:00.`);
-  // Días de la semana del periodo
+  if (msgPeak !== null && msgPeak !== a.peak) {
+    facts.push(`Escribes más mensajes a las ${msgPeak}:00, pero los tokens se disparan a las ${a.peak}:00: ahí es cuando sueltas los tochos sin filtro.`);
+    facts.push(`A las ${msgPeak}:00 estás charlatán, pero a las ${a.peak}:00 es cuando revientas el contador de tokens.`);
+  }
+  // 5. Días de la semana del periodo
   const week = new Array(7).fill(0);
   for (const [key, d] of a.days) if (key >= a.range.start && key <= a.range.end) week[pfDate(key).getDay()] += d.v[0];
   const weekTotal = week.reduce((x, y) => x + y, 0);
   if (weekTotal > 0) {
     const weekend = Math.round(100 * (week[0] + week[6]) / weekTotal);
-    if (weekend >= 5) facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens.`);
-    else if (a.active >= 10 && a.span >= 14) facts.push("Respetas el fin de semana: casi no tocas la IA en sábado ni domingo.");
+    if (weekend >= 35) {
+      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens: sábado y domingo tampoco libras, qué vida tan deprimentemente productiva.`);
+      facts.push(`Un ${weekend} % de tu uso cae en finde: tus amigos ya ni te escriben porque saben que estás encerrado con la IA.`);
+    } else if (weekend >= 15) {
+      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens: lo de «el viernes desconecto» duró exactamente diez minutos.`);
+      facts.push(`El ${weekend} % en fin de semana: descansas tan mal que hasta el domingo trabajas gratis.`);
+    } else if (weekend >= 5) {
+      facts.push(`El fin de semana se lleva el ${weekend} % de tus tokens.`);
+    } else if (a.active >= 10 && a.span >= 14) {
+      facts.push("Respetas el fin de semana: casi no tocas la IA en sábado ni domingo. Qué rabia de salud mental.");
+    }
     const best = week.indexOf(Math.max(...week));
-    facts.push(`Tu día fuerte es el ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} de tus tokens.`);
+    if (best === 0 || best === 6)
+      facts.push(`Tu día más bestia es el ${PF_DAY_NAMES[best]} (${pfPct(100 * week[best] / weekTotal)}): mientras el resto sobrevive a la resaca, tú quemas contexto.`);
+    else if (best === 1)
+      facts.push(`Tu día fuerte es el lunes (${pfPct(100 * week[best] / weekTotal)}): empiezas la semana delegándole tu existencia a la IA desde el minuto uno.`);
+    else if (best === 5)
+      facts.push(`Tu día fuerte es el viernes (${pfPct(100 * week[best] / weekTotal)}): rematando a la desesperada todo lo que dejaste para «luego».`);
+    else
+      facts.push(`Tu día fuerte es el ${PF_DAY_NAMES[best]}: ${pfPct(100 * week[best] / weekTotal)} de tus tokens.`);
     const quiet = week.indexOf(Math.min(...week));
     if (quiet !== best && a.span >= 14) facts.push(`El ${PF_DAY_NAMES[quiet]} es tu día más tranquilo: solo ${pfPct(100 * week[quiet] / weekTotal)} de tus tokens.`);
   }
-  // Sesiones y récords del periodo
-  if (a.longest) facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} y empezó a las ${pfClockTime(a.longest.s[1])}.`);
-  if (a.sessions && a.active) facts.push(`Abres de media ${pfTimes(a.sessions / a.active)} sesiones por cada día que usas la IA.`);
-  if (a.maxDay) facts.push(`Tu día récord fue el ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens.`);
+  // 6. Sesiones y récords horarios del periodo
+  if (a.longest) {
+    if (a.longest.s[2] >= 6 * 3600)
+      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ya deberías pagar alquiler a la silla.`);
+    else if (a.longest.s[2] >= 4 * 3600)
+      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: eso ya cuenta como secuestro voluntario.`);
+    else if (a.longest.s[2] >= 2 * 3600)
+      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} desde las ${pfClockTime(a.longest.s[1])}: ni para estirar las piernas te levantaste.`);
+    else
+      facts.push(`Tu sesión más larga duró ${pfDuration(a.longest.s[2])} y empezó a las ${pfClockTime(a.longest.s[1])}.`);
+  }
+  if (a.sessions && a.active) {
+    const perDay = a.sessions / a.active;
+    if (perDay >= 8)
+      facts.push(`Abres de media ${pfTimes(perDay)} sesiones por día activo: tienes la capacidad de atención de un pez dorado con cafeína.`);
+    else if (perDay >= 5)
+      facts.push(`Abres de media ${pfTimes(perDay)} sesiones cada día activo: entras y sales más que un gato en la puerta del balcón.`);
+    else
+      facts.push(`Abres de media ${pfTimes(perDay)} sesiones por cada día que usas la IA.`);
+  }
+  if (a.maxDay) facts.push(`Tu día récord fue el ${pfLongDay(a.maxDay.key)}: ${compact(a.maxDay.t)} tokens en 24 horas.`);
   return facts;
 }
 function pfHourLine(a) {
   if (a.peak === null) return "";
-  const title = pfPick(PF_CHRONOTYPES.find(([until]) => a.peak < until)[1]).replace("H", `${a.peak}:00`);
-  const fact = pfPick(pfHourFacts(a));
+  const titles = PF_CHRONOTYPES.find(([until]) => a.peak < until)[1];
+  const title = pfPick(titles, a).replace("H", `${a.peak}:00`);
+  const fact = pfPick(pfHourFacts(a), a, 3);
   return fact ? `${title} ${fact}` : title;
 }
 // Las dos frases cambian juntas: cada 12 s (si el perfil está a la vista y no tienes el ratón encima),
@@ -3019,6 +3341,7 @@ function renderProfileMix() {
     parts.map(p => `<div class="pf-row"><span class="tool">${dot(p.color)}${p.label}</span><b>${compact(p.value)} <small class="muted">${partTotal ? pfPct(100 * p.value / partTotal, 1) : "—"}</small></b></div>`).join("") +
     (a.sum[11] ? `<div class="pf-row"><span>Sin desglose</span><b>${compact(a.sum[11])}</b></div>` : "") +
     `<div class="pf-row"><span>Total${pfState.mix === "nocache" ? " sin caché leída" : ""}</span><b>${compact(a.sum[0] - (pfState.mix === "nocache" ? a.sum[9] : 0))}</b></div>`;
+  byId("pfFun").textContent = pfFunLine(a);
 }
 function renderProfile() {
   pfHideTip();
@@ -3479,8 +3802,19 @@ async function pfRenderCard() {
       text(e, x + 20, y + 90, 13, "#969db4");
     });
   y += 140;
-  const fun = pfFunLine(a);
-  if (fun) text(fun, W / 2, y, 16, "#b6bbce", 400, "center");
+  const fun = pfFunLine(a, {trollOnly: true});
+  if (fun) {
+    ctx.font = `400 16px ${font}`;
+    const maxW = W - pad * 2, words = fun.split(" "), wrapped = [""];
+    for (const w of words) {
+      const next = wrapped.at(-1) ? `${wrapped.at(-1)} ${w}` : w;
+      if (ctx.measureText(next).width <= maxW || !wrapped.at(-1)) wrapped[wrapped.length - 1] = next;
+      else if (wrapped.length < 2) wrapped.push(w);
+      else { wrapped[1] = fit(`${wrapped[1]} ${w}`, maxW, 16); break; }
+    }
+    wrapped.forEach((line, i) => text(line, W / 2, y + i * 24, 16, "#b6bbce", 400, "center"));
+    y += (wrapped.length - 1) * 24;
+  }
   y += 46;
   text(`Generado con ChosToken · ${new Date().toLocaleDateString("es", {day: "numeric", month: "long", year: "numeric"})} · datos locales; valor de API y huella estimados`,
     W / 2, y, 13, "#6d7389", 400, "center");
