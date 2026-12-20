@@ -649,6 +649,19 @@ class Auditoria(unittest.TestCase):
             tile = app.antigravity_limits_uncached()[0]
         self.assertIn("no responde", tile["error"])
 
+    def test_agy_windows_solo_resuelve_el_ejecutable_en_segundo_plano(self):
+        wrapper = self.root / "agy.cmd"
+        wrapper.touch()
+        binary = self.root / "AGY.EXE"
+        binary.touch()
+        with patch.object(app, "SYSTEM", "Windows"), \
+                patch.dict(app.os.environ, {"LOCALAPPDATA": str(self.root / "local")}), \
+                patch.object(app.shutil, "which", return_value=str(wrapper)) as which:
+            self.assertIsNone(app.find_agy())
+            which.assert_called_once_with("agy.exe")
+            which.return_value = str(binary)
+            self.assertEqual(app.find_agy(), str(binary))
+
 
 def pb(number, value):
     """Codificador mínimo de protobuf para las pruebas (enteros y bytes)."""
