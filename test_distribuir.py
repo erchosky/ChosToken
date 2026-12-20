@@ -191,7 +191,8 @@ class Instalador(unittest.TestCase):
         self.assertIn("windows/instalador.iss", pack.PROJECT_FILES)
         for line in ("AppId={{8F3C2A6E-5B1D-4E7A-9C42-1D6B0E9F7A31}", "PrivilegesRequired=admin",
                      r"DefaultDirName={autopf}\ChosToken", "DisableDirPage=no", "CloseApplications=yes",
-                     'MessagesFile: "compiler:Languages\\Spanish.isl"'):
+                     'MessagesFile: "compiler:Languages\\Spanish.isl"', 'MessagesFile: "compiler:Default.isl"',
+                     "en.FaltaNet=", "es.FaltaNet=", "en.FaltaWebView=", "es.FaltaWebView="):
             self.assertIn(line, script)
         run = next(line for line in script.splitlines() if line.startswith('Filename: "{app}\\ChosToken.exe"'))
         self.assertIn("runasoriginaluser", run)

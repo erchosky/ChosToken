@@ -61,11 +61,27 @@ SignTool={#SignTool}
 SignedUninstaller=yes
 #endif
 
+; El idioma sale del de Windows: español si está en español; para cualquier otro, inglés (el primero de la lista).
 [Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
+[CustomMessages]
+en.Escritorio=Create a desktop shortcut
+es.Escritorio=Crear un acceso directo en el escritorio
+en.Accesos=Shortcuts:
+es.Accesos=Accesos directos:
+en.Comentario=Your AI usage and limits
+es.Comentario=Consumo y límites de tus IA
+en.AbrirApp=Open ChosToken
+es.AbrirApp=Abrir ChosToken
+en.FaltaNet=ChosToken needs .NET Framework 4.8, which comes with Windows 10 (version 1903 or later) and Windows 11. Update Windows with Windows Update and open the installer again.
+es.FaltaNet=ChosToken necesita .NET Framework 4.8, que viene con Windows 10 (versión 1903 o posterior) y Windows 11. Actualiza Windows con Windows Update y vuelve a abrir el instalador.
+en.FaltaWebView=ChosToken needs Microsoft Edge WebView2 to show its panel, and it isn't installed. Without it, the panel will open in your browser.%n%nDo you want to open Microsoft's official page to install it?
+es.FaltaWebView=Para ver el panel dentro de ChosToken hace falta Microsoft Edge WebView2, que no está instalado. Sin él, el panel se abrirá en tu navegador.%n%n¿Quieres abrir la página oficial de Microsoft para instalarlo?
+
 [Tasks]
-Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
+Name: "escritorio"; Description: "{cm:Escritorio}"; GroupDescription: "{cm:Accesos}"
 
 [InstallDelete]
 ; El Python incluido se sustituye entero: así no quedan módulos de una versión anterior.
@@ -80,12 +96,12 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 #endif
 
 [Icons]
-Name: "{autoprograms}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "Consumo y límites de tus IA"
-Name: "{autodesktop}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "Consumo y límites de tus IA"; Tasks: escritorio
+Name: "{autoprograms}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "{cm:Comentario}"
+Name: "{autodesktop}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "{cm:Comentario}"; Tasks: escritorio
 
 [Run]
 ; Se abre con el usuario que inició el instalador, no como administrador: sus datos van a su %LOCALAPPDATA%.
-Filename: "{app}\ChosToken.exe"; Description: "Abrir ChosToken"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\ChosToken.exe"; Description: "{cm:AbrirApp}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 ; Actualización desde la app (/SILENT): se vuelve a abrir sola al terminar.
 Filename: "{app}\ChosToken.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
@@ -120,9 +136,7 @@ function InitializeSetup(): Boolean;
 begin
   Result := NetFrameworkInstalado();
   if not Result then
-    SuppressibleMsgBox('ChosToken necesita .NET Framework 4.8, que viene con Windows 10 (versión 1903 o posterior) ' +
-      'y Windows 11. Actualiza Windows con Windows Update y vuelve a abrir el instalador.',
-      mbCriticalError, MB_OK, IDOK);
+    SuppressibleMsgBox(CustomMessage('FaltaNet'), mbCriticalError, MB_OK, IDOK);
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -130,10 +144,7 @@ var
   Codigo: Integer;
 begin
   if (CurStep = ssPostInstall) and not WebView2Instalado() then
-    if SuppressibleMsgBox('Para ver el panel dentro de ChosToken hace falta Microsoft Edge WebView2, que no está ' +
-        'instalado. Sin él, el panel se abrirá en tu navegador.' + #13#10#13#10 +
-        '¿Quieres abrir la página oficial de Microsoft para instalarlo?',
-        mbConfirmation, MB_YESNO, IDNO) = IDYES then
+    if SuppressibleMsgBox(CustomMessage('FaltaWebView'), mbConfirmation, MB_YESNO, IDNO) = IDYES then
       ShellExecAsOriginalUser('open', WebView2Descarga, '', '', SW_SHOWNORMAL, ewNoWait, Codigo);
 end;
 
