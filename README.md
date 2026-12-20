@@ -6,7 +6,7 @@ Creé ChosToken porque utilizo varias herramientas de inteligencia artificial pa
 
 La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos tokens he gastado, cuándo se reinician los límites y en qué proyectos estoy consumiendo más. También quería hacerme una idea de cuánto dinero equivaldría todo ese consumo si utilizara las API.
 
-[**Descargar la versión publicada ChosToken 1.3 para Mac y Windows**](../../releases/latest)
+[**Descargar la versión publicada ChosToken 1.4 para Mac y Windows**](../../releases/latest)
 
 El código actual incluye mejoras locales que aún no forman parte de esa descarga. Las notas siguientes describen el código de esta revisión.
 
