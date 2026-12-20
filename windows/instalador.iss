@@ -1,6 +1,6 @@
 ﻿; Instalador de ChosToken para Windows (Inno Setup 6.3 o posterior).
 ; Lo compila `python distribuir.py windows` con la carpeta ya preparada:
-;   ISCC /DAppVersion=1.1 /DSourceDir=<carpeta de la app> /DOutputDir=<salida> /DIconFile=<app.ico> instalador.iss
+;   ISCC /DAppVersion=1.2 /DSourceDir=<carpeta de la app> /DOutputDir=<salida> /DIconFile=<app.ico> instalador.iss
 ; Para firmar el instalador, su desinstalador y el ChosToken.exe que contiene, añade /DSignTool=chostoken
 ; y define la herramienta al llamar a ISCC con /Schostoken="signtool sign ... $f" (ver distribuir.py).
 
