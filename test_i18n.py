@@ -7,6 +7,8 @@ Verifica sin dependencias externas:
    llamadas literales ``t("...")`` en ``web/js/*.js`` existen en ambos idiomas.
 4. Ninguna clave contiene cadenas vacías accidentales ni sintaxis de plantilla rota.
 """
+from __future__ import annotations
+
 
 from html.parser import HTMLParser
 from pathlib import Path
