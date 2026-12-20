@@ -380,8 +380,12 @@ def gemini_cli_installed() -> str | None:
     roots = [
         appdata and os.path.join(appdata, "npm", "node_modules"),
         os.environ.get("NVM_SYMLINK") and os.path.join(os.environ["NVM_SYMLINK"], "node_modules"),
-        os.environ.get("PNPM_HOME") and os.path.join(os.environ["PNPM_HOME"], "global", "5", "node_modules"),
-        localappdata and os.path.join(localappdata, "pnpm", "global", "5", "node_modules"),
+        # pnpm cambia el número de la carpeta global según la versión de su formato (5, 6…): se aceptan todas.
+        *(glob.glob(os.path.join(os.environ["PNPM_HOME"], "global", "*", "node_modules"))
+          if os.environ.get("PNPM_HOME") else ()),
+        *(glob.glob(os.path.join(localappdata, "pnpm", "global", "*", "node_modules")) if localappdata else ()),
+        *glob.glob(str(utils.HOME / "Library" / "pnpm" / "global" / "*" / "node_modules")),
+        *glob.glob(str(utils.HOME / ".local" / "share" / "pnpm" / "global" / "*" / "node_modules")),
         "/opt/homebrew/lib/node_modules", "/usr/local/lib/node_modules",
         *glob.glob(str(utils.HOME / ".nvm" / "versions" / "node" / "*" / "lib" / "node_modules")),
         *glob.glob(str(utils.HOME / ".volta" / "tools" / "image" / "packages" / "@google" / "gemini-cli" / "lib" / "node_modules")),

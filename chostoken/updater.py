@@ -308,14 +308,15 @@ def verify_staged(kind: str, folder: Path, release: dict):
                                  str(folder / "Contents/Info.plist")], capture_output=True, text=True, timeout=10)
         if bundle.returncode or bundle.stdout.strip() != MAC_BUNDLE_ID:
             raise UpdateError("La app descargada no es ChosToken.")
-        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(folder)],
-                       capture_output=True, timeout=30)
         check = subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(folder)],
                                capture_output=True, timeout=120)
+        if check.returncode:
+            raise UpdateError("La firma de la app descargada no es válida.")
+        # La marca de cuarentena solo se quita de una app cuya firma ya se ha comprobado.
+        subprocess.run(["/usr/bin/xattr", "-dr", "com.apple.quarantine", str(folder)],
+                       capture_output=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         raise UpdateError("No se pudo comprobar la firma de la app descargada.") from None
-    if check.returncode:
-        raise UpdateError("La firma de la app descargada no es válida.")
 
 
 def verify_windows_setup(path: Path):
@@ -332,7 +333,9 @@ def verify_windows_setup(path: Path):
 def download_update(release: dict):
     kind = install_kind()
     asset = release["asset"]
-    root = update_dir()
+    final = update_dir()
+    # Se prepara aparte: si esta descarga falla, la actualización ya preparada antes sigue lista para instalar.
+    root = final.with_name(final.name + ".nueva")
     part = root / "descarga.zip.part"
     try:
         if root.exists():
@@ -365,6 +368,9 @@ def download_update(release: dict):
             verify_staged(kind, staging, release)
         ready = {"kind": kind, "tag": release["tag"], "version": release["version"], "sha256": asset["sha256"]}
         utils.atomic_write(root / "listo.json", lambda f: f.write(json.dumps(ready).encode()))
+        if final.exists():
+            shutil.rmtree(final)
+        root.replace(final)
         with _update_lock:
             _update.update(state="ready", message=None)
     except Exception as error:  # noqa: BLE001 — cualquier fallo deja la versión instalada intacta
@@ -380,3 +386,5 @@ def clean_installed_update():
     root = update_dir()
     if root.exists() and not staged_update():
         shutil.rmtree(root, ignore_errors=True)
+    # Restos de una descarga que se cortó al cerrar la app.
+    shutil.rmtree(root.with_name(root.name + ".nueva"), ignore_errors=True)

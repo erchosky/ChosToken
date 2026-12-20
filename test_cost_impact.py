@@ -65,7 +65,7 @@ class CosteYHuella(unittest.TestCase):
                 return io.BytesIO(b'{"rates":{"EUR":0.95}}')
 
             with patch.multiple(app, HERE=root, DATA=root), patch.object(
-                    app.urllib.request, "urlopen", side_effect=endpoint):
+                    app, "_public_open", side_effect=endpoint):
                 self.assertTrue(app.refresh_prices_if_old())
                 self.assertEqual(app.PRICES["usd_eur"], 0.95)
 

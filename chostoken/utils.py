@@ -39,7 +39,7 @@ ANTIGRAVITY_DIRS = [
 ]
 DAYS = 30
 SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
-VERSION = "1.4"  # única fuente de la versión: la usan las peticiones y distribuir.py
+VERSION = "1.5"  # única fuente de la versión: la usan las peticiones y distribuir.py
 USER_AGENT = f"ChosToken/{VERSION}"
 
 LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini"}
@@ -75,7 +75,10 @@ def normalize_project_path(folder: str) -> str:
             text = text[1:]
         if re.match(r"^[a-zA-Z]:[\\/]", text):
             text = text[0].upper() + text[1:].replace("/", "\\")
-    return text.rstrip("/\\") or text
+    stripped = text.rstrip("/\\")
+    if re.fullmatch(r"[a-zA-Z]:", stripped) and len(text) > 2:
+        return stripped + text[2]  # «C:\\» es la raíz de la unidad; «C:» sería la carpeta actual de esa unidad
+    return stripped or text
 
 
 def project_key(folder: str) -> str:
@@ -132,16 +135,33 @@ def local_day(moment: dt.datetime) -> str:
     return moment.astimezone().strftime("%Y-%m-%d")
 
 
+# Un correo: algo@dominio, donde el dominio tiene al menos una letra. Así «claude-opus-4@20250514» (Vertex) o
+# «node_modules/@google/…» no cuentan como correo, pero «ana@empresa.com» o «ana@localhost» sí.
+EMAIL_PATTERN = re.compile(r"[\w.%+\-]+@(?=[\w.\-]*[A-Za-z])[\w\-]+(?:\.[\w\-]+)*")
+SAFE_AT = "\uff20"  # «＠»: se ve igual, pero no es la arroba ASCII y nunca forma un correo
+
+
 def private_text(value):
-    """Descarta también los correos que puedan aparecer en rutas o nombres de modelos."""
+    """Sustituye solo el correo por «privado» y conserva el resto (rutas, modelos de Vertex…)."""
     if isinstance(value, str) and "@" in value:
-        return "privado"
+        value = EMAIL_PATTERN.sub("privado", value)
+        if "@" in value:
+            value = value.replace("@", SAFE_AT)
     return value
 
 
 def private_copy(value):
     if isinstance(value, dict):
-        return {private_text(k): private_copy(v) for k, v in value.items()}
+        out = {}
+        for key, item in value.items():
+            name = private_text(key)
+            if name in out:  # dos claves distintas que quedan iguales al quitar el correo: no se mezclan
+                number = 2
+                while f"{name} ({number})" in out:
+                    number += 1
+                name = f"{name} ({number})"
+            out[name] = private_copy(item)
+        return out
     if isinstance(value, (list, tuple, set)):
         return [private_copy(v) for v in value]
     return private_text(value)
@@ -185,7 +205,7 @@ def family_of(model: str, fallback: str) -> str:
     m = (model or "").lower()
     if "claude" in m or "opus" in m or "sonnet" in m or "haiku" in m:
         return "anthropic"
-    if "gpt" in m or "codex" in m or re.match(r"^o\d", m) or "oss" in m:
+    if "gpt" in m or "codex" in m or re.match(r"^o\d", m) or re.search(r"(?<![a-z])oss(?![a-z])", m):
         return "openai"
     if "gemini" in m or "gemma" in m:
         return "gemini"
@@ -203,7 +223,7 @@ def safe(label: str, default, function, *args):
 
 # ---------------------------------------------------------------- caché de archivos
 
-CACHE_VERSION = 16  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 17  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
@@ -434,7 +454,7 @@ def source_stamp(stamp):
 
 def cache_entry_valid(path, entry, detached):
     from chostoken import state
-    if not (isinstance(path, str) and 0 < len(path) <= 32768 and "@" not in path
+    if not (isinstance(path, str) and 0 < len(path) <= 32768 and not EMAIL_PATTERN.search(path)
             and not state.unlinked_cache_path(path, detached)
             and isinstance(entry, tuple) and len(entry) == 2):
         return False
@@ -472,7 +492,13 @@ def load_disk_cache():
 
 
 def atomic_write(path, write):
-    """Cada proceso usa su propio temporal. Los lectores siempre ven un archivo completo."""
+    """Cada proceso usa su propio temporal. Los lectores siempre ven un archivo completo.
+
+    Si el destino es un enlace simbólico (p. ej. un auth.json de unos dotfiles), se escribe en el archivo
+    al que apunta: sustituir el enlace por un archivo normal rompería la sincronización del usuario."""
+    path = Path(path)
+    if path.is_symlink():
+        path = Path(os.path.realpath(path))
     handle = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
     try:
         with handle:
@@ -483,6 +509,38 @@ def atomic_write(path, write):
 
 
 _last_cache_write = 0.0
+
+
+def _entry_age(entry) -> float:
+    """Fecha de modificación guardada en la firma de una entrada (0 si no se puede saber)."""
+    stamp = entry[0] if isinstance(entry, tuple) and entry else None
+    if isinstance(stamp, tuple) and stamp and isinstance(stamp[0], tuple):
+        stamp = stamp[0]  # Gemini: (firma de la sesión, firma de .project_root)
+    first = stamp[0] if isinstance(stamp, tuple) and stamp else 0
+    return float(first) if isinstance(first, (int, float)) else 0.0
+
+
+def cache_blob(payload: dict) -> bytes:
+    """La caché que se guarda nunca supera MAX_PARSED_CACHE, el límite con el que se carga.
+
+    Si no cabe, se quedan fuera los archivos que llevan más tiempo sin cambiar (los únicos que habrá
+    que releer al arrancar); antes se guardaba entera y al arrancar se descartaba toda."""
+    blob = pickle.dumps(payload, protocol=pickle.HIGHEST_PROTOCOL)
+    if len(blob) <= MAX_PARSED_CACHE:
+        return blob
+    entries = sorted(((_entry_age(entry), name, path) for name, cache in payload["caches"].items()
+                      for path, entry in cache.items()), key=lambda row: row[0])
+    caches = {name: dict(cache) for name, cache in payload["caches"].items()}
+    trimmed = dict(payload, caches=caches)
+    while entries and len(blob) > MAX_PARSED_CACHE:
+        # Se quita una parte proporcional al exceso (al menos un 5 %) y se vuelve a medir.
+        drop = max(1, int(len(entries) * max(0.05, 1 - MAX_PARSED_CACHE / len(blob))))
+        for _, name, path in entries[:drop]:
+            caches[name].pop(path, None)
+        entries = entries[drop:]
+        blob = pickle.dumps(trimmed, protocol=pickle.HIGHEST_PROTOCOL)
+    print("[ChosToken] La caché supera el límite: se guardan los archivos más recientes.", file=sys.stderr)
+    return blob
 
 
 def save_disk_cache(*, defer=False):
@@ -504,8 +562,9 @@ def save_disk_cache(*, defer=False):
                                        if cache_entry_valid(k, v, detached)}
             cache.dirty = False
     try:
+        blob = cache_blob(payload)
         CACHE_FILE.parent.mkdir(exist_ok=True)
-        atomic_write(CACHE_FILE, lambda f: pickle.dump(payload, f, protocol=pickle.HIGHEST_PROTOCOL))
+        atomic_write(CACHE_FILE, lambda f: f.write(blob))
         _last_cache_write = time.monotonic()
     except OSError:
         for cache in CACHES.values():
@@ -682,6 +741,36 @@ def renew_allowed(store: str, refresh) -> bool:
 
 def mark_renewal(store: str, rejected=None):
     _renewals[store] = (time.monotonic(), rejected)
+
+
+# Claude y OpenAI rotan el refresh en cada renovación: si ChosToken y la CLI oficial gastan el mismo a la vez,
+# una de las dos se queda con uno ya usado y la CLI puede perder la sesión. Con la CLI abierta, renueva ella.
+_CLI_PATTERNS = {
+    "claude": r"(^|/)claude( |$)|claude-code/cli",
+    "codex": r"(^|/)codex( |$)|@openai/codex",
+}
+_CLI_IMAGES = {"claude": "claude.exe", "codex": "codex.exe"}
+_cli_seen: dict = {}  # herramienta → (instante monotónico, ¿abierta?)
+
+
+def official_cli_running(tool: str) -> bool:
+    """Si la CLI oficial de esa herramienta está en marcha en este equipo (se recuerda 30 s)."""
+    seen = _cli_seen.get(tool)
+    if seen and time.monotonic() - seen[0] < 30:
+        return seen[1]
+    running = False
+    try:
+        if SYSTEM == "Windows":
+            listed = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {_CLI_IMAGES[tool]}", "/NH"],
+                                    capture_output=True, text=True, timeout=5, **hidden_subprocess_kwargs())
+            running = _CLI_IMAGES[tool] in (listed.stdout or "").lower()
+        else:
+            found = subprocess.run(["pgrep", "-f", _CLI_PATTERNS[tool]], capture_output=True, text=True, timeout=5)
+            running = found.returncode == 0 and bool((found.stdout or "").strip())
+    except (OSError, subprocess.SubprocessError, KeyError):
+        running = False
+    _cli_seen[tool] = (time.monotonic(), running)
+    return running
 
 
 def oauth_refresh(url: str, body: dict) -> tuple[int, dict]:

@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.Core;
 
 [assembly: System.Reflection.AssemblyTitle("ChosToken")]
 [assembly: System.Reflection.AssemblyProduct("ChosToken")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
 
 sealed class ChosToken : Form
 {
@@ -180,12 +180,13 @@ sealed class ChosToken : Form
             if (manifest.Exists && manifest.Length <= 4096) {
                 var info = new JavaScriptSerializer().Deserialize<BuildInfo>(File.ReadAllText(manifest.FullName, Encoding.UTF8));
                 if (info != null && Regex.IsMatch(info.version ?? "", @"\A[0-9][A-Za-z0-9.+-]{0,23}\z")) {
-                    var revision = Regex.IsMatch(info.revision ?? "", @"\A[0-9a-f]{7,64}\z")
-                        ? Idioma.T(" · revisión ", " · revision ") + info.revision.Substring(0, Math.Min(12, info.revision.Length)) : "";
-                    var source = Regex.IsMatch(info.sourceHash ?? "", @"\A[0-9a-f]{64}\z")
-                        ? Idioma.T(" · fuentes SHA-256 ", " · sources SHA-256 ") + info.sourceHash.Substring(0, 12) : "";
-                    if (revision.Length != 0 || source.Length != 0)
-                        return "v" + info.version + revision + source;
+                    // Misma forma que el pie del panel: «ChosToken v1.4 · 6c22fda» (o «ChosToken v1.4» sin commit).
+                    var label = "ChosToken v" + info.version;
+                    if (Regex.IsMatch(info.revision ?? "", @"\A[0-9a-f]{7,64}\z"))
+                        return label + " · " + info.revision.Substring(0, 7);
+                    if (Regex.IsMatch(info.sourceHash ?? "", @"\A[0-9a-f]{64}\z"))
+                        return label + "\n" + Idioma.T("Fuentes SHA-256: ", "Sources SHA-256: ") + info.sourceHash.Substring(0, 12);
+                    return label;
                 }
             }
         } catch { }
@@ -193,7 +194,7 @@ sealed class ChosToken : Form
             using (var stream = File.OpenRead(Path.Combine(appFolder, "ai_usage.py")))
             using (var sha = SHA256.Create()) {
                 var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                return Idioma.T("compilación sin revisión · motor SHA-256 ", "build without revision · engine SHA-256 ") + hash.Substring(0, 12);
+                return "ChosToken\n" + Idioma.T("Motor SHA-256: ", "Engine SHA-256: ") + hash.Substring(0, 12);
             }
         } catch { return Idioma.T("compilación sin identificar", "unidentified build"); }
     }
@@ -517,8 +518,9 @@ sealed class ChosToken : Form
 
     bool UpdateReady()
     {
-        return File.Exists(Path.Combine(UpdateFolder, "listo.json"))
-            && (File.Exists(UpdateSetup) || File.Exists(Path.Combine(UpdateFolder, "ChosToken", "ChosToken.exe")));
+        // Solo el instalador que prepara el motor: la carpeta «ChosToken» que dejaban las descargas de la 1.1
+        // ya no la crea ni la reconoce el motor, y copiarla no tendría ninguna comprobación.
+        return File.Exists(Path.Combine(UpdateFolder, "listo.json")) && File.Exists(UpdateSetup);
     }
 
     // El motor comprobó el SHA-256 al descargar, pero la carpeta de datos la puede escribir cualquier programa
@@ -587,16 +589,6 @@ sealed class ChosToken : Form
         } catch { }
     }
 
-    static bool CanWrite(string directory)
-    {
-        try {
-            var probe = Path.Combine(directory, ".chostoken-escritura-" + Guid.NewGuid().ToString("N"));
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-            return true;
-        } catch { return false; }
-    }
-
     void InstallUpdate()
     {
         if (exiting) return;
@@ -604,31 +596,7 @@ sealed class ChosToken : Form
             MessageBox.Show(this, Idioma.T("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "No new version has been downloaded. Check again from the panel."), "ChosToken");
             return;
         }
-        if (File.Exists(UpdateSetup)) {
-            if (!RunUpdateSetup()) return;
-            exiting = true;
-            Close();
-            return;
-        }
-        var target = folder.TrimEnd('\\');
-        if (!CanWrite(target)) {
-            MessageBox.Show(this, Idioma.T("No tienes permiso para cambiar los archivos de ChosToken en ", "You don't have permission to change ChosToken's files in ") + target +
-                Idioma.T(". Mueve la carpeta a una ubicación tuya (por ejemplo, Documentos) y vuelve a intentarlo.", ". Move the folder somewhere of yours (for example, Documents) and try again."), "ChosToken");
-            return;
-        }
-        try {
-            var installer = Path.Combine(UpdateFolder, "instalador.exe");
-            File.Copy(Application.ExecutablePath, installer, true);
-            var info = new ProcessStartInfo(installer, InstallArgument + " " + Process.GetCurrentProcess().Id + " \"" +
-                Path.Combine(UpdateFolder, "ChosToken") + "\" \"" + target + "\"") {
-                UseShellExecute = false, WorkingDirectory = UpdateFolder
-            };
-            using (Process.Start(info)) { }
-        } catch (Exception ex) {
-            LogErrorLine("Error al iniciar el instalador: " + ex.GetType().Name);
-            MessageBox.Show(this, Idioma.T("No se pudo iniciar el instalador de la actualización.", "Couldn't start the update installer."), "ChosToken");
-            return;
-        }
+        if (!RunUpdateSetup()) return;
         exiting = true;
         Close();
     }

@@ -1,5 +1,7 @@
 """Pruebas del empaquetador con artefactos ficticios y sin herramientas externas."""
+import contextlib
 import hashlib
+import io
 import json
 from pathlib import Path
 import tempfile
@@ -15,6 +17,10 @@ class Distribucion(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # El empaquetador informa por la salida estándar (hashes, Inno Setup ausente): en las pruebas solo es ruido.
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
     def fake_sdk(self, cache):
         sdk = cache / "fake.zip"
@@ -139,6 +145,10 @@ class Instalador(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        # El empaquetador informa por la salida estándar (hashes, Inno Setup ausente): en las pruebas solo es ruido.
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
         self.app = self.root / "app"
         self.app.mkdir()
         (self.app / "ChosToken.exe").write_bytes(b"app")

@@ -1,4 +1,8 @@
-# ChosToken 1.0 · Auditoría técnica
+# ChosToken 1.0 · Auditoría técnica (histórica)
+
+> Documento histórico: describe la revisión hecha sobre la versión 1.0. La arquitectura actual (paquete
+> `chostoken/`, panel en `web/`) y el estado de cada versión están en [AGENTS.md](AGENTS.md) y en las notas de
+> cada release.
 
 Revisión de los 32 puntos recibidos el 13 de diciembre de 2026. La numeración conserva la correspondencia con el informe original. La distribución excluye cifras privadas, cuentas y registros de uso.
 

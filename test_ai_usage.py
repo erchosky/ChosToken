@@ -13,6 +13,13 @@ from unittest.mock import MagicMock, Mock, call, patch
 import ai_usage as app
 
 
+
+def setUpModule():
+    # La renovación se cede a la CLI oficial si está abierta: en las pruebas, nunca lo está.
+    cli = patch.object(app, "official_cli_running", return_value=False)
+    cli.start()
+    unittest.addModuleCleanup(cli.stop)
+
 class Rendimiento(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

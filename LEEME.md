@@ -1,4 +1,4 @@
-# ChosToken 1.4
+# ChosToken 1.5
 
 Monitor local de cuotas de IA, tokens y valor estimado de API. Descomprime el ZIP antes de abrir la aplicación. Los paquetes de escritorio incluyen Python. El código editable está en Proyecto.
 
@@ -69,7 +69,7 @@ Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesi
 
 ## Datos y privacidad
 
-La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Cada ejecución genera una clave temporal para acceder a los datos del panel. Si lo abres manualmente, usa la dirección completa que indica el motor y mantenla privada. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Para el LED de actualizaciones se consulta la API pública de GitHub (sin cuenta ni token) al abrir el panel, como mucho una vez cada 6 horas, y también al pulsar Buscar actualizaciones. Solo al pulsar Descargar e instalar se descarga el archivo de la release. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
+La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicaciones de escritorio le asignan un puerto libre y lo cierran al salir. Cada ejecución genera una clave temporal para acceder a los datos del panel. Si lo abres manualmente, usa la dirección completa que indica el motor y mantenla privada. Si vuelves a abrir ChosToken mientras ya está en marcha, se abre la ventana del que ya funciona en lugar de arrancar otro. El panel consulta cada minuto mientras está visible. Cada proveedor conserva un intervalo mínimo de actualización. Se consultan las API de uso y perfil de Anthropic, ChatGPT y Google, la tabla de precios de LiteLLM y el cambio de open.er-api.com. Para el LED de actualizaciones se consulta la API pública de GitHub (sin cuenta ni token) al abrir el panel, como mucho una vez cada 6 horas, y también al pulsar Buscar actualizaciones. Solo al pulsar Descargar actualización se descarga el archivo de la release. Gemini CLI puede renovar el acceso en memoria; Claude Code y Codex renuevan y guardan solo las sesiones caducadas. Las herramientas oficiales gestionan sus propios inicios de sesión.
 
 - En Mac los datos están en ~/Library/Application Support/ChosToken.
 - En Windows están en %LOCALAPPDATA%\ChosToken.

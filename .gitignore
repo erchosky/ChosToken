@@ -4,11 +4,14 @@
 .ai-usage-state.json
 .perfil.json
 .ai-usage-state.lock
+.motor.lock
+.motor.json
+actualizacion/
+actualizacion.nueva/
 __pycache__/
 .build-icon/
 
 # Se crea con ./crear-app-mac.sh
-AI Usage.app/
 
 .DS_Store
 *.zip

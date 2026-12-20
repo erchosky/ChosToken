@@ -1,4 +1,7 @@
-# Auditoría de rendimiento de AI Usage
+# Auditoría de rendimiento de ChosToken 1.0 (histórica)
+
+> Documento histórico: mediciones de cuando el proyecto se llamaba AI Usage, antes de la 1.0. La arquitectura
+> actual está en [AGENTS.md](AGENTS.md).
 
 13 de diciembre de 2026 · macOS · Python 3.15.3 · Chromium
 

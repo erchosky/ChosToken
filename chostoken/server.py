@@ -21,6 +21,7 @@ import sys
 import threading
 import time
 import urllib.parse
+import urllib.request
 import webbrowser
 
 from chostoken import impact, notifications, pricing, profile as profile_mod, state, updater, utils
@@ -33,7 +34,7 @@ _FAILED_INGESTION = object()
 _summary_memo = utils.LastResult()
 
 
-def collect(force: bool = False) -> dict:
+def collect(force: bool = False, scrub: bool = True) -> dict:
     # Una sola carga: sin tabla de precios no hay que releerla (ni invalidar cachés) en cada lectura.
     if not pricing.PRICES.get("loaded"):
         pricing.load_prices()
@@ -116,8 +117,11 @@ def collect(force: bool = False) -> dict:
             "notifyEnabled": bool(state.get_pref("notifyEnabled", current_state)),
             "lang": state.get_pref("lang", current_state),
         }
-        # También las rutas y los modelos locales pueden contener un correo.
-        return utils.private_copy(result) if "@" in str(result) else result
+        # También las rutas y los modelos locales pueden contener un correo. Dentro de refresh() se
+        # comprueba sobre el JSON que genera de todos modos, sin convertir el resultado dos veces.
+        if scrub and not getattr(_scrub_in_refresh, "on", False) and "@" in json.dumps(result, separators=(",", ":"), allow_nan=False):
+            return utils.private_copy(result)
+        return result
 
 
 def usage_summary(sources):
@@ -319,6 +323,7 @@ _forcing = False
 _stopping = threading.Event()
 _last_refresh_failed = False
 _FAILED_REFRESH = object()
+_scrub_in_refresh = threading.local()  # refresh() comprueba los correos sobre el JSON que ya genera
 
 
 def refresh_failed():
@@ -329,7 +334,11 @@ def refresh_failed():
 
 def refresh(force: bool = False):
     """Publica todas las vistas de la misma lectura. La barra solo necesita el límite más bajo."""
-    data = collect(force=force)
+    _scrub_in_refresh.on = True
+    try:
+        data = collect(force=force)
+    finally:
+        _scrub_in_refresh.on = False
     hidden = set(data.get("hiddenTiles") or [])
     alerts = utils.safe("notificaciones", [], notifications.evaluate_notifications, data["providers"], hidden)
     current_state = state.load_state()
@@ -338,6 +347,11 @@ def refresh(force: bool = False):
     data["alerts"] = alerts
     data["notifyEnabled"] = notify_enabled
     data["lang"] = lang
+    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    if b"@" in body:  # una sola serialización si no hay ninguna arroba (lo normal)
+        data = utils.private_copy(data)
+        alerts = data["alerts"]
+        body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
     bar = []
     for provider in data["providers"]:
         if provider.get("status") != "ok" or state.tile_hidden(provider, hidden):
@@ -349,7 +363,6 @@ def refresh(force: bool = False):
                         "stale": bool(provider.get("stale") or provider.get("cachedAt")),
                         "cachedAt": provider.get("cachedAt"),
                         "remaining": max(0, min(100, 100 - max(used)))})
-    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
     bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
     compact_body = json.dumps(
         {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts},
@@ -455,15 +468,68 @@ def resolve_web_asset(route: str) -> tuple[int, tuple[Path, str] | None]:
 # ---------------------------------------------------------------- servidor HTTP local
 
 LAST_SEEN = [time.monotonic()]  # monotónico: el tiempo con el Mac dormido no cuenta
-IDLE_EXIT_SECONDS = 180  # la ventana consulta cada minuto; si se cierra, salimos
+IDLE_EXIT_SECONDS = 180  # la ventana propia consulta cada minuto; si se cierra, salimos
+# Una pestaña de Safari o Firefox en segundo plano puede quedarse congelada varios minutos sin dejar de estar
+# abierta: con 3 minutos el motor se apagaba y el panel se quedaba sin datos al volver.
+IDLE_EXIT_BROWSER_SECONDS = 30 * 60
 
 
-def exit_when_idle(server):
+def exit_when_idle(server, limit: float = IDLE_EXIT_SECONDS):
     while True:
         time.sleep(15)
-        if time.monotonic() - LAST_SEEN[0] > IDLE_EXIT_SECONDS:
+        if time.monotonic() - LAST_SEEN[0] > limit:
             server.shutdown()
             return
+
+
+def open_and_watch(url: str, server):
+    """Abre la ventana y apaga el motor cuando deja de consultarlo."""
+    LAST_SEEN[0] = time.monotonic()
+    own_window = open_window(url)
+    limit = IDLE_EXIT_SECONDS if own_window else IDLE_EXIT_BROWSER_SECONDS
+    if not getattr(server, "idle_watch", False):
+        server.idle_watch = True
+        threading.Thread(target=exit_when_idle, args=(server, limit), daemon=True).start()
+
+
+# ---------------------------------------------------------------- una sola instancia por carpeta de datos
+
+INSTANCE_LOCK = ".motor.lock"
+INSTANCE_INFO = ".motor.json"  # solo el puerto: nunca la clave temporal
+
+
+def take_instance_lock():
+    """Bloqueo exclusivo de DATA mientras viva el motor. Dos motores sobre los mismos datos renovarían
+    sesiones y escribirían el estado y la caché a la vez. Devuelve el archivo abierto o None si ya hay otro."""
+    path = utils.DATA / INSTANCE_LOCK
+    handle = os.fdopen(os.open(path, os.O_CREAT | os.O_RDWR, 0o600), "r+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        handle.close()
+        return None
+    return handle
+
+
+def ask_running_instance() -> bool:
+    """Pide al motor que ya está abierto que enseñe su ventana. Solo se envía el puerto, que no es secreto."""
+    try:
+        info = json.loads((utils.DATA / INSTANCE_INFO).read_text(encoding="utf-8"))
+        port = int(info["port"])
+        if not 0 < port < 65536:
+            return False
+        request = urllib.request.Request(f"http://127.0.0.1:{port}/api/ventana", data=b"{}", method="POST",
+                                         headers={"X-ChosToken-Ventana": "1", "Content-Type": "application/json"})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=3) as response:
+            return response.status == 200
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 class LocalHTTPServer(ThreadingHTTPServer):
@@ -529,6 +595,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send(status, json.dumps({"message": message}).encode(), "application/json")
 
     def do_POST(self):
+        if self.path == "/api/ventana":
+            # Otro arranque de ChosToken con la misma carpeta de datos pide reabrir la ventana. Un navegador no
+            # puede añadir esta cabecera desde otra web sin CORS, y la clave nunca sale de este proceso.
+            if not self.allowed() or self.headers.get("X-ChosToken-Ventana") != "1" \
+                    or not getattr(self.server, "interactive", False):
+                return self.send(403, b"Acceso denegado", "text/plain")
+            now = time.monotonic()
+            if now - getattr(self.server, "window_asked", -10.0) >= 3:
+                self.server.window_asked = now
+                threading.Thread(target=open_and_watch, args=(self.server.launch_url, self.server),
+                                 daemon=True).start()
+            return self.send(200, b"{}", "application/json")
         if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/aliases", "/api/tiles",
                              "/api/actualizacion", "/api/perfil", "/api/perfil/exportar") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
@@ -703,7 +781,7 @@ def find_app_browser() -> list[str] | None:
     return None
 
 
-def open_window(url: str):
+def open_window(url: str) -> bool:
     browser = find_app_browser()
     if browser:
         try:
@@ -712,10 +790,11 @@ def open_window(url: str):
                                         "--no-default-browser-check", "--disable-component-update", "--disable-background-networking"],
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if utils.SYSTEM == "Windows" else 0)
-            return
+            return True
         except OSError:
             pass
     webbrowser.open(url)
+    return False
 
 
 def main():
@@ -736,10 +815,12 @@ def main():
             print(error, file=sys.stderr)
             return 1
         except ValueError:
-            print("Usa de 1 a 24 letras sin acentos, números, guiones o guiones bajos.")
+            print("Usa de 1 a 24 letras sin acentos, números, guiones o guiones bajos.", file=sys.stderr)
+            return 1
         except (OSError, subprocess.SubprocessError):
-            print("No se pudo abrir la terminal. Usa la configuración manual de Cuentas.")
-        return
+            print("No se pudo abrir la terminal. Usa la configuración manual de Cuentas.", file=sys.stderr)
+            return 1
+        return 0
     if args.json:
         state._state_read_only = True
         try:
@@ -751,6 +832,14 @@ def main():
         return
 
     utils.DATA.mkdir(parents=True, exist_ok=True)
+    instance = take_instance_lock()
+    if instance is None:
+        if not args.no_open and not args.parent_stdin and ask_running_instance():
+            print("ChosToken ya estaba abierto con esta carpeta de datos: se ha abierto su ventana.", flush=True)
+            return 0
+        print("Ya hay un motor de ChosToken abierto con esta carpeta de datos. Ciérralo antes de abrir otro.",
+              file=sys.stderr)
+        return 1
     server = None
     for port in range(args.port, args.port + 10):
         try:
@@ -761,7 +850,11 @@ def main():
             continue
     if server is None:
         print("No hay ningún puerto libre entre", args.port, "y", args.port + 9)
-        return
+        instance.close()
+        return 1
+    server.interactive = not args.parent_stdin
+    utils.safe("puerto del motor", None, lambda: utils.atomic_write(
+        utils.DATA / INSTANCE_INFO, lambda f: f.write(json.dumps({"port": server.server_port}).encode())))
 
     def shutdown(*_):
         threading.Thread(target=server.shutdown, daemon=True).start()
@@ -793,9 +886,8 @@ def main():
     # Precios y cambio del día en segundo plano; al llegar, se recalcula.
     threading.Thread(target=update_prices, daemon=True).start()
     if not args.no_open:
-        threading.Timer(0.6, open_window, args=(url,)).start()
         # Al cerrar la ventana el servidor se apaga solo (con --no-open sigue).
-        threading.Thread(target=exit_when_idle, args=(server,), daemon=True).start()
+        threading.Timer(0.6, open_and_watch, args=(url, server)).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -810,3 +902,8 @@ def main():
         state.flush_tiles()
         state.flush_quota(force=True)
         utils.save_disk_cache()
+        try:
+            (utils.DATA / INSTANCE_INFO).unlink(missing_ok=True)
+        except OSError:
+            pass
+        instance.close()
