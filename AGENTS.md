@@ -24,7 +24,7 @@ Este archivo es para quien programa.
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
    LiteLLM, al cambio de open.er-api.com y a la última release de GitHub: `api.github.com` al abrir el panel
    (como mucho cada 6 h) o al pulsar «Buscar actualizaciones», y las descargas de `github.com` /
-   `*.githubusercontent.com` solo al pulsar «Descargar e instalar» (ver Actualizaciones).
+   `*.githubusercontent.com` solo al elegir la descarga en el panel (ver Actualizaciones).
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
 6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
@@ -116,20 +116,28 @@ datos reales: no usa promedios ni referencias inventadas. `POST /api/perfil/expo
 
 ### Actualizaciones
 
+Al abrir el panel y cada 30 minutos mientras está visible, el panel pide `auto`: `auto_check_update()` solo
+consulta GitHub la primera vez y luego cada `UPDATE_AUTO_SECONDS` (6 h). Con eso se enciende el LED del pie
+(`#updateLed`: verde al día, rojo si hay versión nueva) y, si hay una release nueva, se muestra un aviso una vez
+por versión («Más tarde» lo cierra). «Buscar actualizaciones» manda `buscar` y consulta GitHub en el momento.
 El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "auto" | "descargar"}` y consulta el estado con
-`GET /api/actualizacion`. Al abrirse manda `auto`: `auto_check_update()` solo consulta GitHub la primera vez y luego
-cada `UPDATE_AUTO_SECONDS` (6 h), y con eso se enciende el LED del pie (`#updateLed`: verde al día, rojo si hay
-versión nueva). `check_update()` lee `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
-archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows.zip`). `is_newer_release()` compara la
+`GET /api/actualizacion`. La descarga y el reinicio requieren acciones del usuario. `check_update()` lee
+`releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
+archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows-Setup.exe`). `is_newer_release()` compara la
 etiqueta `v<versión>-<commit>` con `build-info.json`. `download_update()` descarga (redirecciones solo HTTPS a GitHub),
 comprueba tamaño y SHA-256, extrae solo la carpeta de la app (`update_prefix`, sin enlaces, rutas raras ni restos del
 Finder), comprueba la versión del zip contra la etiqueta y, en Mac, el identificador y `codesign --verify`. Deja la
 app en `DATA/actualizacion/` con `listo.json`. El motor no instala nada: al pulsar «Reiniciar e instalar», el panel
 envía `instalar-actualizacion` al lanzador nativo (`webkit.messageHandlers.chostoken` en Mac,
 `chrome.webview.postMessage` en Windows). En Mac, `installUpdate()` lanza un `sh` que espera a que se cierre la app,
-la cambia por la nueva (restaura la anterior si falla) y la abre. En Windows, `InstallUpdate()` copia `ChosToken.exe`
-como `instalador.exe` y lo abre con `--instalar-actualizacion <pid> <origen> <destino>` (`Actualizador`, sin WebView2):
-espera, copia con reintentos guardando los archivos que sustituye, deshace si falla y abre la app. Al arrancar,
+la cambia por la nueva (restaura la anterior si falla) y la abre. En Windows la app vive en Archivos de programa: el motor
+no extrae nada, comprueba que el instalador es un ejecutable PE (`verify_windows_setup`) y lo deja como
+`DATA/actualizacion/ChosToken-Setup.exe`. `InstallUpdate()` lo abre con `/SILENT /CLOSEAPPLICATIONS`; Windows pide
+permiso de administrador (si se cancela, la app sigue abierta), el instalador cierra la app, copia y la vuelve a abrir
+(`windows/instalador.iss`, entrada de `[Run]` con `WizardSilent`). Las descargas de la 1.1 dejaban la carpeta
+`actualizacion/ChosToken`: para esas, `InstallUpdate()` sigue copiando `ChosToken.exe` como `instalador.exe` y lo abre con
+`--instalar-actualizacion <pid> <origen> <destino>` (`Actualizador`, sin WebView2), que espera, copia con reintentos
+guardando los archivos que sustituye, deshace si falla y abre la app. Al arrancar,
 `clean_installed_update()` borra la copia preparada si ya no es más nueva. Ese argumento y el mensaje
 `instalar-actualizacion` deben mantenerse entre versiones.
 
@@ -166,5 +174,8 @@ Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su
 El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas
 listas, quítalo de ellas: la compilación de Mac carga el motor con el Python recortado y falla si falta algo.
-Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Nunca copies la carpeta de trabajo completa
+Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Con Inno Setup 6
+(`CHOSTOKEN_ISCC`, el PATH o su carpeta) también se crea `ChosToken-<versión>-Windows-Setup.exe` desde `windows/instalador.iss`;
+no cambies su `AppId`. Las releases públicas las compila `.github/workflows/release.yml` al publicarlas con la etiqueta
+`v<VERSION>-<commit>` (lo comprueba `.github/scripts/comprobar_etiqueta.py`) y sube completo, macOS y el instalador. Nunca copies la carpeta de trabajo completa
 ni incluyas nombres.json personalizado, .perfil.json, datos locales, SDK, dist/ o sesiones en Proyecto.

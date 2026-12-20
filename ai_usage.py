@@ -31,7 +31,7 @@ import datetime as dt
 import glob
 import io
 from functools import lru_cache
-from itertools import chain
+from itertools import chain, islice
 import json
 import math
 import mmap
@@ -2709,11 +2709,12 @@ def antigravity_summary(raw: list, media: list) -> tuple[list, dict]:
 def find_agy() -> str | None:
     if SYSTEM == "Windows":
         local = os.environ.get("LOCALAPPDATA") or str(HOME / "AppData" / "Local")
+        # La consulta periódica ejecuta directamente la CLI, sin pasar por lanzadores de CMD.
         candidates = [
             os.path.join(local, "agy", "bin", "agy.exe"),
             shutil.which("agy.exe") or "",
-            shutil.which("agy") or "",
         ]
+        return next((path for path in candidates if path.lower().endswith(".exe") and os.path.isfile(path)), None)
     else:
         candidates = [str(HOME / ".local" / "bin" / "agy"), shutil.which("agy") or ""]
     return next((c for c in candidates if c and os.path.isfile(c)), None)
@@ -3848,6 +3849,21 @@ def usage_summary(sources):
     for entry in chain(models.values(), tools.values(), projects.values(), day_costs.values(),
                        (cost_total,)):
         finalize_cost(entry)
+
+    def project_row(project):
+        return dict(
+            {key: value for key, value in project.items() if key != "path"},
+            tools=sorted(({"tool": tool, "tokens": tokens} for tool, tokens in project["tools"].items()),
+                         key=lambda item: -item["tokens"]),
+            models=sorted(project["models"], key=project["models"].get, reverse=True)[:3],
+        )
+
+    ranked_projects = sorted(projects.values(), key=lambda p: -p["tokens"])
+    projects_by_tool = {}
+    for service in ("claude", "codex", "antigravity"):
+        matching = (p for p in ranked_projects if any(service_of(tool) == service for tool in p["tools"]))
+        projects_by_tool[service] = [project_row(p) for p in islice(matching, 12)]
+
     return {
         "spend": {
             "providers": [{"provider": f, "label": LABELS.get(f, f.title()), "tokens": t}
@@ -3877,10 +3893,8 @@ def usage_summary(sources):
             "reference": IMPACT_REFERENCE,
         },
         "streak": streak,
-        "projects": [dict({k: v for k, v in p.items() if k != "path"}, tools=sorted(({"tool": t, "tokens": v} for t, v in p["tools"].items()),
-                                          key=lambda x: -x["tokens"]),
-                          models=[m for m, _ in sorted(p["models"].items(), key=lambda kv: -kv[1])[:3]])
-                     for p in sorted(projects.values(), key=lambda p: -p["tokens"])[:12]],
+        "projects": [project_row(p) for p in ranked_projects[:12]],
+        "projectsByTool": projects_by_tool,
     }
 
 
@@ -4691,8 +4705,10 @@ UPDATE_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "releas
 UPDATE_MAX_BYTES = 300 * 1024 * 1024
 UPDATE_NOTES_MAX = 4000
 # Plataforma → (final del nombre del archivo en la release, archivo que marca la carpeta que se instala).
+# En Windows se descarga el instalador: la app vive en Archivos de programa y solo él puede sustituirla.
 UPDATE_ASSETS = {"mac": ("-macOS.zip", "ChosToken.app/Contents/MacOS/ChosToken"),
-                 "windows": ("-Windows.zip", "ChosToken.exe")}
+                 "windows": ("-Windows-Setup.exe", "ChosToken.exe")}
+WINDOWS_SETUP = "ChosToken-Setup.exe"  # nombre del instalador ya comprobado dentro de DATA/actualizacion
 UPDATE_TAG = re.compile(r"v?(\d{1,4}(?:\.\d{1,4}){0,3})(?:-([0-9a-f]{7,40}))?")
 MAC_BUNDLE_ID = "local.chostoken.desktop"
 _update_lock = threading.Lock()
@@ -4868,7 +4884,7 @@ def staged_update(identity: dict | None = None) -> dict | None:
     kind = install_kind()
     if not isinstance(ready, dict) or ready.get("kind") != kind or not kind:
         return None
-    payload = update_dir() / ("ChosToken.app/Contents/MacOS/ChosToken" if kind == "mac" else "ChosToken/ChosToken.exe")
+    payload = update_dir() / ("ChosToken.app/Contents/MacOS/ChosToken" if kind == "mac" else WINDOWS_SETUP)
     if not payload.is_file() or not is_newer_release(ready.get("tag"), identity or build_identity()):
         return None
     return ready
@@ -4976,6 +4992,17 @@ def verify_staged(kind: str, folder: Path, release: dict):
         raise UpdateError("La firma de la app descargada no es válida.")
 
 
+def verify_windows_setup(path: Path):
+    """El instalador ya coincide con el SHA-256 de GitHub; además ha de ser un ejecutable de Windows."""
+    with open(path, "rb") as handle:
+        header = handle.read(64)
+        if len(header) < 64 or header[:2] != b"MZ":
+            raise UpdateError("El instalador descargado no es un ejecutable de Windows.")
+        handle.seek(int.from_bytes(header[60:64], "little"))
+        if handle.read(4) != b"PE\0\0":
+            raise UpdateError("El instalador descargado no es un ejecutable de Windows.")
+
+
 def download_update(release: dict):
     kind = install_kind()
     asset = release["asset"]
@@ -5002,10 +5029,14 @@ def download_update(release: dict):
             raise UpdateError("La descarga no coincide con el SHA-256 que publica GitHub. No se instalará.")
         with _update_lock:
             _update["state"] = "verifying"
-        staging = root / ("ChosToken.app" if kind == "mac" else "ChosToken")
-        extract_update(part, kind, staging)
-        part.unlink()
-        verify_staged(kind, staging, release)
+        if kind == "windows":
+            verify_windows_setup(part)
+            part.replace(root / WINDOWS_SETUP)
+        else:
+            staging = root / "ChosToken.app"
+            extract_update(part, kind, staging)
+            part.unlink()
+            verify_staged(kind, staging, release)
         ready = {"kind": kind, "tag": release["tag"], "version": release["version"], "sha256": asset["sha256"]}
         atomic_write(root / "listo.json", lambda f: f.write(json.dumps(ready).encode()))
         with _update_lock:

@@ -1,0 +1,146 @@
+﻿; Instalador de ChosToken para Windows (Inno Setup 6.3 o posterior).
+; Lo compila `python distribuir.py windows` con la carpeta ya preparada:
+;   ISCC /DAppVersion=1.1 /DSourceDir=<carpeta de la app> /DOutputDir=<salida> /DIconFile=<app.ico> instalador.iss
+; Para firmar el instalador, su desinstalador y el ChosToken.exe que contiene, añade /DSignTool=chostoken
+; y define la herramienta al llamar a ISCC con /Schostoken="signtool sign ... $f" (ver distribuir.py).
+
+#ifndef AppVersion
+  #error Falta /DAppVersion
+#endif
+#ifndef SourceDir
+  #error Falta /DSourceDir con la carpeta de la app
+#endif
+#ifndef OutputDir
+  #define OutputDir "."
+#endif
+#ifndef OutputName
+  #define OutputName "ChosToken-" + AppVersion + "-Windows-Setup"
+#endif
+
+[Setup]
+; No cambies AppId: identifica la instalación para actualizarla y desinstalarla.
+AppId={{8F3C2A6E-5B1D-4E7A-9C42-1D6B0E9F7A31}
+AppName=ChosToken
+AppVersion={#AppVersion}
+AppVerName=ChosToken {#AppVersion}
+AppPublisher=ChosToken
+AppPublisherURL=https://github.com/erchosky/ChosToken
+AppSupportURL=https://github.com/erchosky/ChosToken/issues
+AppUpdatesURL=https://github.com/erchosky/ChosToken/releases
+AppCopyright=ChosToken
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=ChosToken
+VersionInfoProductVersion={#AppVersion}
+VersionInfoDescription=Instalador de ChosToken
+; Siempre en Archivos de programa, para todos los usuarios. Se puede elegir otra carpeta.
+PrivilegesRequired=admin
+DefaultDirName={autopf}\ChosToken
+DisableDirPage=no
+DisableProgramGroupPage=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+WizardStyle=modern
+ShowLanguageDialog=no
+OutputDir={#OutputDir}
+OutputBaseFilename={#OutputName}
+#ifdef IconFile
+SetupIconFile={#IconFile}
+#endif
+UninstallDisplayName=ChosToken
+UninstallDisplayIcon={app}\ChosToken.exe
+; Compresión estándar de Inno Setup: sin empaquetadores ni ofuscación, que los antivirus miran con lupa.
+Compression=lzma2/max
+SolidCompression=yes
+; Si ChosToken está abierto, se cierra antes de copiar (también el motor) y no se reinicia el equipo.
+CloseApplications=yes
+RestartApplications=no
+SetupMutex=ChosToken-Instalador
+#ifdef SignTool
+SignTool={#SignTool}
+SignedUninstaller=yes
+#endif
+
+[Languages]
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+
+[Tasks]
+Name: "escritorio"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos:"
+
+[InstallDelete]
+; El Python incluido se sustituye entero: así no quedan módulos de una versión anterior.
+Type: filesandordirs; Name: "{app}\motor"
+
+[Files]
+#ifdef SignTool
+Source: "{#SourceDir}\ChosToken.exe"; DestDir: "{app}"; Flags: ignoreversion sign
+Source: "{#SourceDir}\*"; Excludes: "\ChosToken.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#else
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#endif
+
+[Icons]
+Name: "{autoprograms}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "Consumo y límites de tus IA"
+Name: "{autodesktop}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{app}"; Comment: "Consumo y límites de tus IA"; Tasks: escritorio
+
+[Run]
+; Se abre con el usuario que inició el instalador, no como administrador: sus datos van a su %LOCALAPPDATA%.
+Filename: "{app}\ChosToken.exe"; Description: "Abrir ChosToken"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Actualización desde la app (/SILENT): se vuelve a abrir sola al terminar.
+Filename: "{app}\ChosToken.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
+
+[Code]
+const
+  WebView2Cliente = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Descarga = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
+  NetFramework48 = 528040;
+
+function VersionValida(const Clave: Integer; const Ruta: String): Boolean;
+var
+  Version: String;
+begin
+  Result := RegQueryStringValue(Clave, Ruta, 'pv', Version) and (Version <> '') and (Version <> '0.0.0.0');
+end;
+
+function WebView2Instalado(): Boolean;
+begin
+  Result := VersionValida(HKLM32, WebView2Cliente) or VersionValida(HKLM64, WebView2Cliente)
+    or VersionValida(HKCU, WebView2Cliente);
+end;
+
+function NetFrameworkInstalado(): Boolean;
+var
+  Release: Cardinal;
+begin
+  Result := RegQueryDWordValue(HKLM, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', Release)
+    and (Release >= NetFramework48);
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  Result := NetFrameworkInstalado();
+  if not Result then
+    SuppressibleMsgBox('ChosToken necesita .NET Framework 4.8, que viene con Windows 10 (versión 1903 o posterior) ' +
+      'y Windows 11. Actualiza Windows con Windows Update y vuelve a abrir el instalador.',
+      mbCriticalError, MB_OK, IDOK);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Codigo: Integer;
+begin
+  if (CurStep = ssPostInstall) and not WebView2Instalado() then
+    if SuppressibleMsgBox('Para ver el panel dentro de ChosToken hace falta Microsoft Edge WebView2, que no está ' +
+        'instalado. Sin él, el panel se abrirá en tu navegador.' + #13#10#13#10 +
+        '¿Quieres abrir la página oficial de Microsoft para instalarlo?',
+        mbConfirmation, MB_YESNO, IDNO) = IDYES then
+      ShellExecAsOriginalUser('open', WebView2Descarga, '', '', SW_SHOWNORMAL, ewNoWait, Codigo);
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+begin
+  // El inicio automático lo crea la app en el registro del usuario: se quita al desinstalar.
+  // Los datos de %LOCALAPPDATA%\ChosToken (historial y preferencias) se conservan.
+  if CurUninstallStep = usUninstall then
+    RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'ChosToken');
+end;

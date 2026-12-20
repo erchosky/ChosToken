@@ -83,6 +83,8 @@
   #updateDialog progress { width: 100%; margin-top: 14px; accent-color: #b6a5ff; }
   #updateNotes { margin-top: 14px; max-height: 220px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; color: var(--dim); background: #10121a; border-radius: 9px; padding: 12px; }
   #updateDialog .steps { margin-top: 18px; }
+  #updateDialog[data-notice] .steps { justify-content: flex-end; }
+  #updateDialog[data-notice] #updateTitle { color: #b6a5ff; }
   #updatePage { color: var(--accent); padding: 8px 4px; }
   .profiles { display: flex; gap: 9px; flex-wrap: wrap; margin-bottom: 20px; }
   .profiles button { border-radius: 18px; overflow-wrap: anywhere; }
@@ -184,7 +186,7 @@
   .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
 
   /* Actividad */
-  .activity, .extras, .ag { display: grid; grid-template-columns: minmax(0,2.15fr) minmax(310px,1fr); gap: 18px; margin-top: 18px; }
+  .activity, .ag { display: grid; grid-template-columns: minmax(0,2.15fr) minmax(310px,1fr); gap: 18px; margin-top: 18px; }
   .summary { gap: 13px; margin-top: 9px; flex-wrap: wrap; }
   .big { font-size: 32px; letter-spacing: -1px; font-weight: 680; line-height: 1.2; }
   .summary .estimate { color: var(--dim); border-left: 1px solid #ffffff25; padding-left: 13px; font-size: 13px; display: flex; align-items: center; gap: 4px; }
@@ -216,8 +218,6 @@
   .note button { vertical-align: middle; }
 
   /* Desgloses */
-  .extras { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  .extras .head { margin-bottom: 12px; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; }
   th, td { padding: 11px 6px; text-align: right; white-space: nowrap; }
   th { color: var(--faint); font-size: 12px; font-weight: 500; }
@@ -231,6 +231,22 @@
   .filters { gap: 10px; flex-wrap: wrap; }
   .filters input, .filters select { min-width: 0; max-width: 100%; font-size: 13px; }
   .filters input { width: 295px; }
+  .project-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px 18px; }
+  .project-head .filters { justify-content: flex-end; }
+  .project-tool.chip { --tool-accent: var(--accent); flex: 0 0 auto; }
+  .project-tool[data-projecttool="claude"] { --tool-accent: var(--claude); }
+  .project-tool[data-projecttool="codex"] { --tool-accent: var(--codex); }
+  .project-tool[data-projecttool="antigravity"] { --tool-accent: var(--gemini); }
+  .project-tool .icon { width: 16px; height: 16px; color: var(--tool-accent); }
+  .project-tool.chip[aria-pressed=true] {
+    border-color: var(--tool-accent);
+    background: color-mix(in srgb, var(--tool-accent) 12%, var(--card));
+  }
+  @media (max-width: 1020px) {
+    .project-head { grid-template-columns: auto minmax(0, 1fr); }
+    .project-head .filters { grid-area: 1 / 2; }
+    .project-tools { grid-column: 1 / -1; }
+  }
   .proj .p { width: 38%; }
   .proj .seg { margin-top: 9px; height: 5px; }
   .proj .t, .proj th:last-child { text-align: left; padding-left: 5%; color: var(--dim); }
@@ -281,7 +297,7 @@
     .box { padding: 17px; }
     .top { gap: 26px; }
     .actions { gap: 8px; }
-    .activity, .extras { gap: 13px; margin-top: 13px; }
+    .activity { gap: 13px; margin-top: 13px; }
     .impact-box { margin-top: 13px; }
     .status[data-state="fresh"] #stampLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
     .ag { grid-template-columns: 1fr; }
@@ -297,7 +313,6 @@
     .ring .value { font-size: 20px; }
     .ring .full { font-size: 17px; }
     .creations .ring { margin: 4px auto; max-width: 82px; }
-    .extras { grid-template-columns: 1fr; }
     #refresh span { display: none; }
     #refresh { padding: 10px; }
     .activity { grid-template-columns: minmax(0,1.8fr) minmax(285px,1fr); }
@@ -342,6 +357,8 @@
     .legend { gap: 12px; }
     .filters { width: 100%; }
     .filters input, .filters select { flex: 1 1 215px; width: 100%; font-size: 16px; }
+    .project-head { grid-template-columns: 1fr; }
+    .project-head .filters { grid-area: 3 / 1; }
     th, td { padding: 9px 4px; font-size: 12px; }
     th, td small { font-size: 11px; }
     .agm { margin-top: 12px; }
@@ -357,7 +374,6 @@
     .axis.x.minor { display: none; }
     .creations .keys { gap: 3px 4px; }
     .box { padding: 12px; }
-    .tools td, .tools th { font-size: 11px; padding-inline: 2px; }
     .name { font-size: 12px; }
     .brand { width: 16px; }
   }
@@ -637,7 +653,6 @@
       <a href="#resumen" aria-current="page"><i data-icon="grid"></i>Resumen</a>
       <a href="#proyectos"><i data-icon="folder"></i>Proyectos</a>
       <a href="#cuentas"><i data-icon="users"></i>Cuentas</a>
-      <a href="#antigravity"><i data-icon="orbit"></i>Antigravity</a>
       <a href="#perfil"><i data-icon="user"></i>Mi perfil</a>
     </nav>
     <div class="actions">
@@ -713,20 +728,16 @@
         </div>
         <div class="impact-grid" id="impactGrid"></div>
       </section>
-      <div class="extras">
-        <section class="box">
-          <div class="head"><h2><i data-icon="layers"></i>Modelos más usados</h2><span class="muted">Últimos 30 días</span></div>
-          <table><thead><tr><th>Modelo</th><th>Tokens</th><th>Hoy</th><th>Valor API</th></tr></thead><tbody id="models"></tbody></table>
-        </section>
-        <section class="box">
-          <div class="head"><h2><i data-icon="tools"></i>Herramientas</h2><span class="muted">Últimos 30 días</span></div>
-          <table class="tools"><thead><tr><th>Herramienta</th><th>Tokens</th><th>Hoy</th><th>Días</th><th>Valor API</th></tr></thead><tbody id="tools"></tbody></table>
-        </section>
-      </div>
     </section>
     <section data-view="proyectos" hidden>
-      <div class="head page-head">
+      <div class="project-head page-head">
         <h1>Proyectos</h1>
+        <div class="chips project-tools" id="projectTools" role="group" aria-label="Filtrar proyectos por herramienta">
+          <button type="button" class="chip project-tool" data-projecttool="" aria-pressed="true" aria-controls="projectTable"><i data-icon="grid"></i>Todas</button>
+          <button type="button" class="chip project-tool" data-projecttool="claude" aria-pressed="false" aria-controls="projectTable"><i data-icon="claude"></i>Claude</button>
+          <button type="button" class="chip project-tool" data-projecttool="codex" aria-pressed="false" aria-controls="projectTable"><i data-icon="codex"></i>Codex</button>
+          <button type="button" class="chip project-tool" data-projecttool="antigravity" aria-pressed="false" aria-controls="projectTable"><i data-icon="antigravity"></i>Antigravity</button>
+        </div>
         <div class="filters">
           <input type="search" id="query" aria-label="Buscar en los proyectos" placeholder="Proyecto, modelo o herramienta…">
           <select id="sort" aria-label="Ordenar proyectos">
@@ -833,7 +844,7 @@
           <button role="tab" id="pfUsageTab" aria-controls="pfUsagePanel" aria-selected="true"><i data-icon="chart"></i>Consumo</button>
           <button role="tab" id="pfActivityTab" aria-controls="pfActivityPanel" aria-selected="false" tabindex="-1"><i data-icon="bolt"></i>Actividad</button>
           <button role="tab" id="pfProjectsTab" aria-controls="pfProjectsPanel" aria-selected="false" tabindex="-1"><i data-icon="folder"></i><span>Proyectos<span class="pf-long"> y herramientas</span></span></button>
-          <button role="tab" id="pfModelsTab" aria-controls="pfModelsPanel" aria-selected="false" tabindex="-1"><i data-icon="layers"></i><span>Modelos<span class="pf-long"> y huella</span></span></button>
+          <button role="tab" id="pfModelsTab" aria-controls="pfModelsPanel" aria-selected="false" tabindex="-1"><i data-icon="layers"></i>Modelos</button>
         </div>
         <div role="tabpanel" id="pfActivityPanel" aria-labelledby="pfActivityTab" tabindex="0" hidden>
           <div class="pf-records" id="pfRecords"></div>
@@ -966,12 +977,12 @@
   <p id="costNote"></p>
 </dialog>
 <dialog id="updateDialog" aria-labelledby="updateTitle">
-  <div class="head"><h2 id="updateTitle"><i data-icon="refresh"></i>Actualizaciones</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <div class="head"><h2 id="updateTitle"><i data-icon="refresh"></i><span id="updateHeading">Actualizaciones</span></h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p id="updateText" role="status" aria-live="polite"></p>
   <progress id="updateProgress" max="1" value="0" hidden></progress>
   <div id="updateNotes" hidden></div>
   <p class="muted" id="updateHint" hidden></p>
-  <div class="steps"><button id="updateCheck">Buscar actualizaciones</button><button class="primary" id="updateAction" hidden></button><a id="updatePage" target="_blank" rel="noopener noreferrer" hidden>Ver en GitHub</a></div>
+  <div class="steps"><button id="updateCheck">Buscar actualizaciones</button><button id="updateLater" hidden>Más tarde</button><button class="primary" id="updateAction" hidden></button><a id="updatePage" target="_blank" rel="noopener noreferrer" hidden>Ver en GitHub</a></div>
 </dialog>
 <dialog id="impactHelp" aria-labelledby="impactHelpTitle">
   <div class="head"><h2 id="impactHelpTitle">Consumo eléctrico y de agua estimado</h2><button class="info" aria-label="Cerrar"><i data-icon="close"></i></button></div>
@@ -1021,7 +1032,6 @@ const paths = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   folder: '<path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1m0-15a3.5 3.5 0 0 1 0 6.5m2 3a5 5 0 0 1 4 5"/>',
-  orbit: '<circle cx="12" cy="12" r="8"/><path d="M4 12C-6 28 31 5 21 7l-2 .4"/>',
   refresh: '<path d="M20 10a8.3 8.3 0 0 0-14-4L3 9m0-5v5h5m-4 5a8.3 8.3 0 0 0 14 4l3-3m0 5v-5h-5"/>',
   info: '<circle cx="12" cy="12" r="9.5"/><path d="M12 16v-5m0-3.5v.1"/>',
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
@@ -1340,19 +1350,7 @@ function ago(when) {
 }
 function familyColor(f) { return graphColorOf({ anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" }[f] || f); }
 
-function renderExtras() {
-  const models = data.models || [];
-  const top = models[0]?.tokens || 1;
-  byId("models").innerHTML = models.map(m => `<tr>
-    <td>${esc(m.model)}<small>${esc(m.tool)}</small>
-      <div class="track"><div style="width:${Math.max(1.5, 100 * m.tokens / top)}%;background:${familyColor(m.family)}"></div></div></td>
-    <td>${compact(m.tokens)}</td><td>${m.today ? compact(m.today) : "—"}</td>
-    <td>${moneySpan(m, "30")}</td></tr>`).join("") ||
-    '<tr><td colspan="4">Sin datos de modelos</td></tr>';
-  byId("tools").innerHTML = (data.tools || []).map(t => `<tr>
-    <td><span class="tool">${dot(toolColor(t.tool))}${esc(t.tool)}</span></td>
-    <td>${compact(t.tokens)}</td><td>${t.today ? compact(t.today) : "—"}</td><td>${t.activeDays}</td><td>${moneySpan(t, "30")}</td>
-    </tr>`).join("") || '<tr><td colspan="5">Sin datos de herramientas</td></tr>';
+function renderStreak() {
   const streak = data.streak || 0;
   byId("streak").innerHTML = `<b>${streak} ${streak === 1 ? "día" : "días"}</b> de actividad consecutiva`;
 }
@@ -1379,16 +1377,20 @@ function toolColor(tool) {
   return "#a4a8bd";
 }
 
+let projectTool = "";
 function renderProjects() {
-  const projects = data.projects || [];
+  const all = data.projects || [];
+  const projects = projectTool ? data.projectsByTool?.[projectTool] ??
+    all.filter(p => p.tools.some(t => t.tool.toLowerCase().startsWith(projectTool))) : all;
   const query = byId("query").value.trim().toLocaleLowerCase("es");
   const sort = byId("sort").value;
   const list = projects.filter(p => [p.name, ...p.models, ...p.tools.map(t => t.tool)]
     .some(value => value.toLocaleLowerCase("es").includes(query)));
   list.sort((a,b) => sort === "name" ? a.name.localeCompare(b.name, "es") :
     ((b[sort] ?? -Infinity) - (a[sort] ?? -Infinity)) || b.tokens - a.tokens);
-  byId("projectCount").textContent = !projects.length ? "Sin proyectos en los últimos 30 días." :
-    !list.length ? "Sin coincidencias. Prueba con otro nombre." :
+  byId("projectCount").textContent = !projects.length ?
+    (projectTool ? "Sin proyectos de esta herramienta en los últimos 30 días." : "Sin proyectos en los últimos 30 días.") :
+    !list.length ? "Sin coincidencias. Ajusta la búsqueda." :
     `${list.length} de ${projects.length} proyectos con más uso · Últimos 30 días`;
   byId("projectTable").hidden = !list.length;
   const top = projects[0]?.tokens || 1;
@@ -1884,7 +1886,7 @@ function stableKey(slot, value) {
 
 function renderView() {
   if (!data) return;
-  const {cost, impact, providers, spend, models, tools, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
+  const {cost, impact, providers, spend, streak, projects, claudeAccounts, codexAccounts, antigravity} = data;
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (view === "resumen") {
@@ -1898,9 +1900,10 @@ function renderView() {
     changed(renderChartValues, ...values);
     if (chart?.peak && byId("graphDetails").open) changed(renderChartTable, ...values);
     changed(renderImpact, ...series, footprint, waterScope);
-    changed(renderExtras, models, tools, streak, accounts, currency, rate);
+    changed(renderStreak, streak);
   } else if (view === "proyectos") {
-    changed(renderProjects, projects, accounts, currency, rate, byId("query").value, byId("sort").value);
+    changed(renderProjects, data.projectsByTool?.[projectTool] ?? projects, accounts, currency, rate,
+      projectTool, byId("query").value, byId("sort").value);
   } else if (view === "cuentas") {
     changed(renderAccounts, claudeAccounts, codexAccounts, currency, rate, data.profiles, data.pendingProfiles);
   } else if (view === "perfil") {
@@ -4045,11 +4048,12 @@ function focusSection() {
 }
 function navigate(moveFocus = false) {
   const links = [...document.querySelectorAll("nav a")];
-  const active = links.find(a => a.hash === location.hash) || links[0];
+  // Conservamos los enlaces directos a Antigravity sin añadirlo a la navegación.
+  const active = location.hash === "#antigravity" ? null : links.find(a => a.hash === location.hash) || links[0];
+  view = active ? active.hash.slice(1) : "antigravity";
   links.forEach(a => a === active ? a.setAttribute("aria-current","page") : a.removeAttribute("aria-current"));
-  document.querySelectorAll("[data-view]").forEach(el => { el.hidden = "#" + el.dataset.view !== active.hash; });
-  view = active.hash.slice(1);
-  document.title = active.textContent.trim() + " · ChosToken";
+  document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== view; });
+  document.title = (active ? active.textContent.trim() : "Antigravity") + " · ChosToken";
   hideDay();
   now = Date.now();
   renderView();
@@ -4069,6 +4073,13 @@ byId("refresh").addEventListener("click", () => {
   if (byId("refresh").getAttribute("aria-disabled") !== "true") load(true);
 });
 byId("query").addEventListener("input", renderView);
+byId("projectTools").addEventListener("click", event => {
+  const button = event.target.closest("[data-projecttool]");
+  if (!button) return;
+  projectTool = button.dataset.projecttool;
+  markButtons("projecttool", projectTool);
+  renderView();
+});
 byId("sort").addEventListener("change", renderView);
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
   currencyChosen = true;
@@ -4119,6 +4130,7 @@ document.querySelectorAll("dialog").forEach(d => {
       .find(el => el.dataset.selectProfile === key);
     const target = replacement || (opener?.isConnected && !opener.closest("[hidden]") ? opener : null);
     (target || (view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({preventScroll: true});
+    showPendingUpdate();
   });
 });
 // ---- Actualizaciones: el motor consulta la última release de GitHub, la descarga y la comprueba;
@@ -4127,6 +4139,10 @@ const updateBridge = () => window.webkit?.messageHandlers?.chostoken
   ? m => window.webkit.messageHandlers.chostoken.postMessage(m)
   : window.chrome?.webview ? m => window.chrome.webview.postMessage(m) : null;
 let updateState = null, updateTimer = null;
+const updateCheckInterval = 30 * 60 * 1000;  // cada cuánto pregunta el panel al motor (no a GitHub)
+let updateSearch = null, updateCheckTimer, nextAutoCheckAt = 0, pendingUpdate = null;
+const announcedUpdates = new Set();
+const updateDialog = byId("updateDialog");
 async function updateRequest(action) {
   const res = await apiRequest("/api/actualizacion", action
     ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({action})} : {});
@@ -4150,6 +4166,11 @@ function renderUpdate(s) {
   const text = byId("updateText"), action = byId("updateAction"), hint = byId("updateHint"), notes = byId("updateNotes");
   const progress = byId("updateProgress"), check = byId("updateCheck"), page = byId("updatePage");
   const busy = ["checking", "downloading", "verifying"].includes(s.state);
+  const notice = updateDialog.hasAttribute("data-notice") && s.state === "idle" && s.available && latest;
+  updateDialog.toggleAttribute("data-notice", Boolean(notice));
+  byId("updateHeading").textContent = notice ? "Nueva versión de ChosToken" : "Actualizaciones";
+  byId("updateLater").hidden = !notice;
+  check.hidden = Boolean(notice);
   const bridge = updateBridge();
   action.hidden = true; hint.hidden = true; progress.hidden = true;
   check.disabled = busy;
@@ -4185,10 +4206,13 @@ function renderUpdate(s) {
     text.textContent = installed + " Es la última versión.";
   } else {
     const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString("es-ES", {day: "numeric", month: "long", year: "numeric"}) : "";
-    text.textContent = `Hay una versión nueva: ${latest.name}${date}. ${installed}`;
+    const releaseName = latest.name?.includes(latest.tag) ? latest.name
+      : latest.name ? `${latest.name} (${latest.tag})` : latest.tag;
+    text.textContent = notice ? `Disponible: ${latest.tag}${date}. ${installed}`
+      : `Hay una versión nueva: ${releaseName}${date}. ${installed}`;
     if (s.canInstall) {
       action.hidden = false; action.disabled = false;
-      action.textContent = "Descargar e instalar";
+      action.textContent = "Descargar actualización";
     } else {
       hint.hidden = false;
       hint.textContent = !s.kind
@@ -4204,17 +4228,63 @@ function updateFailed() {
   byId("updateText").textContent = "No se pudo hablar con el motor de ChosToken.";
   byId("updateCheck").disabled = false;
 }
-byId("updateOpen").addEventListener("click", e => {
-  showChosDialog(byId("updateDialog"), e.currentTarget);
-  // Al abrirlo se busca directamente, salvo que ya haya una descarga en marcha o lista.
-  if (updateState && ["downloading", "verifying", "ready"].includes(updateState.state)) renderUpdate(updateState);
-  else { byId("updateText").textContent = "Buscando la última versión en GitHub…"; updateRequest("buscar").then(renderUpdate).catch(updateFailed); }
-});
-byId("updateCheck").addEventListener("click", () => {
+function searchUpdate() {
+  if (!updateSearch) {
+    updateSearch = updateRequest("buscar").finally(() => { updateSearch = null; });
+  }
+  return updateSearch;
+}
+function showPendingUpdate() {
+  if (!panelActive || !pendingUpdate || document.querySelector("dialog[open]")) return;
+  const status = pendingUpdate;
+  pendingUpdate = null;
+  if (status !== updateState || announcedUpdates.has(status.latest.tag)) return;
+  announcedUpdates.add(status.latest.tag);
+  updateDialog.setAttribute("data-notice", "");
+  renderUpdate(status);
+  showChosDialog(updateDialog, document.activeElement);
+}
+async function checkUpdateAutomatically() {
+  try {
+    if (!updateState) renderUpdate(await updateRequest());
+    if (!panelActive || ["downloading", "verifying", "ready"].includes(updateState.state)) return;
+    // «auto»: el motor solo consulta GitHub la primera vez y luego cada 6 h; si no, responde con lo que ya sabe.
+    const status = await updateRequest("auto");
+    if (updateDialog.open) return;
+    renderUpdate(status);
+    pendingUpdate = status.state === "idle" && status.available && status.latest ? status : null;
+    showPendingUpdate();
+  } catch { /* La comprobación automática se reintentará mientras se use el panel. */ }
+}
+function scheduleUpdateCheck() {
+  if (!panelActive) return;
+  const time = Date.now();
+  if (time >= nextAutoCheckAt) {
+    nextAutoCheckAt = time + updateCheckInterval;
+    checkUpdateAutomatically();
+  }
+  updateCheckTimer = setTimeout(scheduleUpdateCheck, nextAutoCheckAt - time);
+}
+function checkUpdateManually() {
+  pendingUpdate = null;
   byId("updateCheck").disabled = true;
   byId("updateText").textContent = "Buscando la última versión en GitHub…";
-  updateRequest("buscar").then(renderUpdate).catch(updateFailed);
+  searchUpdate().then(status => {
+    if (status.state === "idle" && status.available && status.latest && updateDialog.open) {
+      announcedUpdates.add(status.latest.tag);
+    }
+    renderUpdate(status);
+  }).catch(updateFailed);
+}
+byId("updateLater").addEventListener("click", () => updateDialog.close());
+updateDialog.addEventListener("close", () => updateDialog.removeAttribute("data-notice"));
+byId("updateOpen").addEventListener("click", e => {
+  showChosDialog(updateDialog, e.currentTarget);
+  // Al abrirlo se busca directamente, salvo que ya haya una descarga en marcha o lista.
+  if (updateState && ["downloading", "verifying", "ready"].includes(updateState.state)) renderUpdate(updateState);
+  else checkUpdateManually();
 });
+byId("updateCheck").addEventListener("click", checkUpdateManually);
 byId("updateAction").addEventListener("click", () => {
   const action = byId("updateAction");
   action.disabled = true;
@@ -4225,8 +4295,6 @@ byId("updateAction").addEventListener("click", () => {
   }
   updateRequest("descargar").then(renderUpdate).catch(updateFailed);
 });
-// Primero el estado que ya conoce el motor y luego la comprobación automática (el motor la espacia).
-updateRequest().then(renderUpdate).then(() => updateRequest("auto")).then(renderUpdate).catch(() => {});
 let panelOpen = true, panelActive = null;
 let pollTimer, clockTimer;
 function setPanelOpen(open) {
@@ -4237,6 +4305,7 @@ function setPanelOpen(open) {
   panelActive = active;
   clearInterval(pollTimer);
   clearInterval(clockTimer);
+  clearTimeout(updateCheckTimer);
   if (!localCapability) return;
   if (!active) {
     if (currentLoad && !currentLoad.force) {
@@ -4252,6 +4321,8 @@ function setPanelOpen(open) {
   now = Date.now();
   render();
   load(false);
+  showPendingUpdate();
+  scheduleUpdateCheck();
   pollTimer = setInterval(() => load(false), 60000);
   clockTimer = setInterval(() => {
     now = Date.now();
