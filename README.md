@@ -48,7 +48,7 @@ Antigravity y la aplicación de Gemini para Mac se detectan automáticamente cua
 
 ## Descarga e instalación
 
-Descarga [la última versión](../../releases/latest) (`ChosToken-1.1-macOS.zip`, `ChosToken-1.1-Windows.zip` o el completo) y descomprime el archivo entero. Desde la 1.1, la app se actualiza sola: al final del panel, pulsa **Buscar actualizaciones**. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
+Descarga [la última versión](../../releases/latest): `ChosToken-<versión>-Windows-Setup.exe` en Windows, `ChosToken-<versión>-macOS.zip` en Mac o el ZIP completo, que trae ambas y el código. La app avisa sola cuando hay una versión nueva y se actualiza desde el propio panel. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
 
 ### macOS
 
@@ -60,13 +60,13 @@ Compatible con Mac Intel y Apple Silicon a partir de macOS 12. La aplicación ti
 
 ### Windows
 
-1. Abre la carpeta `Windows` que viene dentro del ZIP.
-2. Ejecuta `ChosToken.exe` sin separar el resto de archivos de la carpeta.
-3. Utiliza el icono del área de notificación para volver a abrir el panel.
+1. Descarga y abre `ChosToken-<versión>-Windows-Setup.exe`.
+2. Sigue el asistente: se instala en Archivos de programa (puedes elegir otra carpeta) y crea el acceso en el menú Inicio y en el escritorio.
+3. Abre ChosToken desde el acceso. El icono del área de notificación vuelve a abrir el panel.
 
-Compatible en principio con Windows 10 y 11 de 64 bits. Requiere .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime.
+Compatible con Windows 10 y 11 de 64 bits. Requiere .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime; el instalador comprueba ambos. Se desinstala desde «Agregar o quitar programas».
 
-**Importante:** esta versión se ha compilado desde macOS y todavía está pendiente de probarse en un equipo Windows real. El ejecutable no tiene firma comercial y Windows puede mostrar un aviso.
+**Importante:** el instalador todavía no tiene firma comercial, así que Windows puede mostrar el aviso de SmartScreen («Más información» → «Ejecutar de todas formas») y el permiso de administrador dirá «Editor desconocido».
 
 ### Ejecutar desde el código
 

@@ -12,11 +12,11 @@ La aplicación tiene firma local y carece de notarización de Apple. macOS puede
 
 ## Windows
 
-1. Conserva junta toda la carpeta Windows y abre ChosToken.exe. Requiere Windows 10 u 11 x64 con .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime.
+1. Descarga `ChosToken-<versión>-Windows-Setup.exe` y ábrelo. Se instala en Archivos de programa (puedes elegir otra carpeta), pide permiso de administrador y crea el acceso en el menú Inicio y, si lo marcas, en el escritorio. Requiere Windows 10 u 11 x64 con .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime: el instalador comprueba ambos. Se desinstala desde «Agregar o quitar programas» y conserva tus datos.
 2. Cerrar la ventana la oculta en el área de notificación. Pulsa el icono para volver al panel. Con clic derecho: Abrir ChosToken, Actualizar ahora, Abrir carpeta de datos, Iniciar con Windows (arranca oculto en el área de notificación) y Salir de ChosToken.
 3. El motor se ejecuta en segundo plano con `pythonw.exe` (sin ventanas de consola) y registra avisos en `%LOCALAPPDATA%\ChosToken\motor.log`. Si WebView2 no está disponible, se intenta abrir el panel en el navegador predeterminado.
 
-El ejecutable está compilado para x64 y carece de firma comercial. Windows puede mostrar un aviso.
+El instalador está compilado para x64 y todavía carece de firma comercial: Windows puede mostrar el aviso de SmartScreen («Más información» → «Ejecutar de todas formas») y el permiso de administrador dirá «Editor desconocido». El ZIP completo sigue incluyendo la carpeta Windows portátil para quien prefiera no instalar.
 
 ## Actualizar
 
@@ -25,7 +25,7 @@ ChosToken consulta la última versión publicada en GitHub al abrir el panel y c
 Para actualizar, elige la descarga en esa ventana. ChosToken prepara solo el archivo de tu sistema tras comprobar el SHA-256 publicado en GitHub. Cuando esté listo, pulsa **Reiniciar e instalar**. ChosToken se cerrará unos segundos, instalará la versión nueva y volverá a abrirse. Tus datos se conservan en su carpeta y, si la instalación falla, se restaura la versión anterior.
 
 - En Mac, la app debe estar en una carpeta en la que puedas escribir (por ejemplo, Aplicaciones) y abierta desde allí, no desde Descargas.
-- En Windows, la carpeta de ChosToken no puede estar en Archivos de programa. Si el panel se abre en el navegador, instala desde el menú del icono: **Instalar actualización**.
+- En Windows se descarga el instalador nuevo. Al pulsar **Reiniciar e instalar**, Windows pide permiso de administrador; el instalador cierra ChosToken, lo actualiza y lo vuelve a abrir. Si el panel se abre en el navegador, instala desde el menú del icono: **Instalar actualización**. Las copias portátiles de la 1.1 (carpeta del ZIP) no encuentran actualización automática: descarga el instalador desde GitHub.
 - Desde el proyecto solo se avisa de la versión nueva: actualízalo con git pull.
 
 ## Añadir perfiles secundarios
@@ -89,8 +89,10 @@ Para compilar Mac y el ZIP combinado utiliza macOS con herramientas de Xcode y S
 
 Estos comandos crean ChosToken.app, dist/Windows o ChosToken-<versión>-<huella de fuentes o revisión>-<huella del ZIP>.zip, respectivamente. El ZIP usa una lista explícita de archivos, se comprueba después de crearlo e incluye SHA256SUMS; al lado se guarda el SHA-256 del ZIP. build-info.json identifica la versión y los bytes de las fuentes, y la revisión Git cuando el árbol está limpio y puede acreditarse. Una compilación local no publica ni sustituye una descarga ya anunciada. `todo` crea además ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows.zip.
 
-Para publicar una versión que las apps puedan instalar solas, haz la compilación desde un commit limpio y crea la release con la etiqueta `v<versión>-<7 primeros caracteres del commit>` (por ejemplo, v1.1-abc1234) y con los dos zips por plataforma. La app compara su build-info.json con la etiqueta: se actualiza si sube la versión o si, con la misma versión, la release es de otro commit. Una compilación sin revisión (con cambios sin guardar) solo se actualiza cuando sube la versión.
+Con Inno Setup 6 instalado (o su ISCC.exe en CHOSTOKEN_ISCC), `windows` y `todo` crean también el instalador ChosToken-<versión>-Windows-Setup.exe. Sin Inno Setup solo avisan. Para firmarlo cuando haya certificado, define CHOSTOKEN_SIGNTOOL con la orden de firma, poniendo $f en lugar del archivo (por ejemplo, `signtool sign /fd sha256 /tr http://timestamp.digicert.com /td sha256 /a $f`).
 
-    gh release create v1.1-abc1234 ChosToken-1.1-macOS.zip ChosToken-1.1-Windows.zip --title "ChosToken 1.1"
+Para publicar una versión que las apps puedan instalar solas, sube VERSION en ai_usage.py si hace falta, haz commit y crea la release desde ese commit con la etiqueta `v<versión>-<7 primeros caracteres del commit>` (por ejemplo, v1.2-abc1234). Al publicarla, el flujo «Compilar la release» de GitHub Actions compila en un Mac y en un Windows de GitHub y sube los tres archivos: ChosToken-<versión>-completo.zip, ChosToken-<versión>-macOS.zip y ChosToken-<versión>-Windows-Setup.exe. Antes comprueba que la etiqueta coincide con VERSION y con el commit. La app compara su build-info.json con la etiqueta: se actualiza si sube la versión o si, con la misma versión, la release es de otro commit. Una compilación sin revisión (con cambios sin guardar) solo se actualiza cuando sube la versión.
+
+    gh release create v1.2-abc1234 --target abc1234 --title "ChosToken 1.2" --notes "Novedades"
 
 El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.

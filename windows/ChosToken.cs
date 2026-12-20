@@ -486,15 +486,37 @@ sealed class ChosToken : Form
         }
     }
 
-    // ---- Actualizaciones. El motor deja la versión nueva comprobada en data\actualizacion\ChosToken.
-    // Ni este ejecutable ni el motor se pueden sobrescribir abiertos: una copia de ChosToken.exe espera a que
-    // se cierren, copia los archivos (guardando los anteriores para deshacer si algo falla) y abre la app.
+    // ---- Actualizaciones. El motor deja en data\actualizacion el instalador nuevo (ChosToken-Setup.exe), ya
+    // comprobado con el SHA-256 que publica GitHub. Al instalar, se abre en modo silencioso: Windows pide permiso
+    // de administrador (la app está en Archivos de programa), el instalador cierra ChosToken, copia y lo vuelve a abrir.
+    // Las descargas de la 1.1 dejaban la carpeta ChosToken: para esas sigue el copiado con Actualizador.
     string UpdateFolder { get { return Path.Combine(data, "actualizacion"); } }
+    string UpdateSetup { get { return Path.Combine(UpdateFolder, "ChosToken-Setup.exe"); } }
+    const int ErrorCancelled = 1223;  // el usuario dijo «No» al permiso de administrador
 
     bool UpdateReady()
     {
         return File.Exists(Path.Combine(UpdateFolder, "listo.json"))
-            && File.Exists(Path.Combine(UpdateFolder, "ChosToken", "ChosToken.exe"));
+            && (File.Exists(UpdateSetup) || File.Exists(Path.Combine(UpdateFolder, "ChosToken", "ChosToken.exe")));
+    }
+
+    // Devuelve true si el instalador quedó en marcha y la app debe cerrarse.
+    bool RunUpdateSetup()
+    {
+        var info = new ProcessStartInfo(UpdateSetup, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP-") {
+            UseShellExecute = true, WorkingDirectory = UpdateFolder
+        };
+        try {
+            using (Process.Start(info)) { }
+            return true;
+        } catch (System.ComponentModel.Win32Exception ex) {
+            if (ex.NativeErrorCode == ErrorCancelled) return false;
+            LogErrorLine("Error al abrir el instalador: " + ex.NativeErrorCode);
+        } catch (Exception ex) {
+            LogErrorLine("Error al abrir el instalador: " + ex.GetType().Name);
+        }
+        MessageBox.Show(this, "No se pudo abrir el instalador de la actualización. Búscala otra vez desde el panel.", "ChosToken");
+        return false;
     }
 
     void OnPanelMessage(CoreWebView2WebMessageReceivedEventArgs e)
@@ -523,6 +545,12 @@ sealed class ChosToken : Form
         if (exiting) return;
         if (!UpdateReady()) {
             MessageBox.Show(this, "No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "ChosToken");
+            return;
+        }
+        if (File.Exists(UpdateSetup)) {
+            if (!RunUpdateSetup()) return;
+            exiting = true;
+            Close();
             return;
         }
         var target = folder.TrimEnd('\\');

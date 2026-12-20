@@ -86,6 +86,8 @@ Name: "{autodesktop}\ChosToken"; Filename: "{app}\ChosToken.exe"; WorkingDir: "{
 [Run]
 ; Se abre con el usuario que inició el instalador, no como administrador: sus datos van a su %LOCALAPPDATA%.
 Filename: "{app}\ChosToken.exe"; Description: "Abrir ChosToken"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Actualización desde la app (/SILENT): se vuelve a abrir sola al terminar.
+Filename: "{app}\ChosToken.exe"; Flags: nowait runasoriginaluser; Check: WizardSilent
 
 [Code]
 const
