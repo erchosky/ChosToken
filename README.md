@@ -1,3 +1,5 @@
+**Español** | [English](README.en.md)
+
 # ChosToken
 
 **Controla el consumo de tus IA desde un mismo sitio.**
@@ -24,12 +26,14 @@ El código actual incluye mejoras locales que aún no forman parte de esa descar
 
 ## ¿Qué puedes hacer con ChosToken?
 
-- **Consultar tus límites:** ver el porcentaje de uso que te queda y cuándo se reinicia, según los datos que proporciona cada herramienta.
-- **Controlar tus tokens:** consultar el consumo de los últimos 7 o 30 días y ver cómo se reparte entre herramientas, modelos y proyectos.
+- **Consultar tus límites:** ver el porcentaje de uso que te queda, el ritmo de consumo estimado y cuándo se reinicia cada ventana, según los datos que proporciona cada herramienta.
+- **Recibir avisos proactivos:** notificaciones nativas en macOS y Windows cuando una cuota baja del umbral configurado o cuando una ventana vuelve a reiniciarse.
+- **Personalizar tus preferencias:** elegir tema **Claro**, **Oscuro** o del **Sistema**, cambiar entre **Español**, **English** o idioma automático, configurar los avisos y renombrar tus cuentas directamente desde el panel.
+- **Controlar tus tokens:** consultar el consumo de los últimos 7, 30 o 90 días (o todo el historial) y ver cómo se reparte entre herramientas, modelos y proyectos.
 - **Calcular el valor de tu consumo:** saber cuánto costarían los tokens utilizados a precio de API, tanto en euros como en dólares.
-- **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel.
+- **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel, con nombres personalizados sin exponer nunca direcciones de correo.
 - **Comparar proyectos:** descubrir cuáles consumen más tokens y cuáles tendrían un mayor coste de API.
-- **Presumir de perfil:** una tarjeta con tus tokens, rachas, sesión más larga, modelos y huella, filtrable por herramienta, cuenta y periodo, que puedes exportar como imagen.
+- **Presumir de perfil:** una tarjeta con tus tokens, rachas, sesión más larga, modelos y huella, filtrable por herramienta, cuenta y periodo, que puedes exportar como imagen PNG.
 - **Estimar electricidad y agua:** consultar estimaciones orientativas, no mediciones, y distinguir refrigeración directa de consumo total de agua.
 
 El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción. Si faltan tarifas, las cifras se marcan como parciales o sin precio conocido.
@@ -70,7 +74,7 @@ Compatible con Windows 10 y 11 de 64 bits. Requiere .NET Framework 4.8 y, para e
 
 ### Ejecutar desde el código
 
-Si prefieres utilizar directamente el código fuente, puedes hacerlo desde macOS, Windows o Linux con Python 3.9 o superior.
+Si prefieres utilizar directamente el código fuente, puedes hacerlo desde macOS, Windows o Linux con Python 3.9 o superior y sin instalar ninguna dependencia externa.
 
 Desde la carpeta que contiene `ai_usage.py`, ejecuta:
 
@@ -86,7 +90,7 @@ Abre solo la dirección temporal completa que aparece en la terminal. No la comp
 
 Desde el propio panel, entra en **Cuentas → Añadir cuenta**, selecciona la herramienta que quieres conectar y sigue los pasos para iniciar sesión desde su herramienta oficial.
 
-Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil para distinguir tus cuentas personales o de trabajo sin tener que mezclar sus datos. Desvincular una cuenta la oculta de ChosToken sin borrar los archivos o las credenciales de su herramienta.
+Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil —y renombrar cualquier cuenta en cualquier momento desde **Preferencias**— para distinguir tus cuentas personales o de trabajo sin mezclar sus datos. Desvincular una cuenta la oculta de ChosToken sin borrar los archivos o las credenciales de su herramienta.
 
 ## ¿Dónde se guardan mis datos?
 
@@ -94,12 +98,12 @@ ChosToken funciona en local. Lee los registros de uso que ya existen en tu orden
 
 Los límites de uso pueden incluir lo que hayas consumido desde otros dispositivos, pero las estadísticas de tokens y proyectos se basan en los registros de este equipo.
 
-Los inicios de sesión se gestionan desde las herramientas oficiales. ChosToken no guarda las credenciales de los proveedores.
+Los inicios de sesión se gestionan desde las herramientas oficiales. ChosToken no guarda las credenciales de los proveedores ni muestra ni almacena direcciones de correo electrónico.
 
-## Sobre el proyecto
+## Sobre el proyecto y cómo contribuir
 
-Esta es la primera versión de ChosToken. Nació de una necesidad que tenía al trabajar con distintas IA y quiero compartirla por si también le resulta útil a alguien que las utiliza a diario.
+ChosToken nació de una necesidad real al trabajar cada día con distintas IA y sigue creciendo con el mismo objetivo: ser ligero, privado, local y sin dependencias externas.
 
-Si encuentras algún fallo o tienes alguna idea para mejorar la aplicación, puedes dejarla en [Issues](../../issues).
+Si encuentras algún fallo, tienes una idea para mejorarlo o quieres aportar código, puedes abrir un aviso en [Issues](../../issues) o consultar la guía de contribución en [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Para consultar los requisitos, la configuración de cuentas y los pasos de compilación con más detalle, tienes toda la información en el [LEEME](LEEME.md).
