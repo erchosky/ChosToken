@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
+import getpass
 import glob
 import hashlib
 import json
@@ -393,11 +394,7 @@ def claude_credentials(profiles: list) -> list[dict]:
         services = [service for service in keychain_services()
                     if not detached or service == "Claude Code-credentials" or keychain_profile(service, profiles)]
         for service in services:
-            try:
-                raw = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
-                                     capture_output=True, text=True, timeout=5).stdout.strip()
-            except (OSError, subprocess.SubprocessError):
-                raw = ""
+            raw = keychain_item(service)[1] or ""
             if raw:
                 prof = keychain_profile(service, profiles)
                 owner = prof["account"] if prof and prof.get("account") else None
@@ -440,16 +437,23 @@ def keychain_account(attributes: str) -> str | None:
     return match.group(2)
 
 
-def keychain_item(service: str) -> tuple[str | None, str | None]:
-    """Cuenta del ítem del Llavero y su contenido."""
-    try:
-        attributes = subprocess.run(["security", "find-generic-password", "-s", service],
-                                    capture_output=True, text=True, timeout=5).stdout
-        secret = subprocess.run(["security", "find-generic-password", "-s", service, "-w"],
-                                capture_output=True, text=True, timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return None, None
-    return keychain_account(attributes), (secret or None)
+def keychain_item(service: str, account: str | None = None) -> tuple[str | None, str | None]:
+    """Cuenta del ítem del Llavero y su contenido.
+
+    Si hay varios ítems con el mismo servicio, «security» devuelve el primero que encuentra. Por eso se pide
+    primero el de la cuenta indicada o, si no se indica, el de la cuenta del sistema, que es la que usa Claude
+    Code al guardar; solo si no existe se acepta cualquiera."""
+    for owner in ([account] if account else [getpass.getuser(), None]):
+        query = ["security", "find-generic-password", "-s", service] + (["-a", owner] if owner else [])
+        try:
+            found = subprocess.run(query, capture_output=True, text=True, timeout=5)
+            if not isinstance(found.stdout, str) or not found.stdout.strip():
+                continue  # «security» no encontró ese ítem
+            secret = subprocess.run(query + ["-w"], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        return keychain_account(found.stdout), (secret or None)
+    return None, None
 
 
 def keychain_writable(service: str, account: str | None, content_size: int) -> bool:
@@ -473,7 +477,7 @@ def keychain_save(service: str, account: str, content: str) -> bool:
         subprocess.run(["security", "-i"], input=command, capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.SubprocessError):
         return False
-    return keychain_item(service)[1] == content  # se relee: más fiable que el código de salida de «security -i»
+    return keychain_item(service, account)[1] == content  # se relee: más fiable que el código de salida de «security -i»
 
 
 def read_claude_store(store) -> tuple[str | None, dict | None]:
@@ -524,6 +528,8 @@ def renew_claude(session: dict) -> bool:
         used = oauth.get("refreshToken")
         if not utils.renew_allowed(key, used):
             return False
+        if utils.official_cli_running("claude"):
+            return False  # la CLI abierta la renovará: se muestra la última lectura buena mientras tanto
         if not claude_store_writable(store, account, data):
             return False  # mejor no renovarla que dejar a Claude Code con un refresh gastado y sin sesión
         utils.mark_renewal(key)

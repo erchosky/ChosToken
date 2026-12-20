@@ -193,6 +193,8 @@ def renew_codex(path: Path) -> dict | None:
         used = tokens.get("refresh_token")
         if not utils.renew_allowed(key, used):
             return None
+        if utils.official_cli_running("codex"):
+            return None  # la CLI abierta la renovará: se muestra la última lectura buena mientras tanto
         if not (os.access(path, os.W_OK) and os.access(path.parent, os.W_OK)):
             return None  # sin poder guardarla, renovarla gastaría el refresh y dejaría a Codex sin sesión
         utils.mark_renewal(key)

@@ -6,7 +6,7 @@
 
 ChosToken was built out of a simple daily need: using multiple AI coding tools across projects and wanting a single place to see remaining quotas, token consumption, reset windows, and which projects use the most tokens—plus a realistic estimate of what that usage would cost at raw API rates.
 
-[**Download the latest ChosToken 1.4 release for macOS and Windows**](../../releases/latest)
+[**Download the latest ChosToken 1.5 release for macOS and Windows**](../../releases/latest)
 
 The current source tree includes local improvements that are not yet in that published download. The notes below describe this revision.
 

@@ -16,7 +16,13 @@ Este archivo es para quien programa.
    cliente público de cada CLI, y se guardan exactamente donde las guarda la CLI (Llavero con
    `security -i` por la entrada estándar, `.credentials.json` o `auth.json`), sin tocar nada más.
    Antes de pedir y antes de guardar se relee lo guardado: si la CLI ya renovó, manda lo suyo. Un
-   refresh rechazado no se reintenta. Gemini se renueva **en memoria** y no se guarda.
+   refresh rechazado no se reintenta. Gemini se renueva **en memoria** y no se guarda. Si la CLI oficial está
+   abierta (`official_cli_running`), ChosToken no renueva: Claude y OpenAI rotan el refresh y gastarlo a la vez
+   que la CLI la dejaría sin sesión. Mientras tanto se enseña la última lectura buena.
+   **Nombres de cuenta:** el nombre corto de un correo (`email_tag`) se fija la primera vez y se guarda en
+   `emailTags` del estado con una huella SHA-256 recortada (nunca el correo), para que no cambie al añadir otra
+   cuenta que empiece igual. `private_text()` solo sustituye los correos (algo@dominio con letras); cualquier otra
+   «@» (modelos de Vertex, paquetes `@scope`) se cambia por «＠» para que el JSON nunca lleve la arroba ASCII.
 3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Toda ruta `/api/*` exige la clave temporal de la instancia en la
    cabecera `X-ChosToken`. El panel la recibe en el fragmento y la retira de la URL.
    Los activos estáticos del panel se sirven bajo `/web/<ruta>` solo para extensiones permitidas (`.css`, `.js`, `.png`, `.svg`, `.json`) con contención estricta dentro de `web/` (sin recorrido de directorios) y `Cache-Control: no-store`.
@@ -26,7 +32,9 @@ Este archivo es para quien programa.
    LiteLLM, al cambio de open.er-api.com y a la última release de GitHub: `api.github.com` al abrir el panel
    (como mucho cada 6 h) o al pulsar «Buscar actualizaciones», y las descargas de `github.com` /
    `*.githubusercontent.com` solo al elegir la descarga en el panel (ver Actualizaciones).
-4. **Todo en español:** textos del panel, comentarios y mensajes de error.
+4. **Español como idioma base.** Comentarios, mensajes de error y textos del panel se escriben en español. El panel
+   también está en inglés: cada texto visible es una clave con su versión `es` y `en` en `web/js/i18n.js`
+   (`test_i18n.py` exige las dos).
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
 6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
    la caché vieja de `.cache/parsed.pickle`.
@@ -175,11 +183,13 @@ no extrae nada, comprueba que el instalador es un ejecutable PE (`verify_windows
 `DATA/actualizacion/ChosToken-Setup.exe`. `InstallUpdate()` lo abre con `/SILENT /CLOSEAPPLICATIONS`; Windows pide
 permiso de administrador (si se cancela, la app sigue abierta), el instalador cierra la app, copia y la vuelve a abrir
 (`windows/instalador.iss`, entrada de `[Run]` con `WizardSilent`). Las descargas de la 1.1 dejaban la carpeta
-`actualizacion/ChosToken`: para esas, `InstallUpdate()` sigue copiando `ChosToken.exe` como `instalador.exe` y lo abre con
-`--instalar-actualizacion <pid> <origen> <destino>` (`Actualizador`, sin WebView2), que espera, copia con reintentos
-guardando los archivos que sustituye, deshace si falla y abre la app. Al arrancar,
-`clean_installed_update()` borra la copia preparada si ya no es más nueva. Ese argumento y el mensaje
-`instalar-actualizacion` deben mantenerse entre versiones.
+`actualizacion/ChosToken`: desde la 1.5 esa carpeta ya no se instala (no tenía ninguna comprobación); `UpdateReady()`
+solo acepta `ChosToken-Setup.exe` y `InstallUpdate()` comprueba su SHA-256 contra `listo.json` justo antes de abrirlo.
+El argumento `--instalar-actualizacion` (`Actualizador`) se conserva por compatibilidad. En Mac, `installUpdate()`
+vuelve a comprobar la versión y `codesign --verify` de la app preparada antes de sustituirla, y el `sh` no toca
+nada si la app no se ha cerrado en 2 minutos. Las descargas se preparan en `actualizacion.nueva/` y solo sustituyen
+a `actualizacion/` al terminar bien. Al arrancar, `clean_installed_update()` borra la copia preparada si ya no es
+más nueva. El mensaje `instalar-actualizacion` debe mantenerse entre versiones.
 
 ### Rendimiento
 
@@ -204,7 +214,14 @@ guardando los archivos que sustituye, deshace si falla y abre la app. Al arranca
 
 ## Archivos generados (no editar ni subir)
 
-`.cache/`, `.window-profile/`, `.ai-usage-state.json`, `.perfil.json`, `__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
+`.cache/`, `.window-profile/`, `.ai-usage-state.json`, `.perfil.json`, `.motor.lock`, `.motor.json`, `actualizacion/`,
+`__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
+
+**Un motor por carpeta de datos.** `main()` toma `.motor.lock` (bloqueo exclusivo) y deja en `.motor.json` solo el
+puerto. Un segundo arranque con la misma carpeta pide al primero que abra su ventana (`POST /api/ventana`, sin clave,
+solo con la cabecera `X-ChosToken-Ventana` que un navegador no puede enviar desde otra web) y sale; con `--no-open`
+o `--parent-stdin` simplemente sale con código 1. Con la ventana propia (Chrome/Edge/Brave en modo app) el motor se
+apaga a los 3 minutos sin consultas; si el panel se abrió en un navegador normal, a los 30 minutos.
 
 La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.

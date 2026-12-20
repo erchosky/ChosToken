@@ -8,6 +8,7 @@ import math
 import re
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from chostoken import utils
@@ -23,6 +24,34 @@ PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_da
 _price_lock = threading.Lock()
 _rate_memo: dict = {}
 PRICE_PROVIDER_PREFIX = {"anthropic": "anthropic/", "openai": "openai/", "gemini": "gemini/"}
+PRICES_MAX_BYTES = 16 * 1024 * 1024  # la tabla de LiteLLM ronda 1-2 MB
+FX_MAX_BYTES = 256 * 1024
+
+
+class SameHostRedirect(urllib.request.HTTPRedirectHandler):
+    """Solo se sigue una redirección HTTPS al mismo servidor: los datos no pueden llegar de otro sitio."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(newurl)
+        if new.scheme != "https" or new.hostname != old.hostname:
+            return None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_PUBLIC_HTTP = urllib.request.build_opener(SameHostRedirect())
+
+
+def _public_open(request, timeout):
+    return _PUBLIC_HTTP.open(request, timeout=timeout)
+
+
+def fetch_public_json(url: str, limit: int):
+    """GET con límite de tamaño: una respuesta más grande de lo razonable se descarta entera."""
+    with _public_open(urllib.request.Request(url, headers={"User-Agent": utils.USER_AGENT}), timeout=5) as response:
+        raw = response.read(limit + 1)
+    if len(raw) > limit:
+        raise ValueError("Respuesta demasiado grande")
+    return json.loads(raw.decode("utf-8"))
 
 
 def valid_rate(value) -> bool:
@@ -102,9 +131,7 @@ def refresh_prices_if_old():
     try:
         cache.mkdir(exist_ok=True)
         if PRICES.get("date") != today:
-            with urllib.request.urlopen(urllib.request.Request(
-                    LITELLM_URL, headers={"User-Agent": utils.USER_AGENT}), timeout=5) as response:
-                raw = json.loads(response.read().decode("utf-8"))
+            raw = fetch_public_json(LITELLM_URL, PRICES_MAX_BYTES)
             table = {}
             for key, entry in (raw.items() if isinstance(raw, dict) else ()):
                 if not isinstance(entry, dict) or entry.get("mode") not in (None, "chat", "completion", "responses"):
@@ -126,9 +153,7 @@ def refresh_prices_if_old():
         pass
     try:
         if PRICES.get("fx_date") != today:
-            with urllib.request.urlopen(urllib.request.Request(
-                    FX_URL, headers={"User-Agent": utils.USER_AGENT}), timeout=5) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+            payload = fetch_public_json(FX_URL, FX_MAX_BYTES)
             rates = payload.get("rates") if isinstance(payload, dict) else None
             rate = rates.get("EUR") if isinstance(rates, dict) else None
             if valid_rate(rate) and rate > 0:

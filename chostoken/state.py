@@ -194,14 +194,44 @@ def email_tag(email: str | None) -> str | None:
     if not letters:
         return None
     own = (email or "").strip().lower()
-    others = [_email_letters(e) for e in ACCOUNT_NAMES.values()
-              if isinstance(e, str) and e.strip().lower() != own]
-    others = [o for o in others if o]
-    tag = _grow_tag(letters, others)
-    clash = any(_grow_tag(o, [x for i, x in enumerate(others) if i != n] + [letters]) == tag
-                for n, o in enumerate(others))
-    name = tag[:1].upper() + tag[1:]
-    return f"{name} {hashlib.sha256(own.encode()).hexdigest()[:3]}" if clash else name
+    digest = hashlib.sha256(own.encode()).hexdigest()
+    mark = digest[:16]
+    with _email_tags_lock:
+        saved = _email_tags()
+        if mark in saved:
+            # El nombre de una cuenta no cambia al añadir otra que empieza igual: los planes, las tarjetas
+            # ocultas y el historial de cuota se guardan con él.
+            return saved[mark]
+        others = [_email_letters(e) for e in ACCOUNT_NAMES.values()
+                  if isinstance(e, str) and e.strip().lower() != own]
+        others = [o for o in others if o]
+        tag = _grow_tag(letters, others)
+        clash = any(_grow_tag(o, [x for i, x in enumerate(others) if i != n] + [letters]) == tag
+                    for n, o in enumerate(others))
+        name = tag[:1].upper() + tag[1:]
+        taken = {value for key, value in saved.items() if key != mark}
+        if clash or name in taken:
+            name = f"{name} {digest[:3]}"
+        saved[mark] = name
+        update_state("emailTags", lambda current: dict(current if isinstance(current, dict) else {}, **{mark: name}))
+        return name
+
+
+_email_tags_lock = threading.RLock()
+_email_tags_memo: tuple | None = None  # (archivo de estado, etiquetas)
+
+
+def _email_tags() -> dict:
+    """Huella (SHA-256 recortado, nunca el correo) → nombre corto ya enseñado. Se lee una vez del estado."""
+    global _email_tags_memo
+    where = str(STATE_FILE)
+    if _email_tags_memo is None or _email_tags_memo[0] != where:
+        stored = load_state().get("emailTags")
+        tags = {k: v for k, v in stored.items()
+                if isinstance(k, str) and re.fullmatch(r"[0-9a-f]{16}", k)
+                and isinstance(v, str) and 0 < len(v) <= 12 and "@" not in v} if isinstance(stored, dict) else {}
+        _email_tags_memo = (where, tags)
+    return _email_tags_memo[1]
 
 
 def profile_label(folder, provider):
@@ -725,7 +755,8 @@ def quota_forecast(samples: list, used: float, resets, now: float) -> dict | Non
     mean_u = sum(u for _, u in samples) / count
     spread = sum((t - mean_t) ** 2 for t, _ in samples)
     rate = max(0.0, sum((t - mean_t) * (u - mean_u) for t, u in samples) / spread) if spread else 0.0
-    reset = utils.parse_time(resets).timestamp() if resets and utils.parse_time(resets) else None
+    reset_time = utils.parse_time(resets) if resets else None
+    reset = reset_time.timestamp() if reset_time else None
     left = 100.0 - used
     out = {"ratePerHour": round(rate * 3600, 2)}
     if rate > 0:
@@ -924,6 +955,17 @@ def set_profile_linked(provider, alias, linked):
             raise ProfileActionError(503, "No se pudo guardar el cambio. El perfil no se ha modificado.")
 
 
+def remove_old_launchers(max_age: float = 3600):
+    """Borra los conectar-*.command que quedaron sin abrir (p. ej. si se cerró Terminal antes de tiempo)."""
+    now = time.time()
+    for launcher in utils.DATA.glob("conectar-*.command"):
+        try:
+            if now - launcher.stat().st_mtime > max_age and not launcher.is_symlink():
+                launcher.unlink()
+        except OSError:
+            continue
+
+
 def start_profile(provider, alias, mode="login"):
     """Gestiona solo perfiles secundarios, sin borrar archivos o historiales del proveedor."""
     if (not isinstance(provider, str) or provider not in PROFILE_TYPES
@@ -978,7 +1020,9 @@ def start_profile(provider, alias, mode="login"):
     try:
         if utils.SYSTEM == "Darwin":
             launcher = utils.DATA / f"conectar-{provider}-{alias}.command"
-            script = (f'#!/bin/zsh -il\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
+            remove_old_launchers()
+            # El lanzador se borra a sí mismo al abrirse (zsh ya lo tiene abierto y lo lee igual).
+            script = (f'#!/bin/zsh -il\nrm -f -- "$0"\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
                       'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
                       f'{command}\n')
             utils.atomic_write(launcher, lambda f: f.write(script.encode()))

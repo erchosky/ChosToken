@@ -805,6 +805,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             && Bundle(url: staged)?.bundleIdentifier == Bundle.main.bundleIdentifier
     }
 
+    /// El motor ya comprobó la descarga, pero la carpeta de datos la puede escribir cualquier programa del usuario.
+    /// Justo antes de sustituir la app (como hace Windows con el SHA-256 del instalador) se vuelve a comprobar
+    /// que su versión es la de listo.json y que su firma sigue siendo válida.
+    private func stagedIntact() -> Bool {
+        let staged = updateFolder.appendingPathComponent("ChosToken.app")
+        guard let readyData = try? Data(contentsOf: updateFolder.appendingPathComponent("listo.json")),
+              let ready = (try? JSONSerialization.jsonObject(with: readyData)) as? [String: Any],
+              let version = ready["version"] as? String,
+              let infoData = try? Data(contentsOf: staged.appendingPathComponent("Contents/Resources/build-info.json")),
+              let info = (try? JSONSerialization.jsonObject(with: infoData)) as? [String: Any],
+              info["version"] as? String == version else { return false }
+        let check = Process()
+        check.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+        check.arguments = ["--verify", "--deep", "--strict", staged.path]
+        check.standardInput = FileHandle.nullDevice
+        check.standardOutput = FileHandle.nullDevice
+        check.standardError = FileHandle.nullDevice
+        do { try check.run() } catch { return false }
+        check.waitUntilExit()
+        return check.terminationStatus == 0
+    }
+
     private func updateProblem(_ text: String) {
         let alert = NSAlert()
         alert.messageText = "No se puede instalar la actualización"
@@ -829,10 +851,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             updateProblem("No tienes permiso para cambiar ChosToken en \(parent.path). Muévelo a una carpeta tuya o a Aplicaciones.")
             return
         }
+        guard stagedIntact() else {
+            try? FileManager.default.removeItem(at: updateFolder)
+            updateProblem("La versión descargada ha cambiado desde que se comprobó y se ha borrado. Búscala otra vez desde el panel.")
+            return
+        }
+        // Si la app no se ha cerrado en 2 minutos, no se toca nada: mover una app abierta la puede dejar rota.
         let script = """
         pid="$1"; app="$2"; new="$3"; old="$4"
         i=0
-        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
+        while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 1200 ]; do sleep 0.1; i=$((i + 1)); done
+        if kill -0 "$pid" 2>/dev/null; then exit 1; fi
         rm -rf "$old"
         if mv "$app" "$old"; then
           if mv "$new" "$app"; then rm -rf "$old"; else rm -rf "$app"; mv "$old" "$app"; fi

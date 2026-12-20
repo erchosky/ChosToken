@@ -102,7 +102,8 @@ export function renderUpdate(s = updateState) {
   page.hidden = !(latest && s.available && !bridge);
   if (latest) page.href = latest.url;
   notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready" && renderUpdateNotes(notes, latest.notes));
-  const installed = t("update.installed", { version: s.current.version });
+  // La misma forma que el pie («1.4 · 6c22fda»), para que la versión no se lea distinta en cada sitio.
+  const installed = t("update.installed", { version: updateName(s.current.version, s.current.revision).slice(1) });
   if (s.state === "checking") text.textContent = t("update.checking");
   else if (s.state === "downloading") {
     text.textContent = t("update.downloading", { name: target.name || target.tag, received: updateMB(s.received), total: updateMB(s.total) });

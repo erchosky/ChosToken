@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import re
+import threading
 import time
 
 from chostoken import impact, pricing, state, utils
@@ -406,29 +407,49 @@ def clean_avatar(value) -> str | None:
     return value
 
 
-def clean_plans(value) -> dict:
-    """Lo que paga cada cuenta al mes: {cuenta: {"label", "price", "currency"}}. Solo números y nombres."""
+PLANS_MAX = 24
+
+
+def clean_plan(name, plan) -> dict | None:
+    """Un plan válido limpio, None si se borra (plan None). ValueError si no es válido."""
+    if not isinstance(name, str) or not 0 < len(name) <= 80 or "@" in name:
+        raise ValueError
+    if plan is None:
+        return None
+    if not isinstance(plan, dict):
+        raise ValueError
+    price = plan.get("price")
+    if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 <= price <= 10000 \
+            or not math.isfinite(price):
+        raise ValueError
+    currency = plan.get("currency", "USD")
+    if currency not in ("EUR", "USD"):
+        raise ValueError
+    return {"label": clean_profile_text(plan.get("label") or "", 40), "price": round(float(price), 2),
+            "currency": currency}
+
+
+def clean_plans(value, strict: bool = True) -> dict:
+    """Lo que paga cada cuenta al mes: {cuenta: {"label", "price", "currency"}}. Solo números y nombres.
+
+    Al guardar (strict) se rechaza la petición entera si algo no vale. Al leer lo ya guardado se descarta
+    solo la entrada que no vale: antes un único plan raro borraba todos los demás."""
     if value is None:
         return {}
-    if not isinstance(value, dict) or len(value) > 24:
+    if not isinstance(value, dict) or (strict and len(value) > PLANS_MAX):
         raise ValueError
     out = {}
     for name, plan in value.items():
-        if not isinstance(name, str) or not 0 < len(name) <= 80 or "@" in name:
-            raise ValueError
-        if plan is None:
+        if len(out) >= PLANS_MAX:
+            break
+        try:
+            cleaned = clean_plan(name, plan)
+        except ValueError:
+            if strict:
+                raise
             continue
-        if not isinstance(plan, dict):
-            raise ValueError
-        price = plan.get("price")
-        if isinstance(price, bool) or not isinstance(price, (int, float)) or not 0 <= price <= 10000 \
-                or not math.isfinite(price):
-            raise ValueError
-        currency = plan.get("currency", "USD")
-        if currency not in ("EUR", "USD"):
-            raise ValueError
-        out[name] = {"label": clean_profile_text(plan.get("label") or "", 40), "price": round(float(price), 2),
-                     "currency": currency}
+        if cleaned is not None:
+            out[name] = cleaned
     return out
 
 
@@ -450,13 +471,22 @@ def read_profile() -> dict:
     except (ValueError, binascii.Error):
         out["avatar"] = None
     try:
-        out["plans"] = clean_plans(data.get("plans"))
+        out["plans"] = clean_plans(data.get("plans"), strict=False)
     except ValueError:
         out["plans"] = {}
     return out
 
 
+_profile_lock = threading.Lock()
+
+
 def save_profile(payload: dict) -> dict:
+    """Lee, cambia y guarda de una vez: dos guardados seguidos (foto y planes) no se pisan."""
+    with _profile_lock:
+        return _save_profile(payload)
+
+
+def _save_profile(payload: dict) -> dict:
     current = read_profile()
     if "name" in payload:
         current["name"] = clean_profile_text(payload["name"], 40)
