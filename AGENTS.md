@@ -10,7 +10,8 @@ Este archivo es para quien programa.
 1. **Sin dependencias.** `ai_usage.py` usa solo la biblioteca estándar de Python 3.9+. No
    añadas paquetes de pip. El panel es un único `dashboard.html` sin frameworks ni CDN.
 2. **Privacidad.** Nunca envíes correos al panel ni los guardes en disco: se muestran
-   nombres (`nombres.json`). Nunca imprimas un token ni lo guardes fuera de donde lo guarda su CLI.
+   nombres (`nombres.json`) o, si no hay, las 4 primeras letras del correo (`email_tag`, hasta 6
+   para distinguir dos correos que empiezan igual), nunca el correo entero ni el dominio. Nunca imprimas un token ni lo guardes fuera de donde lo guarda su CLI.
    **Sesiones:** solo se renuevan las que ya han caducado (`renew_claude`, `renew_codex`), con el
    cliente público de cada CLI, y se guardan exactamente donde las guarda la CLI (Llavero con
    `security -i` por la entrada estándar, `.credentials.json` o `auth.json`), sin tocar nada más.
@@ -21,8 +22,9 @@ Este archivo es para quien programa.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
    de sesiones (platform.claude.com, auth.openai.com, oauth2.googleapis.com), a la tabla de precios de
-   LiteLLM, al cambio de open.er-api.com y, solo cuando se pulsa en el panel, a la última release de
-   GitHub (`api.github.com` y las descargas de `github.com` / `*.githubusercontent.com`, ver Actualizaciones).
+   LiteLLM, al cambio de open.er-api.com y a la última release de GitHub: `api.github.com` al abrir el panel
+   (como mucho cada 6 h) o al pulsar «Buscar actualizaciones», y las descargas de `github.com` /
+   `*.githubusercontent.com` solo al pulsar «Descargar e instalar» (ver Actualizaciones).
 4. **Todo en español:** textos del panel, comentarios y mensajes de error.
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
 6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
@@ -114,8 +116,10 @@ datos reales: no usa promedios ni referencias inventadas. `POST /api/perfil/expo
 
 ### Actualizaciones
 
-El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "descargar"}` y consulta el estado con
-`GET /api/actualizacion`. `check_update()` lee `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
+El panel pide `POST /api/actualizacion` con `{"action": "buscar" | "auto" | "descargar"}` y consulta el estado con
+`GET /api/actualizacion`. Al abrirse manda `auto`: `auto_check_update()` solo consulta GitHub la primera vez y luego
+cada `UPDATE_AUTO_SECONDS` (6 h), y con eso se enciende el LED del pie (`#updateLed`: verde al día, rojo si hay
+versión nueva). `check_update()` lee `releases/latest` de `UPDATE_REPO`; `release_info()` solo acepta
 archivos de ese repositorio con `digest` SHA-256 (`-macOS.zip` / `-Windows.zip`). `is_newer_release()` compara la
 etiqueta `v<versión>-<commit>` con `build-info.json`. `download_update()` descarga (redirecciones solo HTTPS a GitHub),
 comprueba tamaño y SHA-256, extrae solo la carpeta de la app (`update_prefix`, sin enlaces, rutas raras ni restos del

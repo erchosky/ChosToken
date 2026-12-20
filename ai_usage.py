@@ -52,6 +52,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.parse
+import unicodedata
 import urllib.request
 import webbrowser
 import zipfile
@@ -1134,19 +1135,48 @@ _known_names: dict = {}
 _known_lock = threading.Lock()
 
 
+EMAIL_TAG_LETTERS = 4  # letras del principio del correo que se enseñan si la cuenta no tiene nombre
+EMAIL_TAG_MAX = 6      # como mucho, para distinguir dos correos que empiezan igual
+
+
+def _email_letters(email: str) -> str:
+    local = email.split("@", 1)[0].lower()
+    plain = unicodedata.normalize("NFKD", local).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]", "", plain)
+
+
+def email_tag(email: str | None) -> str | None:
+    """Las primeras letras del correo (p. ej. «Erch»), nunca el correo entero ni el dominio.
+
+    Si otra cuenta conocida empieza igual, se añade alguna letra más para distinguirlas."""
+    letters = _email_letters(email or "")
+    if not letters:
+        return None
+    others = {_email_letters(e) for e in ACCOUNT_NAMES.values()
+              if isinstance(e, str) and e.lower() != (email or "").lower()}
+    size = min(EMAIL_TAG_LETTERS, len(letters))
+    while size < min(EMAIL_TAG_MAX, len(letters)) and any(o.startswith(letters[:size]) for o in others):
+        size += 1
+    tag = letters[:size]
+    return tag[:1].upper() + tag[1:]
+
+
 def short_name(email: str | None, account: str | None) -> str:
-    """Usa nombres elegidos o una referencia corta, nunca un fragmento automático del correo."""
+    """Nombre elegido en nombres.json (por trozo del correo o principio del id) o, si no hay,
+    las primeras letras del correo («Erch»). Nunca el correo entero."""
+    aliases = account_aliases()
+    alias = None
     if email:
-        alias = next((name for fragment, name in account_aliases().items() if fragment in email.lower()), None)
-        if alias:
-            if account:
-                remember_name(account, alias)
-            return alias
+        alias = next((name for fragment, name in aliases.items() if fragment in email.lower()), None)
+    if not alias and account:
+        alias = next((v for k, v in aliases.items() if len(k) >= 6 and account.lower().startswith(k)), None)
+    if not alias and email:
+        alias = email_tag(email)
+    if alias:
+        if account:
+            remember_name(account, alias)
+        return alias
     if account:
-        # nombres.json también admite el principio del ID de la cuenta.
-        alias = next((v for k, v in account_aliases().items() if len(k) >= 6 and account.lower().startswith(k)), None)
-        if alias:
-            return alias
         with _known_lock:
             known = _known_names.get(account)
         if known:
@@ -4667,6 +4697,10 @@ UPDATE_TAG = re.compile(r"v?(\d{1,4}(?:\.\d{1,4}){0,3})(?:-([0-9a-f]{7,40}))?")
 MAC_BUNDLE_ID = "local.chostoken.desktop"
 _update_lock = threading.Lock()
 _update = {"state": "idle", "release": None, "received": 0, "total": 0, "message": None, "checkedAt": None}
+# El panel comprueba solo al abrirse para encender el LED del pie; como mucho una vez cada 6 horas por motor,
+# muy por debajo del límite de la API pública de GitHub (60 consultas por hora sin token).
+UPDATE_AUTO_SECONDS = 6 * 3600
+_update_auto = [None]  # instante monotónico del último intento automático, salga bien o mal
 
 
 class UpdateError(Exception):
@@ -4813,6 +4847,16 @@ def check_update() -> dict:
         with _update_lock:
             _update.update(state="error", message="No se pudo consultar GitHub. Comprueba la conexión.")
     return update_status()
+
+
+def auto_check_update() -> dict:
+    """Comprobación automática al abrir el panel: la primera vez y luego cada UPDATE_AUTO_SECONDS."""
+    now = time.monotonic()
+    with _update_lock:
+        due = _update_auto[0] is None or now - _update_auto[0] >= UPDATE_AUTO_SECONDS
+        if due:
+            _update_auto[0] = now
+    return check_update() if due else update_status()
 
 
 def staged_update(identity: dict | None = None) -> dict | None:
@@ -5088,9 +5132,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, b"{}", "application/json")
             if self.path == "/api/actualizacion":
                 action = payload.get("action")
-                if action not in ("buscar", "descargar"):
+                if action not in ("buscar", "auto", "descargar"):
                     raise ValueError
-                status = check_update() if action == "buscar" else start_update_download()
+                status = (check_update() if action == "buscar" else auto_check_update() if action == "auto"
+                          else start_update_download())
                 return self.send(200, json.dumps(status).encode(), "application/json")
             if self.path == "/api/perfil":
                 saved = save_profile(payload)
