@@ -1,0 +1,82 @@
+name: Compilar la release
+# Al publicar una release con etiqueta v<versión>-<commit> (por ejemplo v1.2-abc1234), compila en máquinas
+# de GitHub y sube a esa release los tres archivos que ve la gente:
+#   ChosToken-<versión>-completo.zip        (Mac, Windows portátil y el código, desde un Mac)
+#   ChosToken-<versión>-macOS.zip           (la app de Mac, desde un Mac)
+#   ChosToken-<versión>-Windows-Setup.exe   (el instalador, desde Windows con Inno Setup)
+# También se puede lanzar a mano para una etiqueta ya publicada (por ejemplo, para repetir una compilación).
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      etiqueta:
+        description: Etiqueta de la release (v<versión>-<commit>)
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.etiqueta }}
+  cancel-in-progress: false
+env:
+  ETIQUETA: ${{ github.event.release.tag_name || inputs.etiqueta }}
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ETIQUETA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Comprobar que la etiqueta coincide con la versión y el commit
+        run: python -B .github/scripts/comprobar_etiqueta.py "$ETIQUETA"
+      - name: Compilar Mac, Windows portátil y el ZIP completo
+        run: python -B distribuir.py todo --salida salida
+      - name: Subir completo y macOS a la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(python -B -c "import distribuir; print(distribuir.VERSION)")
+          completo=$(ls salida/ChosToken-"$version"-*-*.zip)
+          cp "$completo" "salida/ChosToken-$version-completo.zip"
+          gh release upload "$ETIQUETA" --repo "$GITHUB_REPOSITORY" --clobber \
+            "salida/ChosToken-$version-completo.zip" "salida/ChosToken-$version-macOS.zip"
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.ETIQUETA }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Comprobar que la etiqueta coincide con la versión y el commit
+        run: python -B .github/scripts/comprobar_etiqueta.py "$env:ETIQUETA"
+      - name: Instalar Inno Setup 6.7.4 (descarga oficial con SHA-256 comprobado)
+        run: |
+          $url = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe"
+          $file = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest -Uri $url -OutFile $file
+          $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -ne "a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c") { throw "Inno Setup no coincide con su SHA-256" }
+          $dir = "$env:RUNNER_TEMP\InnoSetup"
+          Start-Process $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CURRENTUSER',"/DIR=`"$dir`"" -Wait
+          "CHOSTOKEN_ISCC=$dir\ISCC.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Compilar Windows y el instalador
+        run: python -B distribuir.py windows --salida salida
+      - name: Subir el instalador a la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = python -B -c "import distribuir; print(distribuir.VERSION)"
+          $setup = "salida\dist\ChosToken-$version-Windows-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "No se creó $setup" }
+          gh release upload $env:ETIQUETA --repo $env:GITHUB_REPOSITORY --clobber $setup
