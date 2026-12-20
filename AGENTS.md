@@ -174,7 +174,7 @@ Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su
 El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas
 listas, quítalo de ellas: la compilación de Mac carga el motor con el Python recortado y falla si falta algo.
-Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Con Inno Setup 6
+Para distribuir usa `python3 distribuir.py todo` (en macOS) o `python distribuir.py windows` (en macOS o Windows). Con Inno Setup 6.5.2 o posterior
 (`CHOSTOKEN_ISCC`, el PATH o su carpeta) también se crea `ChosToken-<versión>-Windows-Setup.exe` desde `windows/instalador.iss`;
 no cambies su `AppId`. Las releases públicas las compila `.github/workflows/release.yml` al publicarlas con la etiqueta
 `v<VERSION>-<commit>` (lo comprueba `.github/scripts/comprobar_etiqueta.py`) y sube completo, macOS y el instalador. Nunca copies la carpeta de trabajo completa

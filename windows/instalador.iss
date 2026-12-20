@@ -1,9 +1,15 @@
-﻿; Instalador de ChosToken para Windows (Inno Setup 6.3 o posterior).
+﻿; Instalador de ChosToken para Windows (Inno Setup 6.5.2 o posterior).
 ; Lo compila `python distribuir.py windows` con la carpeta ya preparada:
 ;   ISCC /DAppVersion=1.3 /DSourceDir=<carpeta de la app> /DOutputDir=<salida> /DIconFile=<app.ico> instalador.iss
 ; Para firmar el instalador, su desinstalador y el ChosToken.exe que contiene, añade /DSignTool=chostoken
 ; y define la herramienta al llamar a ISCC con /Schostoken="signtool sign ... $f" (ver distribuir.py).
 
+#if VER < EncodeVer(6,5,2)
+  #error Para las imagenes PNG del asistente se necesita Inno Setup 6.5.2 o posterior.
+#endif
+#ifndef IconFile
+  #error Falta /DIconFile con el icono de ChosToken.
+#endif
 #ifndef AppVersion
   #error Falta /DAppVersion
 #endif
@@ -44,9 +50,10 @@ WizardStyle=modern
 ShowLanguageDialog=no
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputName}
-#ifdef IconFile
+; El mismo icono identifica Setup y su desinstalador.
 SetupIconFile={#IconFile}
-#endif
+WizardImageFile=asistente-grande-164.png,asistente-grande-328.png
+WizardSmallImageFile=asistente-pequeno-55.png,asistente-pequeno-110.png
 UninstallDisplayName=ChosToken
 UninstallDisplayIcon={app}\ChosToken.exe
 ; Compresión estándar de Inno Setup: sin empaquetadores ni ofuscación, que los antivirus miran con lupa.

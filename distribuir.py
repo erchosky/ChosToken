@@ -100,7 +100,11 @@ LAUNCHERS = tuple(
                  "Conectar otra cuenta de Codex", "Conectar otra cuenta de Gemini")
     for ext in ("bat", "command")
 )
-PROJECT_FILES = PANEL + LAUNCHERS + (
+WIZARD_ART = tuple(f"windows/{name}" for name in (
+    "asistente-grande-164.png", "asistente-grande-328.png",
+    "asistente-pequeno-55.png", "asistente-pequeno-110.png",
+))
+PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",

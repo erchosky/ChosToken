@@ -186,6 +186,24 @@ class Instalador(unittest.TestCase):
         self.assertEqual((folder / setup.name).read_bytes(), b"instalador")
         pack.publish_setup(None, folder)  # sin instalador no hace nada
 
+    def test_marca_en_instalador_y_desinstalador(self):
+        script = (pack.ROOT / "windows/instalador.iss").read_text(encoding="utf-8-sig")
+        self.assertIn("SetupIconFile={#IconFile}", script)
+        self.assertIn(r"UninstallDisplayIcon={app}\ChosToken.exe", script)
+        assets = {}
+        for directive in ("WizardImageFile", "WizardSmallImageFile"):
+            files = next(line for line in script.splitlines() if line.startswith(directive + "="))
+            assets[directive] = [f"windows/{name}" for name in files.split("=")[1].split(",")]
+        self.assertEqual(set(sum(assets.values(), [])), set(pack.WIZARD_ART))
+        for paths, sizes in zip(assets.values(), (((164, 314), (328, 628)), ((55, 55), (110, 110)))):
+            for path, (width, height) in zip(paths, sizes):
+                self.assertIn(path, pack.PROJECT_FILES)
+                header = (pack.ROOT / path).read_bytes()[:26]
+                self.assertEqual(header[:8], b"\x89PNG\r\n\x1a\n")
+                self.assertEqual(int.from_bytes(header[16:20], "big"), width)
+                self.assertEqual(int.from_bytes(header[20:24], "big"), height)
+                self.assertEqual(header[25], 6)  # RGBA
+
     def test_el_guion_instala_en_archivos_de_programa_y_abre_sin_administrador(self):
         script = (pack.ROOT / "windows/instalador.iss").read_text(encoding="utf-8-sig")
         self.assertIn("windows/instalador.iss", pack.PROJECT_FILES)
