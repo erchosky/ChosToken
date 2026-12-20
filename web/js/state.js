@@ -20,7 +20,8 @@ export function updateText(el, value) {
 }
 
 export function markButtons(key, value) {
-  document.querySelectorAll(`[data-${key}]`).forEach(b => b.setAttribute("aria-pressed", String(b.dataset[key] === String(value))));
+  const attr = `data-${key}`;
+  document.querySelectorAll(`[${attr}]`).forEach(b => b.setAttribute("aria-pressed", String(b.getAttribute(attr) === String(value))));
 }
 
 // Estado global de la interfaz (compartido entre módulos).
@@ -174,6 +175,9 @@ export function rank(p) {
   const pause = p.status === "paused" ? 0.3 : 0;
   if (n.startsWith("claude") && !n.includes("antigravity")) return 0.5 + pause;
   if (n.startsWith("codex")) return 1.5 + pause;
+  if (n.startsWith("antigravity")) return 2.5 + pause;
+  if (n.startsWith("gemini cli")) return 4.5 + pause;
+  if (n.startsWith("gemini")) return 3.5 + pause;
   return ORDER.length;
 }
 
@@ -223,15 +227,15 @@ export function hydrateIcons(root = document) {
   root.querySelectorAll("[data-icon]").forEach(el => { el.outerHTML = icon(el.dataset.icon); });
 }
 
-export const brandIcon = name => icon(name === "Antigravity" ? "antigravity" : keyOf(name), "brand");
+export const brandIcon = name => icon((name || "").toLowerCase().startsWith("antigravity") ? "antigravity" : keyOf(name), "brand");
 export const dot = color => `<i class="dot" style="background:${color}"></i>`;
 
 export function keyOf(name) {
   const n = (name || "").toLowerCase();
-  if (n === "antigravity" || n === "gemini") return "gemini";
+  if (n.startsWith("antigravity") || n === "gemini") return "gemini";
   if (n.includes("claude") || n.includes("anthropic")) return "claude";
   if (n.includes("codex") || n.includes("openai") || n.includes("gpt")) return "codex";
-  if (n.includes("gemini") || n.includes("google")) return "gemini";
+  if (n.includes("gemini") || n.includes("google") || n.includes("antigravity")) return "gemini";
   return "";
 }
 
@@ -262,7 +266,7 @@ export function toolColor(tool) {
     const names = (state.data?.codexAccounts || []).map(a => "Codex · " + a.name);
     return [colors.codex, "#a2edd8", "#4aaf90"][Math.min(Math.max(0, names.indexOf(tool)), 2)];
   }
-  if (tool === "Antigravity") return colors.gemini;
+  if (tool.startsWith("Antigravity")) return colors.gemini;
   if (tool.startsWith("Gemini CLI")) return isLightTheme() ? "#3b82f6" : "#8fbcff";
   return "#a4a8bd";
 }
