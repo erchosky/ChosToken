@@ -500,9 +500,36 @@ sealed class ChosToken : Form
             && (File.Exists(UpdateSetup) || File.Exists(Path.Combine(UpdateFolder, "ChosToken", "ChosToken.exe")));
     }
 
+    // El motor comprobó el SHA-256 al descargar, pero la carpeta de datos la puede escribir cualquier programa
+    // del usuario: justo antes de abrirlo con permisos de administrador se vuelve a comparar con listo.json.
+    bool UpdateSetupIntact()
+    {
+        try {
+            var ready = new FileInfo(Path.Combine(UpdateFolder, "listo.json"));
+            if (!ready.Exists || ready.Length > 4096) return false;
+            var expected = Regex.Match(File.ReadAllText(ready.FullName, Encoding.UTF8),
+                "\"sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
+            if (!expected.Success) return false;
+            using (var stream = File.OpenRead(UpdateSetup))
+            using (var sha = SHA256.Create()) {
+                var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                return hash == expected.Groups[1].Value;
+            }
+        } catch (Exception ex) {
+            LogErrorLine("Error al comprobar el instalador: " + ex.GetType().Name);
+            return false;
+        }
+    }
+
     // Devuelve true si el instalador quedó en marcha y la app debe cerrarse.
     bool RunUpdateSetup()
     {
+        if (!UpdateSetupIntact()) {
+            try { Directory.Delete(UpdateFolder, true); } catch { }
+            MessageBox.Show(this, "El instalador descargado ha cambiado desde que se comprobó y se ha borrado. " +
+                "Busca la actualización otra vez desde el panel.", "ChosToken");
+            return false;
+        }
         var info = new ProcessStartInfo(UpdateSetup, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP-") {
             UseShellExecute = true, WorkingDirectory = UpdateFolder
         };
