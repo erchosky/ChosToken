@@ -44,6 +44,9 @@ def check_panel_perf(browser, base, token):
         page.evaluate("window.setPanelOpen(true)")
         page.wait_for_function("window.__rotations() === 1")
         page.locator('nav a[href="#resumen"]').click()
+        # El clic cambia el fragmento inmediatamente; la vista cambia en el evento
+        # hashchange. Esperar la navegación, no el contador que queremos comprobar.
+        page.locator('nav a[href="#resumen"][aria-current="page"]').wait_for(state="visible")
         assert page.evaluate("window.__rotations()") == 0
 
         # Años de histórico: no perder los extremos de familias ni de capas,
