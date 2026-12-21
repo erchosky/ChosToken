@@ -51,6 +51,7 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         pricing.load_prices()
     with utils._lock:
         utils.check_zone()
+        utils.begin_inventory_cycle()
         data_warnings = []
 
         def read_source(source, default, reader, *args):
@@ -87,6 +88,10 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         ):
             if any(cache.has_failures() for cache in caches) and not any(w["source"] == source for w in data_warnings):
                 data_warnings.append({"source": source, "message": "Algunos archivos no se pudieron leer. Se conserva la última lectura disponible."})
+        for label in sorted(utils.incomplete_inventories()):
+            if not any(w["source"] == label for w in data_warnings):
+                data_warnings.append({"source": label, "message":
+                    "Lectura incompleta. Se conserva lo ya conocido del directorio no disponible."})
         if antigravity_sum.get("unknownDateTokens"):
             data_warnings.append({"source": "Antigravity", "message": "El consumo sin fecha se conserva en el histórico, fuera de Hoy y 30 días."})
         if antigravity_sum.get("excludedOtherFamilies"):
@@ -660,7 +665,7 @@ class Handler(BaseHTTPRequestHandler):
                 if action not in ("ensure", "rotate"):
                     raise ValueError
                 try:
-                    link = self.server.overlay_link.issue(rotate=action == "rotate")
+                    link = self.server.overlay_link.issue(rotate=action == "rotate", scope=obs.scope_from_payload(payload))
                 except OSError:
                     return self.error_message(503, "No se pudo guardar el enlace de OBS.")
                 if action == "rotate":
@@ -725,14 +730,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
-    def _wait_overlay(self, previous, capability):
+    def _wait_overlay(self, previous, capability, scope):
         """Espera la publicación de la app; no consulta fuentes ni hace E/S de red bajo el bloqueo."""
         deadline = time.monotonic() + _OVERLAY_WAIT
         waiting = False
         try:
             with _overlay_changed:
                 while True:
-                    if not self.server.overlay_link.accepts(capability):
+                    if not self.server.overlay_link.accepts(capability, scope):
                         return 403, None
                     if _stopping.is_set():
                         return 503, None
@@ -783,18 +788,20 @@ class Handler(BaseHTTPRequestHandler):
             capability = self.headers.get("X-ChosToken-Overlay", "")
             try:
                 # Si el identificador es de otra sesión, se devuelve el estado actual al instante.
-                previous = urllib.parse.parse_qs(target.query, max_num_fields=4).get("after", [""])[0]
+                fields = urllib.parse.parse_qs(target.query, max_num_fields=4, keep_blank_values=True)
+                scope = obs.scope_from_query(fields)
+                previous = fields.get("after", [""])[0]
             except ValueError:
                 return self.error_message(400, "Solicitud no permitida.")
-            status, view = self._wait_overlay(previous, capability)
-            if status == 403 or not self.server.overlay_link.accepts(capability):
+            status, view = self._wait_overlay(previous, capability, scope)
+            if status == 403 or not self.server.overlay_link.accepts(capability, scope):
                 return self.error_message(403, denied)
             if status == 503:
                 return self.error_message(503, "ChosToken se está cerrando.")
             if status == 429:
                 return self.error_message(429, "Hay demasiadas fuentes de navegador en espera.")
             LAST_SEEN[0] = time.monotonic()
-            body = json.dumps(view, separators=(",", ":"), allow_nan=False).encode() if status == 200 else b""
+            body = snapshots.encode(obs.filter_scope(view, scope)) if status == 200 else b""
             return self.send(status, body, "application/json")
         if not self.allowed(route.startswith("/api/")):
             return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
@@ -817,7 +824,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, b"No encontrado", "text/plain")
         if route == "/overlay-obs":
             try:
-                body = (utils.HERE / "web/obs/index.html").read_bytes()
+                source = urllib.parse.parse_qs(target.query).get("vista") == ["obs"]
+                body = (utils.HERE / "web/obs" / ("source.html" if source else "index.html")).read_bytes()
             except OSError:
                 return self.send(404, b"No encontrado", "text/plain")
             return self.send(200, body, "text/html; charset=utf-8", allow_same_origin_frame=True)
