@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 # Única fuente de la versión del proyecto: `chostoken/utils.py` y `distribuir.py` la leen desde aquí.
-VERSION = "1.5.5"
+VERSION = "1.6"
 
 from chostoken import MODULES, server, utils  # noqa: E402
 
