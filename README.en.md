@@ -2,55 +2,60 @@
 
 # ChosToken
 
-**Track all your AI usage, quotas, and token spend in one local place.**
+**See all your AI usage in one local dashboard.**
 
-ChosToken was built out of a simple daily need: using multiple AI coding tools across projects and wanting a single place to see remaining quotas, token consumption, reset windows, and which projects use the most tokens—plus a realistic estimate of what that usage would cost at raw API rates.
+I built ChosToken because I use Codex, Claude, and Gemini for my projects and kept checking each tool to see how much quota I had left. Now I can open one dashboard to check what's left, when it resets, and which projects have used the most tokens. I can also see what that usage would have cost at API rates.
 
-[**Download the latest ChosToken 1.5 release for macOS and Windows**](../../releases/latest)
-
-The current source tree includes local improvements that are not yet in that published download. The notes below describe this revision.
+[**Download ChosToken for macOS and Windows**](../../releases/latest)
 
 ## Screenshots
 
-**Overview and live usage limits**
+**Quota and usage overview**
 
-![Overview dashboard showing live usage limits across AI tools](assets/screenshots/resumen.webp)
+![ChosToken overview showing account quotas and the usage chart](assets/screenshots/resumen.webp)
 
-**Token breakdown by model and tool**
+**My profile and usage by model**
 
-![Breakdown of token usage and estimated API value by model and tool](assets/screenshots/consumo.webp)
+![My profile showing tokens by model and the estimated environmental footprint](assets/screenshots/consumo.webp)
 
-*Real screenshots with account names anonymized. Monetary values represent estimated API value, not subscription charges.*
+**Preferences**
 
-## What you can do with ChosToken
+![ChosToken preferences for theme, language, quota alerts, and account names](assets/screenshots/preferencias.webp)
 
-- **Monitor live quotas:** check remaining quota percentages, estimated burn rate, and reset times for each tool and window.
-- **Proactive quota alerts:** get native macOS and Windows notifications when a quota drops below your chosen threshold or recovers after a reset.
-- **Built-in Preferences:** switch between **Light**, **Dark**, or **System** theme, choose **English**, **Español**, or automatic language detection, configure notification thresholds, and rename accounts right from the dashboard—no manual JSON editing required.
-- **Track token usage:** inspect consumption over the last 7, 30, or 90 days (or your full history) across tools, models, and projects.
-- **Estimate API value:** see what your tokens would cost at API pricing in either EUR (`€`) or USD (`$`).
-- **Manage multiple accounts:** keep multiple Codex, Claude Code, and Gemini CLI accounts side by side with custom display names while never exposing email addresses.
-- **Compare projects:** spot which repositories consume the most tokens and represent the highest API value.
-- **Shareable usage profile:** view your streaks, longest active session, tool/MCP activity, model efficiency, and environmental footprint—filterable by tool, account, and period—and export your profile card as a PNG image.
-- **Estimate electricity and water footprint:** view orientative energy (Wh / kWh) and water (mL / L) estimates, distinguishing direct data-center cooling from total water use.
+*Captured on my Mac with sample data.*
 
-API values are estimates, not extra charges on your subscription. Whenever pricing data is missing for a model, totals are clearly marked as partial or unpriced.
+<details>
+<summary>See an exported profile card</summary>
+
+<img src="assets/screenshots/perfil-exportado.webp" alt="Profile card exported from ChosToken on Mac" width="460">
+
+</details>
+
+## What you can do
+
+- **Overview.** Check how much quota is left and when each window resets. Once it has enough readings, ChosToken estimates when you could run out or how much you'll have left at reset. You can hide cards you don't need.
+- **Usage and projects.** View tokens for the last 7, 30, or 90 days or all time. In **Projects**, search and sort your most-used folders over the last 30 days by tokens or API value.
+- **My profile.** Filter by tool, account, and period. See streaks, active sessions, your most-used tools and MCP servers, compactions, cache usage, and models, depending on what each tool records. Enter your monthly plan cost to compare it with the estimated API value. You can also export your card as a PNG.
+- **Accounts.** Link multiple Codex, Claude Code, or Gemini CLI sessions and use names like “Work” and “Personal.” You can open a linked profile from within the dashboard.
+- **Preferences.** Choose English or Spanish and a light, dark, or system theme. On Mac and Windows, you can get native alerts when quota is low or recovers after a reset.
+
+The EUR and USD figures estimate API value. If pricing is missing, the dashboard marks the total as partial. Electricity and water figures are also estimates, with separate figures for direct cooling and total water use.
 
 ## Supported tools
 
-| Tool | What you can track |
+| Tool | What ChosToken tracks |
 | --- | --- |
 | Codex | Quotas, tokens, models, projects, and multiple accounts. |
 | Claude Code | Quotas, tokens, models, projects, and multiple accounts. |
-| Gemini CLI | Quotas, usage, and profiles across multiple accounts. |
-| Antigravity | Local usage data, Google models, and identifiable creations on your machine. |
-| Gemini for macOS | Identifiable creations such as downloaded images, videos, and music. |
+| Gemini CLI | Quotas, tokens, models, and multiple account profiles. |
+| Antigravity | Quotas when available and local usage from Google models. |
+| Gemini for macOS | Creations identifiable in local logs, including downloaded images, videos, and music. |
 
-Antigravity and the Gemini macOS app are detected automatically whenever compatible local logs exist. Available metrics depend on what each tool records locally.
+ChosToken detects Antigravity and the Gemini Mac app automatically when compatible local records are available.
 
 ## Download and installation
 
-Download [the latest release](../../releases/latest): `ChosToken-<version>-Windows-Setup.exe` for Windows, `ChosToken-<version>-macOS.zip` for macOS, or the full bundle ZIP containing both apps and the source code. The desktop apps check for updates automatically and can update themselves in place. Python is bundled inside the desktop packages—no separate installation needed.
+The latest published version is **1.5**. In [Releases](../../releases/latest), you’ll find a Windows installer, a macOS ZIP, and a full ZIP with both and the editable code. The desktop apps include Python. When an update is available, ChosToken lets you choose when to download it and select **Restart and install**.
 
 ### macOS
 
@@ -96,11 +101,11 @@ ChosToken runs strictly locally on `127.0.0.1`. It reads the usage logs already 
 
 Provider quota percentages may include usage from other devices, while token, project, and profile stats come exclusively from local logs on this machine.
 
-Authentication is handled by the official tools. ChosToken never stores provider credentials in its own state, never sends telemetry, and never displays or writes email addresses to disk or the UI.
+Sign in through the official tools. If a Claude Code or Codex session has expired and its CLI is closed, ChosToken can renew it in the same place the CLI stores it. The dashboard can show the last available reading while the CLI handles renewal. Full email addresses stay out of the dashboard and its data files.
 
 ## About & contributing
 
-ChosToken started from a practical daily need while working across multiple AI tools, and continues to grow around the same principles: local-first, privacy-strict, lightweight, and zero external runtime dependencies.
+The engine lives in `chostoken/` and the dashboard in `web/`, with plain HTML, CSS, and JavaScript. Python 3.9 or newer is all you need to run the project. Run the offline suite with `python3 -B probar_offline.py`.
 
 Found a bug, have an idea, or want to contribute? Open an issue in [Issues](../../issues) or read the contributor guide in [CONTRIBUTING.md](CONTRIBUTING.md).
 

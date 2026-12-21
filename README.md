@@ -2,57 +2,60 @@
 
 # ChosToken
 
-**Controla el consumo de tus IA desde un mismo sitio.**
+**Toda la caña que les das a tus IA, en un solo panel.**
 
-Creé ChosToken porque utilizo varias herramientas de inteligencia artificial para desarrollar mis proyectos y quería saber cuánto estaba consumiendo sin tener que entrar en cada una por separado.
+Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mirando cada herramienta por separado para ver cuánto me quedaba. Ahora abro el panel y veo de un vistazo qué cuota me queda, cuándo se reinicia y en qué proyectos se me han ido más tokens. También puedo ver cuánto habría costado ese uso si lo hubiera pagado a precio de API.
 
-La idea es sencilla: abrir una aplicación y ver cuánto uso me queda, cuántos tokens he gastado, cuándo se reinician los límites y en qué proyectos estoy consumiendo más. También quería hacerme una idea de cuánto dinero equivaldría todo ese consumo si utilizara las API.
+[**Descargar ChosToken para Mac y Windows**](../../releases/latest)
 
-[**Descargar la versión publicada ChosToken 1.5 para Mac y Windows**](../../releases/latest)
+## Así se ve ahora
 
-El código actual incluye mejoras locales que aún no forman parte de esa descarga. Las notas siguientes describen el código de esta revisión.
+**Resumen de cuotas y consumo**
 
-## Así se ve ChosToken
+![Resumen de ChosToken con las cuotas por cuenta y el gráfico de consumo](assets/screenshots/resumen.webp)
 
-**Resumen y límites de uso**
+**Mi perfil y consumo por modelo**
 
-![Panel de resumen con límites de uso de las distintas IA](assets/screenshots/resumen.webp)
+![Vista de modelos de Mi perfil con el desglose de tokens y la huella estimada](assets/screenshots/consumo.webp)
 
-**Consumo por modelos y herramientas**
+**Preferencias**
 
-![Desglose de tokens y valor estimado de API por modelos y herramientas](assets/screenshots/consumo.webp)
+![Preferencias de ChosToken con el tema, el idioma, los avisos y los nombres de cuentas](assets/screenshots/preferencias.webp)
 
-*Capturas reales con los nombres de las cuentas anonimizados. Los importes representan el valor estimado de API, no cargos de suscripción.*
+*Capturas hechas en mi Mac con datos de ejemplo.*
 
-## ¿Qué puedes hacer con ChosToken?
+<details>
+<summary>Ver una tarjeta de perfil exportada</summary>
 
-- **Consultar tus límites:** ver el porcentaje de uso que te queda, el ritmo de consumo estimado y cuándo se reinicia cada ventana, según los datos que proporciona cada herramienta.
-- **Recibir avisos proactivos:** notificaciones nativas en macOS y Windows cuando una cuota baja del umbral configurado o cuando una ventana vuelve a reiniciarse.
-- **Personalizar tus preferencias:** elegir tema **Claro**, **Oscuro** o del **Sistema**, cambiar entre **Español**, **English** o idioma automático, configurar los avisos y renombrar tus cuentas directamente desde el panel.
-- **Controlar tus tokens:** consultar el consumo de los últimos 7, 30 o 90 días (o todo el historial) y ver cómo se reparte entre herramientas, modelos y proyectos.
-- **Calcular el valor de tu consumo:** saber cuánto costarían los tokens utilizados a precio de API, tanto en euros como en dólares.
-- **Gestionar varias cuentas:** tener tus cuentas de Codex, Claude Code y Gemini CLI en un mismo panel, con nombres personalizados sin exponer nunca direcciones de correo.
-- **Comparar proyectos:** descubrir cuáles consumen más tokens y cuáles tendrían un mayor coste de API.
-- **Presumir de perfil:** una tarjeta con tus tokens, rachas, sesión más larga, modelos y huella, filtrable por herramienta, cuenta y periodo, que puedes exportar como imagen PNG.
-- **Estimar electricidad y agua:** consultar estimaciones orientativas, no mediciones, y distinguir refrigeración directa de consumo total de agua.
+<img src="assets/screenshots/perfil-exportado.webp" alt="Tarjeta de Mi perfil exportada desde ChosToken en Mac" width="460">
 
-El valor en dinero es una estimación, no un cargo adicional ni lo que estás pagando realmente por tu suscripción. Si faltan tarifas, las cifras se marcan como parciales o sin precio conocido.
+</details>
+
+## Qué puedes ver y hacer
+
+- **Resumen.** Mira el porcentaje que te queda y cuándo se reinicia cada ventana. Con suficientes lecturas, el panel te da una idea de cuándo se agotará la cuota o cuánto te quedará al reinicio. Puedes ocultar las tarjetas que no quieras ver.
+- **Consumo y proyectos.** Revisa los tokens de 7, 30 o 90 días o de todo el historial. En **Proyectos** puedes buscar y ordenar las carpetas con más uso en los últimos 30 días por tokens o valor de API.
+- **Mi perfil.** Filtra por herramienta, cuenta y periodo. Puedes ver tus rachas, sesiones activas, herramientas y servidores MCP más usados, compactaciones, caché y modelos, según lo que registre cada herramienta. Si metes lo que pagas al mes, puedes compararlo con el valor estimado de API. También puedes exportar tu tarjeta en PNG.
+- **Cuentas.** Vincula varias sesiones de Codex, Claude Code o Gemini CLI y ponles nombres como «Trabajo» o «Personal» desde el panel. Puedes volver a abrir un perfil desde ahí.
+- **Preferencias.** Ponlo en español o inglés y elige tema claro, oscuro o del sistema. En Mac y Windows puedes activar avisos cuando te queda poca cuota y al recuperarla tras el reinicio.
+
+Los euros y dólares son una estimación a precio de API. Si faltan tarifas, el panel marca el total como parcial. La electricidad y el agua también son estimaciones, con opción de ver solo refrigeración directa o el agua total.
 
 ## Herramientas compatibles
 
-| Herramienta | Qué puedes consultar |
+| Herramienta | Qué recoge ChosToken |
 | --- | --- |
 | Codex | Cuotas, tokens, modelos, proyectos y varias cuentas. |
 | Claude Code | Cuotas, tokens, modelos, proyectos y varias cuentas. |
-| Gemini CLI | Cuotas, consumo y perfiles de distintas cuentas. |
-| Antigravity | Datos de uso, modelos y creaciones que se puedan identificar en el equipo. |
-| Gemini para macOS | Creaciones identificables, como imágenes descargadas, vídeos y música. |
+| Gemini CLI | Cuotas, tokens, modelos y perfiles de varias cuentas. |
+| Antigravity | Cuotas cuando la herramienta las facilita y consumo local de los modelos de Google. |
+| Gemini para macOS | Creaciones identificables en los registros del Mac, como imágenes descargadas, vídeos y música. |
 
-Antigravity y la aplicación de Gemini para Mac se detectan automáticamente cuando hay registros compatibles en el equipo. Los datos disponibles dependen de cada herramienta y de sus registros.
+Antigravity y Gemini para Mac se detectan automáticamente si hay datos compatibles en el equipo.
 
 ## Descarga e instalación
 
-Descarga [la última versión](../../releases/latest): `ChosToken-<versión>-Windows-Setup.exe` en Windows, `ChosToken-<versión>-macOS.zip` en Mac o el ZIP completo, que trae ambas y el código. La app avisa sola cuando hay una versión nueva y se actualiza desde el propio panel. Las versiones de escritorio ya incluyen Python, por lo que no necesitas instalarlo por separado.
+La última versión publicada es la **1.5**. En [Descargas](../../releases/latest) tienes el instalador de Windows, el ZIP de Mac y el ZIP completo con ambas y el código editable. Las apps de escritorio ya traen Python. Cuando sale una versión nueva, ChosToken te avisa y tú decides cuándo descargarla y pulsar **Reiniciar e instalar**.
 
 ### macOS
 
@@ -65,7 +68,7 @@ Compatible con Mac Intel y Apple Silicon a partir de macOS 12. La aplicación ti
 ### Windows
 
 1. Descarga y abre `ChosToken-<versión>-Windows-Setup.exe`.
-2. Sigue el asistente: se instala en Archivos de programa (puedes elegir otra carpeta) y crea el acceso en el menú Inicio y en el escritorio.
+2. Sigue el asistente: se instala en Archivos de programa (puedes elegir otra carpeta) y crea el acceso en el menú Inicio y, si lo marcas, en el escritorio.
 3. Abre ChosToken desde el acceso. El icono del área de notificación vuelve a abrir el panel.
 
 Compatible con Windows 10 y 11 de 64 bits. Requiere .NET Framework 4.8 y, para el panel integrado, Microsoft Edge WebView2 Runtime; el instalador comprueba ambos. Se desinstala desde «Agregar o quitar programas».
@@ -98,12 +101,12 @@ ChosToken funciona en local. Lee los registros de uso que ya existen en tu orden
 
 Los límites de uso pueden incluir lo que hayas consumido desde otros dispositivos, pero las estadísticas de tokens y proyectos se basan en los registros de este equipo.
 
-Los inicios de sesión se gestionan desde las herramientas oficiales. ChosToken no guarda las credenciales de los proveedores ni muestra ni almacena direcciones de correo electrónico.
+Entras con la herramienta oficial. Si caduca una sesión de Claude Code o Codex y su CLI está cerrada, ChosToken puede renovarla en el mismo sitio donde la guarda la CLI. Mientras la CLI se encarga, el panel puede mostrar la última lectura disponible. Los correos completos quedan fuera del panel y de sus archivos de datos.
 
 ## Sobre el proyecto y cómo contribuir
 
-ChosToken nació de una necesidad real al trabajar cada día con distintas IA y sigue creciendo con el mismo objetivo: ser ligero, privado, local y sin dependencias externas.
+Por dentro, el motor está en `chostoken/` y el panel en `web/`, con HTML, CSS y JavaScript a pelo. Para ejecutar el proyecto basta Python 3.9 o posterior. Las pruebas offline se lanzan con `python3 -B probar_offline.py`.
 
-Si encuentras algún fallo, tienes una idea para mejorarlo o quieres aportar código, puedes abrir un aviso en [Issues](../../issues) o consultar la guía de contribución en [CONTRIBUTING.md](CONTRIBUTING.md).
+Si ves algo raro o se te ocurre alguna mejora, cuéntamelo en [Issues](../../issues). Si quieres meter mano al código, tienes la guía en [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Para consultar los requisitos, la configuración de cuentas y los pasos de compilación con más detalle, tienes toda la información en el [LEEME](LEEME.md).
