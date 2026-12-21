@@ -158,7 +158,7 @@ PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
     "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py",
     "test_qa_harness.py", "test_motor_incremental.py", "tests/perf_motor.py", "tests/e2e/run_e2e.py", "tests/e2e/obs_fixture.py",
-    "tests/e2e/obs_perf.cjs", "probar_offline.py",
+    "tests/e2e/obs_perf.cjs", "tests/e2e/obs_dom.cjs", "probar_offline.py",
 ) + _OPTIONAL_PROJECT_FILES
 
 
