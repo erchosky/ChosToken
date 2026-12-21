@@ -122,11 +122,7 @@ def read_antigravity_rows(connection, path):
     if prior and inode and prior[0] == inode and last is not None and prior[1] is not None and last > prior[1]:
         start = prior[1] - 8
         media = [row for row in prior[2] if row[0] <= start]
-    info = os.stat(path)
-    # La fecha de creación no cambia al seguir la conversación otro día; la de modificación sí.
-    created = getattr(info, "st_birthtime", None) or info.st_mtime
-    fallback = dt.datetime.fromtimestamp(created, dt.timezone.utc)
-    fallback_day = utils.local_day(fallback)
+    # La fecha del archivo no es evidencia del momento de consumo.
     steps = {}
 
     def step_moment(index):
@@ -156,8 +152,8 @@ def read_antigravity_rows(connection, path):
                 stamp = re.search(rb"Created At: (\d{4}-\d\d-\d\dT[\d:]+(?:[+-]\d\d:\d\d|Z)?)", payload)
                 moment = (utils.parse_time(stamp.group(1).decode()) if stamp else None) or step_moment(idx)
                 found = re.search(rb"(gemini-[\d.]+(?:-[a-z]+)*-(?:image|video)(?:-preview)?|veo-[\d.]+(?:-[a-z]+)*|imagen-[\d.]+(?:-[a-z]+)*)", payload)
-                # Sin «Created At» se usa la hora del paso y, si tampoco la hay, la creación del archivo.
-                media.append((idx, utils.local_day(moment) if moment else fallback_day, kind,
+                # Sin «Created At» se usa la hora del paso y, si tampoco la hay, no se imputa a ningún día.
+                media.append((idx, utils.local_day(moment) if moment else None, kind,
                               found.group(1).decode() if found else ""))
     meta = b"".join(row[0] or b"" for row in connection.execute("select data from trajectory_metadata_blob"))
     # Carpeta de trabajo de la conversación: el primer file:// que guarda Antigravity.
@@ -187,11 +183,11 @@ def read_antigravity_rows(connection, path):
                             tokens, utils.private_text(workspace), breakdown])
         except (ValueError, TypeError, IndexError):
             continue
-    known = next((r[0] for r in records if r[0]), None) or fallback
+    known = next((r[0] for r in records if r[0]), None)
     for record in records:
         known = record[0] = record[0] or known
-        record.append(int(record[0].timestamp()))  # 8.º campo: instante, para el perfil
-        record[0] = utils.local_day(record[0])
+        record.append(int(record[0].timestamp()) if record[0] else None)  # 8.º campo: instante, para el perfil
+        record[0] = utils.local_day(record[0]) if record[0] else None
     records = [tuple(r) for r in records]
     utils.keep_recent(utils._ag_steps, path, (inode, last, media), 256)
     media = [(day, kind, model) for _, day, kind, model in media]
