@@ -100,7 +100,7 @@ class IngestionRegression(unittest.TestCase):
             {"id": "ok", "model": "gemini", "timestamp": "2026-01-03T11:00:00Z", "tokens": {"input": 5}},
             {"id": "bad", "timestamp": "2026-01-03T11:00:00Z", "tokens": {"input": {"valor": 8}}},
         ]}), encoding="utf-8")
-        cache = app.FileCache(app.parse_gemini_file)
+        cache = app.FileCache(app.parse_gemini_session)
         with patch.multiple(app, gemini_files=cache, _gemini_memo=app.LastResult()), \
                 patch.object(app, "gemini_profiles", return_value=[(root, "Gemini CLI")]):
             first = app.gemini_cli_records()
@@ -127,8 +127,7 @@ class IngestionRegression(unittest.TestCase):
         self.assertTrue(all(stamp == app.file_stamp(marker) for _, _, _, stamp in files))
         with patch.object(app, "gemini_profiles", return_value=[(root, "Gemini CLI")]), \
                 patch.multiple(app, _gemini_memo=app.LastResult(), _activity={},
-                               gemini_files=app.FileCache(app.parse_gemini_file),
-                               gemini_activity_files=app.FileCache(app.parse_gemini_activity)):
+                               gemini_files=app.FileCache(app.parse_gemini_session)):
             self.assertEqual(app.gemini_cli_records(), [])
             new = chats / "session-nueva.jsonl"
             new.write_text(json.dumps({"type": "gemini", "id": "nueva", "timestamp": "2026-01-03T11:00:00Z",
