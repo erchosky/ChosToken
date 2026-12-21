@@ -37,8 +37,9 @@ Este archivo es para quien programa.
    también está en inglés: cada texto visible es una clave con su versión `es` y `en` en `web/js/i18n.js`
    (`test_i18n.py` exige las dos).
 5. **Un fallo no tumba el panel.** Cada fuente va envuelta en `safe()` dentro de `collect()`.
-6. Si cambias lo que devuelve un lector (`parse_*`), **sube `CACHE_VERSION`**. Si no, se usará
-   la caché vieja de `.cache/parsed.pickle`.
+6. Si cambias lo que devuelve un lector (`parse_*`), **sube su `version=` en `FileCache(...)`**: solo se
+   vuelven a leer los archivos de ese lector. `CACHE_VERSION` invalida toda la caché de `.cache/parsed.pickle`
+   y queda para cambios del contenedor o de las firmas.
 
 ## Cómo probar
 

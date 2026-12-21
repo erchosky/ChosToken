@@ -19,11 +19,16 @@ def _utils():
     return utils
 
 
+_recent_lock = threading.Lock()
+
+
 def keep_recent(store, key, value, limit=64):
-    store[key] = value
-    store.move_to_end(key)
-    while len(store) > limit:
-        store.popitem(last=False)
+    # Varias fuentes se leen a la vez en hilos distintos y comparten estos registros.
+    with _recent_lock:
+        store[key] = value
+        store.move_to_end(key)
+        while len(store) > limit:
+            store.popitem(last=False)
 
 
 def is_reference(info):

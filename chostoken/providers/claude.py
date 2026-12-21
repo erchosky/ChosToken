@@ -84,8 +84,9 @@ def tool_use_block(raw: bytes) -> bool:
     """¿Puede la línea traer un bloque tool_use? Claude Code escribe una línea por bloque y todas
     repiten `"stop_reason":"tool_use"`: si esa es la única aparición, no hay herramienta que leer
     (cerca de un tercio de las líneas de asistente). Cualquier otra forma se descodifica."""
-    found = raw.count(b'"tool_use"')
-    return bool(found) and found > raw.count(_STOP_TOOL_USE)
+    if b'"tool_use"' not in raw:  # la mayoría de líneas: una búsqueda que se detiene antes que contar
+        return False
+    return raw.count(b'"tool_use"') > raw.count(_STOP_TOOL_USE)
 
 
 def _ingest_claude_usage(row: dict, message: dict | None, moment, epoch: int, path: str, seen: dict) -> bool:
@@ -174,10 +175,8 @@ def parse_claude_session(path: str):
                 seen, session, agent, events = {}, "", "", {}
             for raw in handle:
                 has_usage = b'"usage"' in raw
-                is_tool_use = tool_use_block(raw)
-                has_compact = b"compact_boundary" in raw
-                has_limit = b'"rate_limit"' in raw
-                has_act = (is_tool_use or has_compact or has_limit
+                # Cortocircuito: en cuanto una marca encaja ya no se recorre la línea buscando las demás.
+                has_act = (tool_use_block(raw) or b"compact_boundary" in raw or b'"rate_limit"' in raw
                            or (b'"user"' in raw and b'"tool_result"' not in raw))
                 if not has_usage and not has_act:
                     continue

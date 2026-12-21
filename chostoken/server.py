@@ -125,6 +125,13 @@ def _single_account_streams(providers) -> dict:
     return out
 
 
+def _source_in_worker(source, reader, *args):
+    """Lee una fuente en un hilo del grupo con su propio ciclo de inventario (es local a cada hilo)."""
+    utils.begin_inventory_cycle()
+    value = utils.safe(source, _FAILED_INGESTION, reader, *args)
+    return value, utils.incomplete_inventories(), set(getattr(utils._inventory_thread, "unavailable", ()))
+
+
 class _DeadlineResult:
     """Futuro con el mismo plazo que el resto de límites; si no llega a tiempo, queda pendiente."""
 
@@ -146,7 +153,16 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
         data_warnings = []
 
         def read_source(source, default, reader, *args):
-            value = utils.safe(source, _FAILED_INGESTION, reader, *args)
+            return accept_source(source, default, utils.safe(source, _FAILED_INGESTION, reader, *args))
+
+        def take_source(source, default, job):
+            # La fuente se leyó en otro hilo: su inventario parcial se suma al de esta lectura.
+            value, partial, unavailable = job.result()
+            utils._inventory_thread.partial.update(partial)
+            utils._inventory_thread.unavailable.update(unavailable)
+            return accept_source(source, default, value)
+
+        def accept_source(source, default, value):
             if value is _FAILED_INGESTION:
                 data_warnings.append({"source": source, "message": "Lectura incompleta. Se conservan los datos disponibles."})
                 return _last_ingestion.get(source, default)
@@ -158,18 +174,18 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             limits_wait = getattr(_scrub_in_refresh, "limits_wait", None)
         deadline = time.monotonic() + limits_wait if limits_wait else None
         late: list = []
-        pool = ThreadPoolExecutor(max_workers=4)
+        pool = ThreadPoolExecutor(max_workers=7)
         try:
+            # Antigravity (SQLite, que suelta el GIL), Gemini CLI y la app de Gemini se leen a la vez que Codex
+            # y Claude. En una lectura en frío (primer arranque o versión nueva) se solapan en vez de sumarse.
+            gemini_app_job = pool.submit(_source_in_worker, "Gemini", gemini.gemini_app_data)
+            antigravity_source_job = pool.submit(_source_in_worker, "Antigravity", antigravity.antigravity_data)
+            gemini_cli_job = pool.submit(_source_in_worker, "Gemini CLI", gemini.gemini_cli_records)
             claude_job = pool.submit(utils.safe, "límites de Claude", [], claude.claude_limits, profiles, force) \
                 if profiles else None
             agy_job = pool.submit(utils.safe, "límites de Antigravity", [], antigravity.antigravity_limits, force)
             gemini_job = pool.submit(utils.safe, "límites de Gemini CLI", [], gemini.gemini_cli_limits, force)
             codex_live_job = pool.submit(utils.safe, "límites de Codex en vivo", {}, codex.codex_live_limits, force)
-            gemini_app_tiles, gemini_app = read_source("Gemini", ([], None), gemini.gemini_app_data)
-            antigravity_records, antigravity_sum = read_source(
-                "Antigravity", ([], {"models": [], "months": [], "total": 0, "cost": 0, "media": {}}),
-                antigravity.antigravity_data)
-            gemini_records = read_source("Gemini CLI", [], gemini.gemini_cli_records)
             # codex_data() pide el resultado en vivo después de leer los registros: con plazo, la consulta
             # lenta no retiene la primera publicación (antes esperaba sin límite a chatgpt.com).
             codex_live = _DeadlineResult(codex_live_job, {}, deadline, late)
@@ -178,6 +194,11 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             claude_sessions = utils.safe("sesiones de Claude Code", None, claude.claude_inventory, profiles)
             if claude_sessions:
                 utils.safe("sesiones de Claude Code", None, claude.warm_claude_files, claude_sessions)
+            gemini_app_tiles, gemini_app = take_source("Gemini", ([], None), gemini_app_job)
+            antigravity_records, antigravity_sum = take_source(
+                "Antigravity", ([], {"models": [], "months": [], "total": 0, "cost": 0, "media": {}}),
+                antigravity_source_job)
+            gemini_records = take_source("Gemini CLI", [], gemini_cli_job)
             claude_tiles = _limit_result(claude_job, [], deadline, late)
             agy_tiles = _limit_result(agy_job, [], deadline, late)
             gemini_tiles = _limit_result(gemini_job, [], deadline, late)

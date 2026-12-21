@@ -378,7 +378,7 @@ def safe(label: str, default, function, *args):
 
 # ---------------------------------------------------------------- caché de archivos
 
-CACHE_VERSION = 21  # súbelo si cambia el formato del contenedor, de las firmas o de un lector parse_*
+CACHE_VERSION = 20  # súbelo si cambia el formato del contenedor o de las firmas (un lector: su FileCache version=)
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}

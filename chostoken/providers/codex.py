@@ -195,9 +195,10 @@ def parse_codex_activity(path: str):
     return result[1] if result is not None else None
 
 
-codex_session_files = utils.FileCache(parse_codex_session, version=1)
-codex_files = utils.FileCache(parse_codex_file, version=1)
-codex_activity_files = utils.FileCache(parse_codex_activity, version=1)
+# version=2: reinicios relativos («resets_in_seconds»). Solo se vuelve a leer Codex, no toda la caché.
+codex_session_files = utils.FileCache(parse_codex_session, version=2)
+codex_files = utils.FileCache(parse_codex_file, version=2)
+codex_activity_files = utils.FileCache(parse_codex_activity, version=2)
 
 
 def jwt_claims(token: str) -> dict:
