@@ -48,7 +48,12 @@ class Utilidades(unittest.TestCase):
             real.parent.mkdir()
             real.write_text("{}")
             link = Path(tmp) / "auth.json"
-            link.symlink_to(real)
+            try:
+                link.symlink_to(real)
+            except OSError as error:
+                if os.name == "nt" and getattr(error, "winerror", None) == 1314:
+                    self.skipTest("La cuenta de Windows no tiene permiso para crear enlaces simbolicos.")
+                raise
             utils.atomic_write(link, lambda f: f.write(b'{"nuevo":1}'))
             self.assertTrue(link.is_symlink())
             self.assertEqual(json.loads(real.read_text()), {"nuevo": 1})

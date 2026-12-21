@@ -96,3 +96,29 @@ la carpeta del proyecto.
 python3 -m py_compile ai_usage.py test_ai_usage.py
 python3 -m unittest -v
 ```
+
+
+## Medición repetible de la rama del overlay (1.5.1)
+
+Las cifras de la tabla anterior son **históricas, no una garantía de consumo de la aplicación actual**. El nuevo banco usa el servidor, proyección y HTML/JS reales, con una colección sintética reproducible (2048 filas históricas y una de hoy). No abre OBS ni la aplicación instalada: no se leen perfiles, cuentas ni historiales y se bloquean los proveedores externos. Cada escenario arranca un motor nuevo y separa arranque y muestra en reposo.
+
+Con Node 20+, Python 3.9+ y Playwright/Chromium **solo de pruebas**:
+
+```bash
+export CHOSTOKEN_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package")')"
+CHOSTOKEN_SAMPLE_MS=10000 node tests/e2e/obs_perf.cjs > medicion.json
+```
+
+En PowerShell:
+
+```powershell
+$env:CHOSTOKEN_PLAYWRIGHT_MODULE = (python -c "from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / 'driver/package')")
+$env:CHOSTOKEN_SAMPLE_MS = '10000'
+node tests/e2e/obs_perf.cjs > medicion.json
+```
+
+- Escenarios: servidor solo, solicitud compacta de la bandeja, panel visible, configurador cerrado tras haberlo abierto y 1/4/9 fuentes OBS de navegador. Nueve comprueba saturación, no presupone nueve esperas simultáneas. El plazo de pintura en la tabla de salida corresponde a la primera fuente.
+- Se publican en JSON CPU y pico de memoria residente **del proceso Python** (Windows/macOS/Linux), tiempo de tareas y de JS de las páginas Chromium (suma por página), consultas de consumo, peticiones locales del feed e intervalo publicación→pintado. No sumar CPU a los tiempos JS ni confundir el máximo residente del proceso con memoria atribuible al overlay. El dato de CPU puede quedar a cero en muestras cortas. El banco no mide GPU, energía, FPS de OBS ni memoria completa de los hosts nativos.
+- Para A/B ejecutar **el mismo controlador y fixture** fijando `CHOSTOKEN_TEST_ROOT` a cada checkout. Mismo ordenador, mismo Python/Chromium y periodo. Ejecutar al menos cinco rondas alternando A/B y comparar mediana y dispersión por escenario; usar sesiones largas aparte. `CHOSTOKEN_PYTHON` permite seleccionar el intérprete. `CHOSTOKEN_IDLE_CPU_MS` activa un presupuesto local opcional para la CPU de reposo en el periodo elegido; CI no promete ni fuerza cifras de una máquina particular.
+- `node tests/e2e/obs_perf.cjs --check` comprueba en un navegador el valor inicial, cambio aproximadamente un segundo después de publicar (no un sondeo fijo de 20 s), datos antiguos al fallar, recuperación tras perder transporte y revocación sin seguir mostrando cifras. La prueba cuenta las únicas colecciones permitidas; las peticiones del overlay no pueden generar más.
+- Para una afirmación sobre batería/consumo final se necesita además comparar las aplicaciones empaquetadas en un Windows y un Mac, con la misma carga y OBS real, midiendo el árbol de procesos y distinguiendo OBS sin fuente frente a OBS con fuente. Los resultados del navegador sintético no sustituyen esa prueba.

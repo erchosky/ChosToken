@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import re
+import queue
+import threading
 import shutil
 import subprocess
 import sys
@@ -253,27 +255,51 @@ def start_server(home: Path, data: Path):
         text=True,
         bufsize=1,
     )
-    url = None
-    deadline = time.monotonic() + 20.0
-    lines = []
-    assert proc.stdout is not None
-    while time.monotonic() < deadline:
-        line = proc.stdout.readline()
-        if not line:
-            if proc.poll() is not None:
-                break
-            time.sleep(0.05)
-            continue
-        lines.append(line.rstrip())
-        match = URL_RE.search(line)
-        if match:
-            url = match.group(0)
-            break
-    if not url:
-        stderr = proc.stderr.read() if proc.stderr else ""
-        proc.terminate()
-        raise RuntimeError(f"No se obtuvo URL local del servidor.\nstdout: {lines}\nstderr: {stderr}")
-    return proc, url
+    return proc, await_server_url(proc)
+
+
+def await_server_url(proc, timeout=20.0):
+    """Una linea incompleta, un stderr lleno o un hijo mudo nunca anulan el plazo."""
+    found = queue.Queue(maxsize=1)
+    def drain(pipe, announce=False):
+        try:
+            for line in pipe:
+                if announce:
+                    match = URL_RE.search(line)
+                    if match:
+                        found.put_nowait(match.group(0))
+                        announce = False
+        finally:
+            pipe.close()
+
+    threads = [threading.Thread(target=drain, args=(pipe, announce), daemon=True)
+               for pipe, announce in ((proc.stdout, True), (proc.stderr, False))]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + timeout
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("El servidor E2E no publico su URL a tiempo.")
+            try:
+                return found.get(timeout=min(.1, remaining))
+            except queue.Empty:
+                if proc.poll() is not None:
+                    # stdout puede contener ya la URL aunque el hijo acabe de salir;
+                    # no sirve devolver una URL de un proceso muerto.
+                    raise RuntimeError(f"El servidor E2E termino con codigo {proc.returncode}.")
+    except BaseException:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2)
+        for thread in threads:
+            thread.join(timeout=1)
+        raise
 
 
 def fetch_usage(url: str) -> dict:

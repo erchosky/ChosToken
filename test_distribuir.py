@@ -22,6 +22,16 @@ class Distribucion(unittest.TestCase):
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
 
+    def test_proyecto_incluye_toda_la_suite_offline_y_el_overlay(self):
+        # La lista blanca es deliberada: no copiar otros archivos locales de la carpeta.
+        # Una prueba oficial nueva obliga a anadirla al manifiesto de Proyecto.
+        tests_fuente = {path.name for path in pack.ROOT.glob("test_*.py")}
+        tests_distribuidos = {name for name in pack.PROJECT_FILES
+                              if name.startswith("test_") and name.endswith(".py")}
+        self.assertEqual(tests_distribuidos, tests_fuente)
+        self.assertTrue({"web/obs/index.html", "web/obs/overlay.css", "web/obs/overlay.js"}
+                        <= set(pack.panel_files(pack.ROOT)))
+
     def test_motor_windows_incluye_la_raiz_de_la_app_en_las_rutas_aisladas(self):
         motor = self.root / "motor"
         motor.mkdir()
