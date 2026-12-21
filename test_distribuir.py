@@ -5,6 +5,8 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -31,6 +33,26 @@ class Distribucion(unittest.TestCase):
         self.assertEqual(tests_distribuidos, tests_fuente)
         self.assertTrue({"web/obs/index.html", "web/obs/overlay.css", "web/obs/overlay.js"}
                         <= set(pack.panel_files(pack.ROOT)))
+
+    def test_mismos_ids_de_prueba_desde_el_zip_proyecto_extraido(self):
+        # No ejecutar la suite dentro de sí misma: --listar importa en procesos limpios
+        # con HOME temporal y red bloqueada, y devuelve los identificadores descubiertos.
+        target = self.root / "stage" / "Proyecto"
+        target.mkdir(parents=True)
+        pack.project(target, {"version": pack.VERSION, "revision": "fixture"})
+        archive_path = self.root / "Proyecto.zip"
+        pack.create_archive(target.parent, archive_path)
+        with zipfile.ZipFile(archive_path) as z:
+            self.assertFalse(any(name.endswith("/.overlay-obs.json") for name in z.namelist()))
+            z.extractall(self.root / "extraido")
+        def inventory(root):
+            text = subprocess.check_output(
+                [sys.executable, "-B", "probar_offline.py", "--listar"],
+                cwd=root, text=True, timeout=30)
+            return json.loads(text)
+        expected = inventory(pack.ROOT)
+        self.assertTrue(expected)
+        self.assertEqual(expected, inventory(self.root / "extraido" / "ChosToken" / "Proyecto"))
 
     def test_motor_windows_incluye_la_raiz_de_la_app_en_las_rutas_aisladas(self):
         motor = self.root / "motor"

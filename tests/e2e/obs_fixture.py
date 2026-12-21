@@ -103,7 +103,7 @@ def main():
                     "peakRssBytes": peak_rss(), "threads": threading.active_count()}
 
         with server.LocalHTTPServer(("127.0.0.1", 0), Handler) as http:
-            thread = threading.Thread(target=http.serve_forever, kwargs={"poll_interval": .05}, daemon=True)
+            thread = threading.Thread(target=http.serve_forever, daemon=True)
             server.refresh()
             thread.start()
             def emit(body):
