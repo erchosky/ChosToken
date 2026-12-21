@@ -1,6 +1,8 @@
 """Vista reducida de ChosToken para un overlay local de solo lectura (OBS)."""
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import math
 import os
@@ -14,6 +16,65 @@ from chostoken import profile, state, utils
 LINK_FILE = ".overlay-obs.json"
 SERVICES = ("claude", "codex", "antigravity")
 WINDOWS = {18_000: "short", 604_800: "weekly"}
+METRICS = ("short", "weekly", "tokens", "api", "reset")
+DEFAULT_SCOPE = (SERVICES, METRICS[:3])
+
+
+def _scope(tools, metrics):
+    if (not isinstance(tools, list) or not tools or not isinstance(metrics, list) or
+            len(tools) > len(SERVICES) or len(metrics) > len(METRICS) or
+            any(not isinstance(tool, str) or tool not in SERVICES for tool in tools) or
+            any(not isinstance(metric, str) or metric not in METRICS for metric in metrics) or
+            len(set(tools)) != len(tools) or len(set(metrics)) != len(metrics)):
+        raise ValueError("Selección de overlay no válida.")
+    return tuple(s for s in SERVICES if s in tools), tuple(m for m in METRICS if m in metrics)
+
+
+def scope_from_payload(payload):
+    if "tools" not in payload and "metrics" not in payload:
+        return DEFAULT_SCOPE
+    return _scope(payload.get("tools"), payload.get("metrics"))
+
+
+def scope_from_query(query):
+    if "tools" not in query and "metrics" not in query:
+        return DEFAULT_SCOPE
+    if len(query.get("tools", ())) != 1 or len(query.get("metrics", ())) != 1:
+        raise ValueError("Selección de overlay incompleta.")
+    return _scope(query["tools"][0].split(","), query["metrics"][0].split(",") if query["metrics"][0] else [])
+
+
+def filter_scope(view, scope):
+    """Proyección mínima: nunca incluye cifras o reinicios no elegidos para esta fuente."""
+    tools, metrics = scope
+    result = {k: view.get(k) for k in ("status", "refreshedAt", "revision")}
+    if "api" in metrics:
+        result["usdEur"] = view.get("usdEur")
+    result["tools"] = {}
+    for service in tools:
+        row = view["tools"].get(service) or {}
+        visible = {}
+        if "tokens" in metrics:
+            visible["tokens"] = row.get("tokens")
+        if "api" in metrics:
+            visible.update(apiUsd=row.get("apiUsd"), apiPartial=bool(row.get("apiPartial")))
+        for key in ("short", "weekly"):
+            show_reset = "reset" in metrics and (key in metrics or not {"short", "weekly"}.intersection(metrics))
+            if key not in metrics and not show_reset:
+                continue
+            raw = row.get(key) or {}
+            quota = {}
+            if key in metrics:
+                quota["remaining"] = raw.get("remaining")
+            if show_reset:
+                quota["resetsAt"] = raw.get("resetsAt")
+            visible[key] = quota if any(v is not None for v in quota.values()) else None
+        has_value = any(v is not None for k, v in visible.items() if k != "apiPartial")
+        visible["status"] = row.get("status", "unavailable") if has_value else "unavailable"
+        result["tools"][service] = visible
+    return result
+
+
 STALE_AFTER = 180.0  # la bandeja refresca cada 125 s; deja margen para completar la lectura
 
 
@@ -24,22 +85,22 @@ def load_link():
         if path.is_symlink() or not path.is_file() or path.stat().st_size > 512:
             return None
         payload = json.loads(path.read_text(encoding="utf-8"))
-        port, token = payload["port"], payload["capability"]
+        port, token = payload["port"], payload.get("secret", payload.get("capability"))
         if (type(port) is int and 0 < port <= 65535 and isinstance(token, str)
                 and len(token) == 64 and all(char in "0123456789abcdef" for char in token)):
-            return port, token
+            return port, token if payload.get("version") == 2 and "secret" in payload else None
     except (OSError, UnicodeError, ValueError, TypeError, KeyError):
         pass
     return None
 
 
-def store_link(port, capability):
+def store_link(port, secret):
     # El temporal es privado y se sustituye la entrada, nunca el destino de un posible enlace.
     path = utils.DATA / LINK_FILE
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as handle:
         temp = handle.name
         try:
-            handle.write(json.dumps({"port": port, "capability": capability}).encode())
+            handle.write(json.dumps({"port": port, "version": 2, "secret": secret}).encode())
             handle.close()
             os.replace(temp, path)
         finally:
@@ -56,21 +117,27 @@ class Link:
         self.port = port
         self.lock = threading.Lock()
         stored = load_link()
-        self.capability = stored[1] if stored and stored[0] == port else None
+        self.secret = stored[1] if stored and stored[0] == port else None
         self.port_changed = bool(stored and stored[0] != port)
 
-    def issue(self, rotate=False):
-        with self.lock:
-            if rotate or self.capability is None:
-                capability = secrets.token_hex(32)
-                store_link(self.port, capability)
-                self.capability = capability
-            return {"capability": self.capability, "portChanged": self.port_changed}
+    def _key(self, scope):
+        tools, metrics = scope
+        # Solo el motor conoce el secreto. La clave exportada no deriva otros permisos.
+        label = ("overlay-v2/" + ",".join(tools) + "/" + ",".join(metrics)).encode("ascii")
+        return hmac.new(bytes.fromhex(self.secret), label, hashlib.sha256).hexdigest()
 
-    def accepts(self, presented):
+    def issue(self, rotate=False, scope=DEFAULT_SCOPE):
         with self.lock:
-            return bool(self.capability is not None and len(presented) == 64 and presented.isascii()
-                        and secrets.compare_digest(presented, self.capability))
+            if rotate or self.secret is None:
+                secret = secrets.token_hex(32)
+                store_link(self.port, secret)
+                self.secret = secret
+            return {"capability": self._key(scope), "portChanged": self.port_changed}
+
+    def accepts(self, presented, scope=DEFAULT_SCOPE):
+        with self.lock:
+            return bool(self.secret is not None and len(presented) == 64 and presented.isascii()
+                        and secrets.compare_digest(presented, self._key(scope)))
 
 
 def _number(value):

@@ -119,6 +119,12 @@ def parse_i18n_strings(path: Path = I18N_FILE) -> dict[str, dict[str, str]]:
         pos = _skip_ws_and_comments(source, pos)
         if pos < n and source[pos] == ",":
             pos += 1
+    if path == I18N_FILE:
+        overlay = parse_i18n_strings(ROOT / "web/obs/strings.js")
+        for lang, items in overlay.items():
+            if set(langs[lang]) & set(items):
+                raise AssertionError("Clave duplicada entre el panel y el overlay")
+            langs[lang].update(items)
     return langs
 
 
@@ -167,7 +173,7 @@ class TestI18n(unittest.TestCase):
 
     def test_html_data_i18n_keys_exist(self) -> None:
         parser = _DataI18nParser()
-        for html_file in (HTML_FILE, ROOT / "web" / "obs" / "index.html"):
+        for html_file in (HTML_FILE, ROOT / "web" / "obs" / "index.html", ROOT / "web/obs/source.html"):
             parser.feed(html_file.read_text(encoding="utf-8"))
         self.assertGreater(len(parser.keys), 50, "Se esperaban atributos data-i18n* en dashboard.html")
         es_keys = self.strings["es"]

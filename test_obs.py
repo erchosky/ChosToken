@@ -74,7 +74,8 @@ class ObsLinkAndFeed(unittest.TestCase):
     def test_enlace_persiste_mismo_puerto_y_cambia_al_rotar_o_colisionar(self):
         original = obs.Link(15000)
         first = original.issue()
-        self.assertEqual(obs.load_link(), (15000, first["capability"]))
+        self.assertEqual(obs.load_link()[0], 15000)
+        self.assertNotEqual(obs.load_link()[1], first["capability"])
         self.assertEqual(obs.Link(15000).issue(), first)
         other = obs.Link(15001)
         self.assertFalse(other.accepts(first["capability"]))
@@ -84,6 +85,37 @@ class ObsLinkAndFeed(unittest.TestCase):
         rotated = other.issue(rotate=True)
         self.assertFalse(other.accepts(replaced["capability"]))
         self.assertTrue(other.accepts(rotated["capability"]))
+
+    def test_preset_limita_campos_y_permanece_tras_reiniciar(self):
+        token_only = obs.scope_from_payload({"tools":["codex"], "metrics":["tokens"]})
+        reset_only = obs.scope_from_query({"tools":["codex"], "metrics":["reset"]})
+        link = obs.Link(15000)
+        first = link.issue(scope=token_only)["capability"]
+        self.assertTrue(obs.Link(15000).accepts(first, token_only))
+        self.assertFalse(link.accepts(first, reset_only))
+        self.assertNotEqual(first, link.issue(scope=reset_only)["capability"])
+        link.issue(rotate=True)
+        self.assertFalse(link.accepts(first, token_only))
+        original = obs.project({"tools":[tool("Codex", 4, .1, 4)], "providers":[
+            tile("codex:example", 29, "2036-01-01T10:00:00Z")]})
+        view = obs.filter_scope(original, token_only)
+        self.assertEqual(view["tools"], {"codex":{"tokens":4, "status":"ok"}})
+        self.assertNotIn("usdEur", view)
+        remaining = obs.filter_scope(original, reset_only)["tools"]["codex"]["short"]
+        self.assertEqual(set(remaining), {"resetsAt"})
+        self.assertEqual(original["tools"]["codex"]["short"]["remaining"],71)
+        empty = obs.filter_scope(original, obs.scope_from_query({"tools":["claude"],"metrics":[""]}))
+        self.assertEqual(empty["tools"], {"claude":{"status":"unavailable"}})
+
+    def test_migracion_de_enlace_previo_reutiliza_puerto_no_credencial(self):
+        old = "a" * 64
+        (utils.DATA / obs.LINK_FILE).write_text(json.dumps({"port":15432,"capability":old}))
+        self.assertEqual(obs.load_link(), (15432, None))
+        link = obs.Link(15432)
+        self.assertFalse(link.accepts(old))
+        self.assertNotEqual(link.issue()["capability"], old)
+        self.assertFalse(link.accepts(old))
+        self.assertEqual(obs.load_link()[0], 15432)
 
     def start_server(self):
         local = server.LocalHTTPServer(("127.0.0.1", 0), server.Handler)

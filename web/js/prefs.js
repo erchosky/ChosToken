@@ -250,57 +250,77 @@ export function initPrefs({ onLanguageChanged } = {}) {
 
   const overlayOpen = byId("prefOverlayOpen");
   const overlayDialog = byId("prefsOverlayDialog");
-  const overlayFrame = byId("prefsOverlayFrame");
+  let overlayFrame = byId("prefsOverlayFrame");
   const overlayRotate = byId("prefsOverlayRotate");
   const overlayNotice = byId("prefsOverlayNotice");
-  let overlayCapability = null;
-  let overlayRequest = false;
-
+  let preset = null, generation = 0, request = Promise.resolve();
+  let uiSearch = "";
   function showOverlayNotice(key) {
     overlayNotice.textContent = key ? t(key) : "";
     overlayNotice.hidden = !key;
   }
-
-  async function loadOverlay(action) {
-    if (overlayRequest) return;
-    overlayRequest = true;
+  function issueOverlay(action) {
+    if (!preset || !overlayDialog.open) return;
+    const job = ++generation, target = overlayFrame.contentWindow, chosen = preset;
     overlayRotate.disabled = true;
     showOverlayNotice("prefs.overlayLoading");
-    try {
+    // Una rotación ya solicitada siempre precede a la emisión del preset siguiente.
+    request = request.then(async () => {
+      if (action !== "rotate" && (job !== generation || !overlayDialog.open)) return;
       const response = await apiRequest("/api/overlay-obs/link", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-        cache: "no-store",
+        method:"POST", headers:{"Content-Type":"application/json"}, cache:"no-store",
+        body:JSON.stringify({action, tools:chosen.tools, metrics:chosen.metrics}),
       });
       if (!response.ok) throw new Error("overlay link");
       const {capability, portChanged} = await response.json();
       if (typeof capability !== "string" || !/^[0-9a-f]{64}$/.test(capability)) throw new Error("overlay capability");
-      const loaded = overlayFrame.contentWindow?.location;
-      const url = new URL(loaded?.pathname === "/overlay-obs" ? loaded.href : "/overlay-obs?integrado=1", location.origin);
-      if (capability !== overlayCapability || url.searchParams.get("lang") !== getLang() ||
-          url.searchParams.get("moneda") !== state.currency) {
-        url.searchParams.set("lang", getLang());
-        url.searchParams.set("moneda", state.currency);
-        url.hash = capability; // Nunca se pasa al iframe la capacidad general del panel.
-        overlayFrame.src = url.href;
-      }
-      overlayCapability = capability;
+      if (job !== generation || target !== overlayFrame.contentWindow || !overlayDialog.open) return;
+      target.postMessage({type:"chostoken-obs-cap", ticket:chosen.ticket, capability}, location.origin);
       showOverlayNotice(action === "rotate" ? "prefs.overlayRotated" : portChanged ? "prefs.overlayPortChanged" : null);
-    } catch {
-      showOverlayNotice("prefs.overlayLinkError");
-    } finally {
-      overlayRequest = false;
-      overlayRotate.disabled = false;
-    }
+    }).catch(() => {
+      if (job === generation && overlayDialog.open) showOverlayNotice("prefs.overlayLinkError");
+    }).finally(() => {
+      if (job === generation) overlayRotate.disabled = false;
+    });
   }
-
+  window.addEventListener("message", event => {
+    const m = event.data;
+    if (!overlayDialog.open || event.source !== overlayFrame.contentWindow || event.origin !== location.origin ||
+        !m || m.type !== "chostoken-obs-preset" || !Number.isSafeInteger(m.ticket) ||
+        !Array.isArray(m.tools) || !Array.isArray(m.metrics) || !m.tools.length || m.tools.length > 3 ||
+        m.metrics.length > 5 || !m.tools.every(t => ["claude","codex","antigravity"].includes(t)) ||
+        !m.metrics.every(k => ["short","weekly","tokens","api","reset"].includes(k))) return;
+    preset = {tools:m.tools, metrics:m.metrics, ticket:m.ticket};
+    issueOverlay("ensure");
+  });
   overlayOpen.addEventListener("click", () => {
     byId("prefsDialog").close();
     showChosDialog(overlayDialog, byId("prefsOpen"));
-    void loadOverlay("ensure");
+    const url = new URL("/overlay-obs" + uiSearch, location.origin);
+    url.searchParams.set("integrado","1");
+    url.searchParams.set("lang", getLang());
+    url.searchParams.set("moneda", state.currency);
+    overlayRotate.disabled = true;
+    showOverlayNotice("prefs.overlayLoading");
+    overlayFrame.src = url.href; // El frame solicita solo la clave de su selección.
   });
-  overlayRotate.addEventListener("click", () => { void loadOverlay("rotate"); });
+  overlayRotate.addEventListener("click", () => issueOverlay("rotate"));
+  overlayDialog.addEventListener("close", () => {
+    if (overlayDialog.open) return;
+    generation++;
+    preset = null;
+    // Conservar solo ajustes visuales, nunca un fragmento/capacidad. Destruir JS y su espera.
+    const params = new URLSearchParams(overlayFrame.contentWindow?.location.search);
+    const saved = new URLSearchParams();
+    for (const key of ["herramientas","metricas","modo","segundos"]) {
+      if (params.has(key)) saved.set(key, params.get(key));
+    }
+    uiSearch = "?" + saved;
+    const blank = overlayFrame.cloneNode(false);
+    blank.removeAttribute("src");
+    overlayFrame.replaceWith(blank);
+    overlayFrame = blank;
+  });
   byId("prefsOverlayBack").addEventListener("click", () => {
     overlayDialog.close();
     openPrefsDialog(byId("prefsOpen"));
