@@ -1,6 +1,7 @@
 """Ejecuta la suite con perfiles temporales y sin conexiones a Internet."""
 import argparse
 import ipaddress
+import json
 import os
 from pathlib import Path
 import socket
@@ -31,6 +32,7 @@ def local_only(connect):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pattern", default="test_*.py")
+    parser.add_argument("--listar", action="store_true", help="Lista los identificadores sin ejecutar las pruebas.")
     args = parser.parse_args()
     root = Path(__file__).resolve().parent
     real_getaddrinfo = socket.getaddrinfo
@@ -54,6 +56,18 @@ def main():
             suite = unittest.defaultTestLoader.discover(str(root), pattern=args.pattern)
             if not suite.countTestCases():
                 parser.error("No se encontraron pruebas con el patrón indicado.")
+            if args.listar:
+                def ids(tests):
+                    for case in tests:
+                        if isinstance(case, unittest.TestSuite):
+                            yield from ids(case)
+                        else:
+                            yield case.id()
+                inventory = sorted(ids(suite))
+                if any("unittest.loader._FailedTest." in name for name in inventory):
+                    parser.error("No se pudieron importar todas las pruebas.")
+                print(json.dumps(inventory))
+                return 0
             result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() else 1
 
