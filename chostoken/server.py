@@ -759,8 +759,11 @@ class Handler(BaseHTTPRequestHandler):
                     else:
                         status = view["status"]
                     revision = f'{self.server.overlay_epoch}:{SNAPSHOT.get("overlay_version", 0)}:{status}'
+                    expired, resets_in = obs.quota_clock(view, scope, local_now.astimezone()) if view and status == "ok" else ((), None)
+                    if expired:
+                        revision += ":" + ",".join(expired)
                     if previous != revision:
-                        return 200, dict(view or obs.empty(status), status=status, revision=revision)
+                        return 200, dict(view or obs.empty(status), status=status, revision=revision, _expired_quotas=expired)
                     remaining = deadline - now
                     if remaining <= 0:
                         return 204, None
@@ -770,6 +773,8 @@ class Handler(BaseHTTPRequestHandler):
                             return 429, None
                     if view is not None and status != "stale":
                         remaining = min(remaining, stale_in)
+                    if resets_in is not None:
+                        remaining = min(remaining, resets_in)
                     _overlay_changed.wait(remaining)
         finally:
             if waiting:

@@ -239,6 +239,24 @@ class ObsLinkAndFeed(unittest.TestCase):
             self.assertEqual(stale["status"], "stale")
             self.assertEqual(stale["tools"], first["tools"])
 
+    def test_porcentaje_caduca_sin_publicar_hora_ni_pedir_otra_lectura(self):
+        _local, request, master, _overlay = self.start_server()
+        scope = obs.scope_from_payload({"tools":["codex"], "metrics":["short"]})
+        headers = {"X-ChosToken-Overlay":_local.overlay_link.issue(scope=scope)["capability"]}
+        future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(seconds=.35)
+        good = obs.project({"providers":[tile("codex:ejemplo", 30, future.isoformat())]})
+        feed = "/api/overlay-obs/feed?tools=codex&metrics=short"
+        with patch.object(server, "SNAPSHOT", dict(server.SNAPSHOT, overlay=good, at=time.monotonic())), \
+                patch.object(server, "collect") as collect:
+            code, before = request(feed, headers)
+            self.assertEqual((code, before["tools"]["codex"]["status"]), (200, "ok"))
+            code, after = request(feed + "&after=" + before["revision"], headers)
+            self.assertEqual((code, after["tools"]["codex"]["status"]), (200, "stale"))
+            self.assertEqual(after["tools"]["codex"]["short"], {"remaining":70})
+            self.assertNotIn("resetsAt", json.dumps(after))
+            self.assertNotIn("_expired_quotas", after)
+            collect.assert_not_called()
+
     def test_datos_del_dia_anterior_no_se_marcan_actuales(self):
         _local, request, _master, overlay = self.start_server()
         good = obs.project({"tools": [tool("Claude Code", 25, 0, 25)]})
