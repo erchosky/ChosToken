@@ -65,6 +65,7 @@ Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesi
   - **Tema:** Sistema, Oscuro o Claro (se aplica al instante y también al exportar la imagen del perfil).
   - **Idioma:** Automático, Español o English, con cambio inmediato sin recargar el panel.
   - **Notificaciones:** activa o desactiva los avisos proactivos de cuota, elige el umbral de porcentaje restante (5 %, 10 %, 15 %, 20 %, 25 % o 30 %) y decide si avisar cuando una ventana se reinicia.
+  - En **Overlay para OBS → Configurar**, elige herramientas, métricas, vista fija o en rotación e intervalo de rotación. Puedes mostrar el valor API estimado y el tiempo hasta el reinicio. Pulsa **Copiar enlace para OBS** y pégalo en una fuente de navegador. La ruta `/overlay-obs` abre el configurador y el parámetro `vista=obs` muestra solo el overlay. Los enlaces guardan el idioma y la moneda. Esta vista previa usa datos de ejemplo y el enlace local funciona mientras esté en marcha la sesión de ChosToken que lo generó.
   - **Nombres de cuentas:** renombra cualquier cuenta detectada directamente desde el panel (máximo 32 caracteres, sin direcciones de correo ni `@`) o restablece su nombre original. También sigue siendo compatible el archivo `nombres.json` en la carpeta de datos (con una equivalencia como `{"trabajo":"Oficina"}`, usando fragmentos sin correo completo). Los perfiles secundarios utilizan preferentemente su alias de carpeta.
 
 ## Datos y privacidad

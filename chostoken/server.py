@@ -558,14 +558,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, status: int, body: bytes, kind: str):
+    def send(self, status: int, body: bytes, kind: str, *, allow_same_origin_frame=False):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if status != 204:
             self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'")
+        frame_ancestors = "'self'" if allow_same_origin_frame else "'none'"
+        self.send_header("Content-Security-Policy", f"frame-ancestors {frame_ancestors}; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         if getattr(self, "usage_updating", _inflight is not None):
@@ -698,6 +699,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (utils.HERE / "assets/logo.png").read_bytes(), "image/png")
             except OSError:
                 return self.send(404, b"No encontrado", "text/plain")
+        if route == "/overlay-obs":
+            try:
+                body = (utils.HERE / "web/obs/index.html").read_bytes()
+            except OSError:
+                return self.send(404, b"No encontrado", "text/plain")
+            return self.send(200, body, "text/html; charset=utf-8", allow_same_origin_frame=True)
         if route.startswith("/web/"):
             status_code, resolved = resolve_web_asset(route)
             if status_code != 200 or resolved is None:
