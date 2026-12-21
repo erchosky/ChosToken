@@ -864,6 +864,9 @@ td small { display: block; color: var(--faint); font-size: var(--fs-sm); }
   .add { padding-inline: 10px; }
 }
 @media (max-width: 400px) {
+  /* Los periodos ocupan el ancho de la tarjeta y, si la letra es muy ancha, saltan de línea: nunca ensanchan la página. */
+  .graph .head .switch, #projectPeriods { display: flex; flex-wrap: wrap; width: 100%; }
+  .graph .head .switch button, #projectPeriods button { flex: 1 1 auto; padding-inline: 4px; }
   .actions .status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   .actions { gap: 5px; }
   nav a { font-size: var(--fs-sm); }
@@ -974,6 +977,11 @@ kbd { font: 600 var(--fs-sm) var(--sans); display: inline-block; padding: 4px 8p
 #aliasSearch { width: 100%; padding-left: 38px; }
 .pref-alias-meta, .tile-body, .impact-card, .pf-card, .today .part, .hidden-row, .project-name { min-width: 0; overflow-wrap: anywhere; }
 #aliasNone { font-size: var(--fs-base); }
+@media (min-width: 911px) and (max-width: 970px) {
+  /* Con la cabecera en una sola fila, el hueco entre bloques cede antes que los botones de la derecha. */
+  .top { gap: 8px; }
+  nav { gap: 0; }
+}
 @media (max-width: 970px) {
   .project-head { grid-template-columns: minmax(0,1fr); gap: 12px; }
   .project-head .filters { grid-area: 3 / 1; justify-content: start; }
