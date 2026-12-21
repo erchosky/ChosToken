@@ -63,6 +63,77 @@ class ObsProjection(unittest.TestCase):
         self.assertIsNone(projected["antigravity"]["tokens"])
 
 
+class ObsPauseAndModel(unittest.TestCase):
+    NOW = dt.datetime(2026, 3, 1, 10, tzinfo=dt.timezone.utc)
+
+    def at(self, minutes):
+        return utils.iso(self.NOW + dt.timedelta(minutes=minutes))
+
+    def account(self, key, short, weekly=(10, 5000), **attrs):
+        return {"key": key, "status": "ok", "name": "Alias privado ficticio", "windows": [
+            {"windowSeconds": seconds, "usedPercent": used, "resetsAt": None if reset is None else self.at(reset)}
+            for seconds, (used, reset) in ((18_000, short), (604_800, weekly))], **attrs}
+
+    def limit(self, *tiles, **data):
+        return obs.project({"refreshedAt": utils.iso(self.NOW), "providers": list(tiles), **data})["tools"]["claude"]["limit"]
+
+    def test_pausa_solo_si_no_queda_ninguna_cuenta(self):
+        spent, spare = self.account("claude:a", (100, 80)), self.account("claude:b", (40, 200))
+        self.assertEqual(self.limit(spent), {"reached": True, "window": "short", "resetsAt": self.at(80)})
+        self.assertEqual(self.limit(spent, spare), {"reached": False})
+        self.assertTrue(self.limit(spent, spare, hiddenTiles=["claude:b"])["reached"])
+        later = self.account("claude:b", (100, 200))
+        self.assertEqual(self.limit(spent, later)["resetsAt"], self.at(80), "vuelve con la primera cuenta que se reinicia")
+        self.assertIsNone(self.limit())
+
+    def test_con_dos_ventanas_agotadas_manda_la_ultima(self):
+        both = self.account("claude:a", (100, 80), (100, 3000))
+        self.assertEqual(self.limit(both), {"reached": True, "window": "weekly", "resetsAt": self.at(3000)})
+
+    def test_sin_hora_y_recien_reiniciada(self):
+        self.assertEqual(self.limit(self.account("claude:a", (100, None))), {"reached": True, "window": "short", "resetsAt": None})
+        self.assertEqual(self.limit(self.account("claude:a", (100, -2)))["resetsAt"], self.at(-2))
+        self.assertEqual(self.limit(self.account("claude:a", (100, -20))), {"reached": False})
+
+    def test_una_lectura_vieja_no_decide_por_las_demas(self):
+        spent = self.account("claude:a", (100, 80))
+        old = self.account("claude:b", (30, 200), stale=True, cachedAt=self.at(-600))
+        recent = self.account("claude:b", (30, 200), cachedAt=self.at(-5))
+        self.assertTrue(self.limit(spent, old)["reached"])
+        self.assertFalse(self.limit(spent, recent)["reached"])
+        self.assertIsNone(self.limit(old))
+
+    def test_modelo_publico_y_reciente(self):
+        now = self.NOW.timestamp()
+        data = {"refreshedAt": utils.iso(self.NOW), "lastModels": {
+            "Claude · A": [now - 60, "claude-opus-5-5-20261101"], "Claude · B": [now - 600, "claude-haiku-5-5"],
+            "Codex": [now - obs.MODEL_IN_USE_SECONDS - 1, "gpt-5"], "Gemini CLI": [now, "gemini-3-pro"]}}
+        rows = obs.project(data)["tools"]
+        self.assertEqual([rows[name]["model"] for name in obs.SERVICES], ["Opus 5.5", None, None])
+        self.assertEqual((rows["claude"]["status"], rows["codex"]["status"]), ("ok", "unavailable"))
+        self.assertEqual(obs.public_model("gpt-5"), "GPT-5")
+        self.assertEqual(obs.public_model("openrouter/anthropic/claude-opus-4.5"), "Opus 4.5")
+        for private in ("empresa/mi-modelo", "ft:gpt-5:empresa::abc", "claude", "gpt", "", None, "gemini-3-" + "x" * 60):
+            self.assertIsNone(obs.public_model(private), private)
+
+    def test_el_resumen_da_el_ultimo_modelo_sin_contar_subagentes(self):
+        today, now = dt.date.today().isoformat(), int(time.time())
+        row = lambda ago, model, sub=False: (today, "anthropic", "Claude Code", model, 5, "/x", None, (0, 0, 0), (now - ago, "s", None, sub))
+        rows = [row(5, "claude-haiku-5-5", True), row(9, "claude-opus-5-5"), row(50, "claude-sonnet-5-6")]
+        self.assertEqual(server.usage_summary((rows,))["lastModels"], {"Claude Code": [now - 9, "claude-opus-5-5"]})
+
+    def test_cada_dato_exige_su_permiso_y_los_enlaces_viejos_valen(self):
+        view = obs.project({"refreshedAt": utils.iso(self.NOW), "providers": [self.account("claude:a", (100, 80))],
+                            "lastModels": {"Claude Code": [self.NOW.timestamp(), "claude-opus-5-5"]}})
+        before = obs.filter_scope(view, obs.DEFAULT_SCOPE)["tools"]["claude"]
+        self.assertFalse({"model", "limit"} & set(before))
+        self.assertNotIn("resetsAt", json.dumps(before))
+        chosen = obs.filter_scope(view, obs.scope_from_payload({"tools": ["claude"], "metrics": ["limit", "model"]}))
+        self.assertEqual(chosen["tools"], {"claude": {"status": "ok", "model": "Opus 5.5",
+                                                      "limit": {"reached": True, "window": "short", "resetsAt": self.at(80)}}})
+        self.assertEqual(obs.METRICS[:5], ("short", "weekly", "tokens", "api", "reset"))
+
+
 class ObsLinkAndFeed(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

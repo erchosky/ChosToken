@@ -527,8 +527,8 @@ export function initPrefs({ onLanguageChanged } = {}) {
     if (!overlayDialog.open || event.source !== overlayFrame.contentWindow || event.origin !== location.origin ||
         !m || m.type !== "chostoken-obs-preset" || !Number.isSafeInteger(m.ticket) ||
         !Array.isArray(m.tools) || !Array.isArray(m.metrics) || !m.tools.length || m.tools.length > 3 ||
-        m.metrics.length > 5 || !m.tools.every(t => ["claude","codex","antigravity"].includes(t)) ||
-        !m.metrics.every(k => ["short","weekly","tokens","api","reset"].includes(k))) return;
+        m.metrics.length > 7 || !m.tools.every(t => ["claude","codex","antigravity"].includes(t)) ||
+        !m.metrics.every(k => ["short","weekly","tokens","api","reset","model","limit"].includes(k))) return;
     preset = {tools:m.tools, metrics:m.metrics, ticket:m.ticket};
     issueOverlay("ensure");
   });

@@ -7,7 +7,7 @@ const tools = {
   antigravity: { name: "Antigravity" },
 };
 const defaultMetrics = ["short", "weekly", "tokens"];
-const metrics = [...defaultMetrics, "api", "reset"];
+const metrics = [...defaultMetrics, "api", "reset", "model", "limit"];
 const speeds = [5, 8, 12, 20];
 const validCurrencies = ["EUR", "USD", "GBP", "MXN", "BRL", "CAD", "CHF", "AUD", "JPY", "ARS", "COP", "CLP"];
 const validThemes = ["dark", "light", "transparent"];
@@ -83,7 +83,8 @@ function choices(key, allowed) {
 
 let selected = choices("herramientas", Object.keys(tools));
 if (!selected.length) selected = ["claude"];
-let visibleMetrics = params.has("metricas") ? choices("metricas", metrics) : [...defaultMetrics];
+let visibleMetrics = params.has("metricas") ? choices("metricas", metrics)
+  : obs ? [...defaultMetrics] : [...defaultMetrics, "model", "limit"];
 const rawMode = params.get("modo");
 let mode = rawMode === "fijo" ? "fixed" : rawMode === "fila" ? "row" : "rotation";
 let speed = Number(params.get("segundos"));
@@ -102,6 +103,7 @@ const pauseButton = $("#preview-toggle");
 const sequence = $("#sequence");
 const openLink = $("#open-overlay");
 const feedback = $("#feedback");
+const pauseExample = $("#pause-example");
 const manualCopy = $("#overlay-url");
 const sourceSize = t("obs.sourceSize");
 
@@ -109,6 +111,7 @@ const presentNumber = value => typeof value === "number" && Number.isFinite(valu
 const presentQuota = value => presentNumber(value) && value <= 100;
 const parsedTime = value => typeof value === "string" ? Date.parse(value) : NaN;
 const hasStats = data => !!data && (
+  typeof data.model === "string" || typeof data.limit?.reached === "boolean" ||
   presentNumber(data.tokens) || presentNumber(data.apiUsd) ||
   [data.short, data.weekly].some(q => presentQuota(q?.remaining) || Number.isFinite(parsedTime(q?.resetsAt)))
 );
@@ -132,6 +135,52 @@ function getTool(provider) {
   if (!snapshot || snapshot.status === "loading") return {state: "loading"};
   return {state: "unavailable"};
 }
+
+// ---- Pausa por límite. La hora de vuelta llega con los datos y la cuenta atrás sigue el reloj de esta fuente, así que
+// no necesita más consultas. Al cumplirse, la tarjeta espera la siguiente lectura en vez de enseñar un 0 % ya vencido.
+const BACK_WAIT = 5 * 60_000;
+let examplePause = 0;
+
+function pauseOf(data) {
+  if (!visibleMetrics.includes("limit")) return null;
+  if (examplePause) return { phase: "example", window: "short", until: examplePause };
+  if (data?.limit?.reached !== true) return null;
+  const until = parsedTime(data.limit.resetsAt), window = data.limit.window === "weekly" ? "weekly" : "short";
+  if (!Number.isFinite(until)) return { phase: "unknown", window, until: null };
+  if (until > Date.now()) return { phase: "waiting", window, until };
+  return Date.now() - until < BACK_WAIT ? { phase: "back", window, until: null } : null;
+}
+
+function clockLabel(until) {
+  const seconds = Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  const two = value => String(value).padStart(2, "0");
+  const days = Math.floor(seconds / 86400), hours = Math.floor(seconds % 86400 / 3600);
+  const rest = `${two(Math.floor(seconds % 3600 / 60))}:${two(seconds % 60)}`;
+  if (days) return t("obs.pauseDays", { days, clock: `${two(hours)}:${rest}` });
+  return hours ? `${hours}:${rest}` : rest;
+}
+
+let ticker = null;
+function tick() {
+  const clocks = output.querySelectorAll("[data-until]");
+  if (!clocks.length) { clearInterval(ticker); ticker = null; return; }
+  let done = false;
+  for (const node of clocks) {
+    const until = Number(node.dataset.until), label = clockLabel(until);
+    if (node.textContent !== label) node.textContent = label;
+    done ||= until <= Date.now();
+  }
+  if (done) {
+    examplePause = examplePause > Date.now() ? examplePause : 0;
+    render();
+  }
+}
+function startTicker() {
+  if (!ticker && output.querySelector("[data-until]")) ticker = setInterval(tick, 1_000);
+}
+
+const modelTag = model => visibleMetrics.includes("model")
+  ? `<span class="overlay-model"${model ? "" : " hidden"}>${esc(model || "")}</span>` : "";
 
 function resetLabel(resetAt) {
   if (!Number.isFinite(resetAt)) return t("obs.resetUnknown");
@@ -189,6 +238,8 @@ function quota(key, label, raw, showPercent, showReset) {
 function patchValues(card, d){
   const text=(node,value)=>{ if(node && node.textContent !== value) node.textContent=value; };
   if(card.dataset.status!==d.state) card.dataset.status=d.state;
+  const model = card.querySelector(".overlay-model");
+  if (model) { if(model.hidden!==!d.model)model.hidden=!d.model; text(model,d.model||""); }
   const sub = card.querySelector(".overlay-title small");
   if (sub) {
     sub.classList.toggle("overlay-status", d.state!=="ok");
@@ -249,7 +300,12 @@ function buildCardHtml(provider) {
     unavailable: "obs.state.unavailable", unreachable: "obs.state.unreachable",
   };
   const stateText = stateKeys[state] ? t(stateKeys[state]) : "";
-  const sub = stateText || (showShort || showWeekly ? t("obs.remaining") : "");
+  const pause = pauseOf(data);
+  const model = visibleMetrics.includes("model") && typeof data?.model === "string" ? data.model : null;
+  const pauseSub = pause && (pause.phase === "example" ? t("obs.pauseExample") : pause.phase === "back" ? t("obs.pauseUpdating")
+    : stateText || t(pause.window === "weekly" ? "obs.weeklyQuota" : "obs.shortQuota"));
+  const sub = pauseSub || stateText || (showShort || showWeekly ? t("obs.remaining")
+    : visibleMetrics.includes("limit") && data?.limit?.reached === false ? t("obs.quotaLeft") : "");
   const classes = [
     "overlay-card",
     `theme-${obsTheme}`,
@@ -257,13 +313,37 @@ function buildCardHtml(provider) {
     obsCompact ? "is-compact" : "",
     !obsBorder ? "no-border" : "",
     obsAccent ? "has-accent" : "",
+    pause ? "is-paused" : "",
   ].filter(Boolean).join(" ");
   const credit = obsHideLogo ? "" : `<footer class="overlay-credit">
       <span>Powered by <strong>ChosToken</strong></span>
       <a href="https://github.com/erchosky/ChosToken" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub · erchosky/ChosToken</a>
     </footer>`;
+  const header = stats => `<div class="overlay-header">
+      ${obsHideLogo ? "" : `<div class="overlay-mark">${icon(provider)}</div>`}
+      <div class="overlay-title"><span class="overlay-name"><strong>${esc(name)}</strong>${modelTag(model)}</span><small class="${stateText || pause?.phase === "back" ? "overlay-status" : ""}"${sub ? "" : " hidden"}>${esc(sub)}</small></div>
+      ${stats}
+    </div>`;
+  const open = `<article class="${classes}" data-tool="${provider}" data-status="${state}" data-pause="${pause?.phase || ""}" style="${cardStyleVars()}" aria-label="${esc(t("obs.card", { name }))}">`;
+  if (pause) {
+    const clock = pause.until
+      ? `<span>${esc(t("obs.pauseBackIn"))}</span><strong class="pause-clock" role="timer" data-until="${pause.until}">${esc(clockLabel(pause.until))}</strong>`
+      : pause.phase === "back" ? "" : `<span>${esc(t("obs.resetUnknown"))}</span>`;
+    return {
+      html: `${open}
+    ${header("")}
+    <div class="pause">
+      <strong class="pause-title">${esc(t(pause.phase === "back" ? "obs.pauseDone" : "obs.pauseTitle"))}</strong>
+      ${clock ? `<div class="pause-back">${clock}</div>` : ""}
+    </div>
+    ${credit}
+  </article>`,
+      displayed: { state, sub, model, tokens: false, api: false, quotas: {} },
+      pauseKey: `${pause.phase}:${pause.until || ""}`,
+    };
+  }
   const displayed = {
-    state, sub,
+    state, sub, model,
     tokens: visibleMetrics.includes("tokens") && (presentNumber(data?.tokens) ? number.format(data.tokens) : "—"),
     api: visibleMetrics.includes("api") && (presentNumber(realApi) ? money.format(realApi) : "—"),
     apiLabel: visibleMetrics.includes("api") && t(presentNumber(realApi) && data?.apiPartial ? "obs.apiPartial" : "obs.apiEstimate"),
@@ -277,26 +357,27 @@ function buildCardHtml(provider) {
     displayed.quotas[key] = { remaining: show && presentQuota(amount) ? amount : null,
       reset: showReset && Number.isFinite(stamp) ? stamp : null };
   }
-  const html = `<article class="${classes}" data-tool="${provider}" data-status="${state}" style="${cardStyleVars()}" aria-label="${esc(t("obs.card", { name }))}">
-    <div class="overlay-header">
-      ${obsHideLogo ? "" : `<div class="overlay-mark">${icon(provider)}</div>`}
-      <div class="overlay-title"><strong>${esc(name)}</strong><small class="${stateText ? "overlay-status" : ""}"${sub ? "" : " hidden"}>${esc(sub)}</small></div>
-      ${tokens}${api}
-    </div>
+  const html = `${open}
+    ${header(tokens + api)}
     ${quotas ? `<div class="quota-list">${quotas}</div>` : ""}
-    ${!quotas && !tokens && !api ? `<p class="overlay-empty">${t("obs.empty")}</p>` : ""}
+    ${!visibleMetrics.length ? `<p class="overlay-empty">${t("obs.empty")}</p>` : ""}
     ${credit}
   </article>`;
-  return { html, displayed };
+  return { html, displayed, pauseKey: "" };
 }
 
 function render(transition = false) {
   if (closed) return;
   output.classList.toggle("is-row-mode", mode === "row");
+  paint(transition);
+  startTicker();
+}
+
+function paint(transition) {
   const styleSig = [mode, obsTheme, obsScale, obsCompact, obsAccent, obsOpacity, obsRadius, obsBorder, obsHideLogo, currency].join("|");
   if (mode === "row") {
     const cards = selected.map(p => buildCardHtml(p));
-    const layout = ["row", ...selected, ...visibleMetrics, styleSig].join("/");
+    const layout = ["row", ...selected, ...visibleMetrics, styleSig, ...cards.map(c => c.pauseKey)].join("/");
     const signature = JSON.stringify(cards.map(c => c.displayed));
     const existing = [...output.querySelectorAll(".overlay-card")];
     if (existing.length === selected.length && layoutSignature === layout) {
@@ -307,15 +388,15 @@ function render(transition = false) {
     }
     layoutSignature = layout;
     viewSignature = signature;
-    output.innerHTML = `<div class="overlay-row">${cards.map(c => c.html).join("")}</div>`;
+    output.innerHTML = `<div class="overlay-row${obsHideLogo ? " is-bare" : ""}">${cards.map(c => c.html).join("")}</div>`;
     renderControls(selected[0]);
     return;
   }
   const previous = output.querySelector(".overlay-card:not(.is-leaving)");
   const creditFocused = previous?.contains(document.activeElement);
   const provider = selected[current];
-  const { html, displayed } = buildCardHtml(provider);
-  const layout = [provider, ...visibleMetrics, styleSig].join("/");
+  const { html, displayed, pauseKey } = buildCardHtml(provider);
+  const layout = [provider, ...visibleMetrics, styleSig, pauseKey].join("/");
   const signature = JSON.stringify(displayed);
   if (previous && layoutSignature === layout) {
     if (signature !== viewSignature) patchValues(previous, displayed);
@@ -413,6 +494,11 @@ function updateSettings() {
   }
   for (const input of form.querySelectorAll('[name="metric"]')) input.checked = visibleMetrics.includes(input.value);
   $("#api-rate").hidden = !visibleMetrics.includes("api");
+  const canPause = visibleMetrics.includes("limit");
+  if (!canPause) examplePause = 0;
+  $("#limit-note").hidden = !canPause;
+  pauseExample.textContent = t(examplePause ? "obs.pauseHideExample" : "obs.pauseShowExample");
+  pauseExample.setAttribute("aria-pressed", String(Boolean(examplePause)));
   form.elements.mode.value = mode;
   form.elements.speed.value = String(speed);
   if (form.elements.obsTheme) form.elements.obsTheme.value = obsTheme;
@@ -563,7 +649,10 @@ if (!obs) $("#api-rate").textContent = t("obs.apiExplanation");
 const updateCountdowns = () => {
   // En fila hay varias tarjetas: cada una se compara con su propia herramienta.
   const cards = [...output.querySelectorAll(".overlay-card:not(.is-leaving)")];
-  if (cards.some(card => card.dataset.status !== getTool(card.dataset.tool).state)) render();
+  if (cards.some(card => {
+    const { state, data } = getTool(card.dataset.tool);
+    return card.dataset.status !== state || card.dataset.pause !== (pauseOf(data)?.phase || "");
+  })) render();
   for (const node of output.querySelectorAll("[data-reset-at]")) {
     const label = resetLabel(Number(node.dataset.resetAt));
     if (node.textContent !== label) node.textContent = label;
@@ -584,7 +673,7 @@ function clearData() {
 }
 function startCountdown() {
   clearInterval(countdown);
-  if (!closed && !revoked && capability && visibleMetrics.some(metric => ["short", "weekly", "reset"].includes(metric))) {
+  if (!closed && !revoked && capability && visibleMetrics.some(metric => ["short", "weekly", "reset", "limit"].includes(metric))) {
     countdown = setInterval(updateCountdowns, 15_000);
   }
 }
@@ -702,6 +791,11 @@ if (obs) {
     paused = !paused;
     render();
     restart();
+  });
+  // Solo en la vista previa: enseña la pausa sin esperar a quedarse sin cuota. Nunca viaja en el enlace.
+  pauseExample.addEventListener("click", () => {
+    examplePause = examplePause ? 0 : Date.now() + 80 * 60_000;
+    updateSettings();
   });
   $("#copy-overlay").addEventListener("click", async () => {
     if (!capability || revoked) return;

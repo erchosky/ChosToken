@@ -21,6 +21,7 @@ def _group_rows(sources, today: str):
     project_sessions: dict[str, dict] = {}
     model_names: dict[str, str] = {}
     activity: set[str] = set()
+    last_models: dict[str, tuple] = {}
     _impact_of = impact.impact_of
     _norm_path = utils.normalize_project_path
     _proj_key = utils.project_key
@@ -36,6 +37,10 @@ def _group_rows(sources, today: str):
         imp = row[7] if len(row) > 7 and row[7] is not None else _impact_of(family, model, None, tokens)
         meta = row[8] if len(row) > 8 and isinstance(row[8], tuple) else None
         breakdown = meta[2] if meta and len(meta) >= 3 else None
+        if meta and meta[0] and not (len(meta) > 3 and meta[3]):  # el modelo de un subagente no es el elegido
+            latest = last_models.get(tool)
+            if latest is None or meta[0] >= latest[0]:
+                last_models[tool] = (meta[0], model)
         key = (day, family, tool, model, folder)
         group = groups.get(key)
         if group is None:
@@ -72,7 +77,7 @@ def _group_rows(sources, today: str):
             if rows is None:
                 rows = ps_map[sess_key] = []
             rows.append((meta[0], day, tokens, disp_m))
-    return groups, folders_meta, project_sessions, model_names, activity
+    return groups, folders_meta, project_sessions, model_names, activity, last_models
 
 
 def _add_group_cost(entry, day, cutoff, today, priced, cost, tokens, missing, unpriced):
@@ -277,7 +282,7 @@ def usage_summary(sources, events=()) -> dict:
     `events` son las listas de actividad de cada lector (`utils._activity`): dan los MCP de cada proyecto."""
     cutoff = utils.period_start()
     today = dt.datetime.now().strftime("%Y-%m-%d")
-    groups, folders, project_sessions, model_names, activity = _group_rows(sources, today)
+    groups, folders, project_sessions, model_names, activity, last_models = _group_rows(sources, today)
 
     by_day: dict[str, dict[str, int]] = {}
     totals: dict[str, int] = {}
@@ -487,6 +492,7 @@ def usage_summary(sources, events=()) -> dict:
             "reference": impact.IMPACT_REFERENCE,
         },
         "streak": streak,
+        "lastModels": {tool: list(latest) for tool, latest in last_models.items()},
         "projects": [_project_row(p) for p in ranked_projects[:12]],
         "projectsByTool": _build_projects_by_tool(ranked_projects),
         "projectsIndex": [_project_index_row(pk, p, project_sessions, project_mcp, today)

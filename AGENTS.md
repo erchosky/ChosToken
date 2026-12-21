@@ -217,7 +217,11 @@ petición siguiente. `/web/<ruta>` sirve solo las extensiones de `WEB_MIME_TYPES
 en caché como inmutable; sin ella, `no-store`. `versioned_html()` añade la revisión e inserta un importmap para los `.js`
 que están directamente en `web/js/` y `web/obs/`.
 
-**OBS.** La vista no contiene cuentas, proyectos ni historial. El secreto y el puerto preferido están en
+**OBS.** La vista no contiene cuentas, proyectos ni historial. `model` es el último modelo de cada herramienta en las últimas 6 h
+(`lastModels`, sin subagentes) y solo si `public_model()` lo reconoce: un nombre propio o de empresa no sale en un directo.
+`limit` marca la pausa cuando están agotadas todas las cuentas visibles de la herramienta y da la hora de la primera que
+vuelve; la cuenta atrás la lleva la propia fuente, sin más consultas. Una métrica nueva va al final de `METRICS`, en
+`overlay.js` y en la validación de `prefs.js`: la clave de un enlace depende de su lista. El secreto y el puerto preferido están en
 `DATA/.overlay-obs.json` y no salen al navegador; las claves se derivan por alcance con HMAC y rotar las invalida todas.
 La espera es larga pero acotada (25 s, 8 a la vez) y no añade consultas a proveedores.
 

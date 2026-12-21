@@ -1,6 +1,18 @@
 // Diccionario mínimo de la fuente y el configurador; no importan el panel privado.
 export const STRINGS = {
   es: {
+    "obs.model": "Modelo en uso",
+    "obs.pauseMetric": "Pausa al agotar la cuota",
+    "obs.pauseHelp": "Si se agotan todas las cuentas de una herramienta, su tarjeta pasa a una cuenta atrás.",
+    "obs.pauseShowExample": "Ver ejemplo",
+    "obs.pauseHideExample": "Quitar ejemplo",
+    "obs.pauseExample": "Ejemplo",
+    "obs.pauseTitle": "Límite alcanzado",
+    "obs.pauseBackIn": "Vuelve en",
+    "obs.pauseDays": "{days} d {clock}",
+    "obs.pauseDone": "¡Cuota reiniciada!",
+    "obs.pauseUpdating": "Actualizando datos…",
+    "obs.quotaLeft": "Con cuota disponible",
     "obs.pageTitle": "Overlay para OBS · ChosToken",
     "obs.title": "Overlay para OBS",
     "obs.intro": "Elige qué cifras se ven en tu directo.",
@@ -74,9 +86,21 @@ export const STRINGS = {
     "obs.radiusLabel": "Bordes redondeados",
     "obs.showBorder": "Mostrar borde",
     "obs.hideLogo": "Ocultar logo y pie",
-    "obs.rowSize": "Fuente de navegador · 720 × 170 px",
+    "obs.rowSize": "Fuente de navegador · 720 × 220 px",
   },
   en: {
+    "obs.model": "Model in use",
+    "obs.pauseMetric": "Pause screen at the limit",
+    "obs.pauseHelp": "When every account of a tool runs out, its card turns into a countdown.",
+    "obs.pauseShowExample": "Show example",
+    "obs.pauseHideExample": "Hide example",
+    "obs.pauseExample": "Example",
+    "obs.pauseTitle": "Limit reached",
+    "obs.pauseBackIn": "Back in",
+    "obs.pauseDays": "{days}d {clock}",
+    "obs.pauseDone": "Quota is back!",
+    "obs.pauseUpdating": "Updating data…",
+    "obs.quotaLeft": "Quota available",
     "obs.pageTitle": "Overlay for OBS · ChosToken",
     "obs.title": "Overlay for OBS",
     "obs.intro": "Choose what viewers see on your stream.",
@@ -150,7 +174,7 @@ export const STRINGS = {
     "obs.radiusLabel": "Corner radius",
     "obs.showBorder": "Show border",
     "obs.hideLogo": "Hide logo & credit",
-    "obs.rowSize": "Browser source · 720 × 170 px",
+    "obs.rowSize": "Browser source · 720 × 220 px",
   }
 };
 const chosen = new URLSearchParams(location.search).get("lang");

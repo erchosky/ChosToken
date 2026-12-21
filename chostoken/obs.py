@@ -6,6 +6,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import tempfile
 import threading
@@ -16,7 +17,13 @@ from chostoken import profile, state, utils
 LINK_FILE = ".overlay-obs.json"
 SERVICES = ("claude", "codex", "antigravity")
 WINDOWS = {18_000: "short", 604_800: "weekly"}
-METRICS = ("short", "weekly", "tokens", "api", "reset")
+# Las nuevas van al final: la clave de un enlace depende de su lista de métricas y los ya copiados deben seguir valiendo.
+METRICS = ("short", "weekly", "tokens", "api", "reset", "model", "limit")
+MODEL_IN_USE_SECONDS = 6 * 3600  # sin uso en este tiempo ya no se puede decir que sea el modelo en uso
+RECENT_READING_SECONDS = 30 * 60
+JUST_RESET_SECONDS = 5 * 60  # como BACK_WAIT en overlay.js: margen para que llegue la primera lectura tras el reinicio
+# Solo familias públicas: un nombre propio o de empresa (ajustes finos, pasarelas) no debe salir en un directo.
+_PUBLIC_MODEL = re.compile(r"(?:(?:[a-z]{2,6}\.)?anthropic\.)?claude-[a-z0-9]|gpt-(?:\d|oss)|o\d|codex-|gemini[- ]\d|gemma[- ]\d")
 DEFAULT_SCOPE = (SERVICES, METRICS[:3])
 
 
@@ -98,6 +105,10 @@ def filter_scope(view, scope):
             if show_reset:
                 quota["resetsAt"] = raw.get("resetsAt")
             visible[key] = quota if any(v is not None for v in quota.values()) else None
+        if "model" in metrics:
+            visible["model"] = row.get("model")
+        if "limit" in metrics:
+            visible["limit"] = row.get("limit")
         has_value = any(v is not None for k, v in visible.items() if k != "apiPartial")
         visible["status"] = row.get("status", "unavailable") if has_value else "unavailable"
         if has_value and service in view.get("_expired_quotas", ()):
@@ -182,7 +193,52 @@ def _number(value):
 
 def _tool():
     return {"status": "unavailable", "tokens": None, "apiUsd": None, "apiPartial": False,
-            "short": None, "weekly": None}
+            "short": None, "weekly": None, "model": None, "limit": None}
+
+
+def public_model(model) -> str | None:
+    """«Opus 5.5», «GPT-5»… o None si no se reconoce como un modelo público."""
+    if not isinstance(model, str) or not _PUBLIC_MODEL.match(model.strip().lower().split("/")[-1]):
+        return None
+    name = profile.model_display(model.strip().split("/")[-1])
+    return name if len(name) <= 32 and re.fullmatch(r"[\w .()+-]+", name) else None
+
+
+def _account_limit(tile, refreshed):
+    """(¿agotada?, reinicio, ventana) de una cuenta, o None si su lectura ya no permite saberlo."""
+    cached = bool(tile.get("stale") or tile.get("cachedAt") or tile.get("offline"))
+    blocked, known = [], False
+    for window in tile.get("windows") or []:
+        metric, used = WINDOWS.get(window.get("windowSeconds")), _number(window.get("usedPercent"))
+        if metric is None or used is None:
+            continue
+        known = True
+        reset = utils.parse_time(window.get("resetsAt"))
+        # Recién reiniciada y aún sin lectura nueva: sigue «volviendo», no con un 0 % que ya no es verdad.
+        if used >= 100 and not (reset and refreshed and (refreshed - reset).total_seconds() > JUST_RESET_SECONDS):
+            blocked.append((reset, metric))
+    if not known:
+        return None
+    if blocked:
+        if any(reset is None for reset, _ in blocked):
+            return None if cached else (True, None, blocked[0][1])
+        # Con la de 5 h y la semanal agotadas no se vuelve hasta que se reinicie la última.
+        return (True, *max(blocked, key=lambda item: item[0]))
+    seen = utils.parse_time(tile.get("cachedAt"))
+    if cached and not (seen and refreshed and (refreshed - seen).total_seconds() <= RECENT_READING_SECONDS):
+        return None
+    return False, None, None
+
+
+def _service_limit(accounts):
+    """Una herramienta está en pausa solo si lo están todas sus cuentas visibles; vuelve con la primera."""
+    if not accounts:
+        return None
+    if not all(reached for reached, _, _ in accounts):
+        return {"reached": False}
+    dated = [item for item in accounts if item[1] is not None]
+    _, reset, metric = min(dated, key=lambda item: item[1]) if dated else accounts[0]
+    return {"reached": True, "window": metric, "resetsAt": utils.iso(reset)}
 
 
 def empty(status):
@@ -229,8 +285,17 @@ def project(data, low_percent: int | None = None):
         if row.get("unpricedTokensToday") or (tokens and (not priced or amount is None)):
             missing_price.add(service)
 
+    newest = {}
+    for label, latest in (data.get("lastModels") or {}).items():
+        service = profile.service_of(label)
+        if service in tools and refreshed and latest[0] >= refreshed.timestamp() - MODEL_IN_USE_SECONDS:
+            newest[service] = max(newest.get(service, (0, "")), tuple(latest))
+    for service, (_, model) in newest.items():
+        tools[service]["model"] = public_model(model)
+
     hidden = set(data.get("hiddenTiles") or ())
     chosen = {}
+    accounts = {}
     for tile in data.get("providers") or []:
         key = tile.get("key")
         if not isinstance(key, str):
@@ -238,6 +303,8 @@ def project(data, low_percent: int | None = None):
         service = key.partition(":")[0]
         if service not in tools or state.tile_hidden(tile, hidden) or tile.get("status") != "ok":
             continue
+        if (limit := _account_limit(tile, refreshed)) is not None:
+            accounts.setdefault(service, []).append(limit)
         cached = bool(tile.get("stale") or tile.get("cachedAt") or tile.get("offline"))
         for window in tile.get("windows") or []:
             metric = WINDOWS.get(window.get("windowSeconds"))
@@ -257,11 +324,12 @@ def project(data, low_percent: int | None = None):
              if w.get("source") in source_services
              and w.get("message", "").startswith(("Lectura incompleta.", "Algunos archivos"))}
     for service, view in tools.items():
+        view["limit"] = _service_limit(accounts.get(service))
         if service in missing_price and service not in known_prices:
             # Una fila histórica con cero hoy no convierte otro uso sin precio en 0 €.
             view["apiUsd"] = None
         view["apiPartial"] = view["apiUsd"] is not None and service in missing_price
-        if any(view[k] is not None for k in ("tokens", "apiUsd", "short", "weekly")):
+        if any(view[k] is not None for k in ("tokens", "apiUsd", "short", "weekly", "model")):
             old_quota = any(chosen.get((service, metric), (False,))[0] for metric in WINDOWS.values())
             view["status"] = "stale" if service in stale or old_quota else "ok"
     return result

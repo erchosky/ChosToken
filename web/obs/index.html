@@ -67,6 +67,10 @@
             <label class="metric-toggle"><span data-i18n="obs.apiEstimate">Valor de API</span><input name="metric" type="checkbox" value="api" aria-describedby="api-rate"><span class="switch-track" aria-hidden="true"></span></label>
             <p id="api-rate" class="metric-note" hidden></p>
             <label class="metric-toggle"><span data-i18n="obs.resetTime">Tiempo hasta reinicio</span><input name="metric" type="checkbox" value="reset"><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.model">Modelo en uso</span><input name="metric" type="checkbox" value="model" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.pauseMetric">Pausa al agotar la cuota</span><input name="metric" type="checkbox" value="limit" aria-describedby="limit-text" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <p id="limit-note" class="metric-note"><span id="limit-text" data-i18n="obs.pauseHelp">Si se agotan todas las cuentas de una herramienta, su tarjeta pasa a una cuenta atrás.</span>
+              <button type="button" class="note-button" id="pause-example" aria-pressed="false" data-i18n="obs.pauseShowExample">Ver ejemplo</button></p>
           </div>
         </fieldset>
         <label class="speed-row" id="speed-row"><span data-i18n="obs.every">Cambiar cada</span>
