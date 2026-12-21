@@ -49,6 +49,97 @@ def _request(server, path: str, *, method: str = "GET", body=None, token: str | 
         conn.close()
 
 
+class AligerarMotor(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        env = patch.multiple(app, HOME=self.root, DATA=self.root, STATE_FILE=self.root / "state.json",
+                             CACHE_FILE=self.root / ".cache" / "parsed.pickle", CACHES={},
+                             SNAPSHOT={"body":None,"bar":None,"at":0}, _last_cache_write=0)
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_caché_incremental_y_rollback(self):
+        import sqlite3
+        from chostoken import parsed_store
+        def read(path):
+            return Path(path).read_bytes()
+        files = [self.root / (str(i) + ".txt") for i in range(24)]
+        c = utils.FileCache(read)
+        for f in files:
+            f.write_bytes(b"0123456789")
+            c.get(str(f))
+        utils.save_disk_cache()
+        files[-1].write_bytes(b"nuevo")
+        c.get(str(files[-1]))
+        with patch.object(parsed_store, "prune", side_effect=sqlite3.OperationalError("disco simulado")):
+            utils.save_disk_cache()
+        self.assertTrue(c.dirty)
+        with patch.object(parsed_store.pickle, "dumps", wraps=parsed_store.pickle.dumps) as counted:
+            utils.save_disk_cache()
+            self.assertEqual(counted.call_count, 1)
+        c.entries.clear()
+        utils.load_disk_cache()
+        self.assertEqual({key: val[1] for key,val in c.entries.items()},
+                         {str(f): f.read_bytes() for f in files})
+
+    def test_tope_y_migracion_cache_anterior(self):
+        import pickle
+        from chostoken import parsed_store
+        def read(path):
+            return Path(path).read_bytes()
+        c = utils.FileCache(read)
+        f=self.root/"registro.txt"
+        f.write_bytes(b"primero")
+        utils.CACHE_FILE.parent.mkdir()
+        prev={"version":utils.CACHE_VERSION,"zone":utils._zone,
+              "caches":{"read":{str(f):(utils.file_stamp(f),b"primero")}}}
+        utils.CACHE_FILE.write_bytes(pickle.dumps(prev))
+        utils.load_disk_cache()
+        self.assertEqual(c.get(str(f)),b"primero")
+        for i in range(100):
+            x=self.root/f"{i:04d}.txt"
+            x.write_bytes(bytes([i])*1024)
+            c.get(str(x))
+        with patch.object(utils,"MAX_PARSED_CACHE",81920):
+            utils.save_disk_cache()
+            self.assertTrue(parsed_store.is_sqlite(utils.CACHE_FILE))
+            self.assertLessEqual(utils.CACHE_FILE.stat().st_size,81920)
+            c.entries.clear()
+            utils.load_disk_cache()
+            self.assertTrue(0<len(c.entries)<101)
+
+    def test_reposo_vista_ligera_detalle_privado_y_revision(self):
+        from chostoken import snapshots
+        detail={"streams":[{"name":"demo@example.test"}]}
+        src={"providers":[],"profile":detail,"hiddenTiles":[],"refreshedAt":"2026-03-04T12:00:00Z"}
+        with patch.object(srv,"collect",return_value=src), patch.object(utils,"save_disk_cache"):
+            srv.refresh()
+        api=_start_server(self)
+        url=lambda arg: _request(api,arg,token=api.capability)
+        self.assertEqual(_request(api,"/api/usage-profile")[0],403)
+        with patch.object(state,"load_state",side_effect=AssertionError("E/S innecesaria")):
+            for _ in range(10):
+                self.assertEqual(url("/api/usage?compact=1")[0],200)
+        doc=srv.SNAPSHOT["document"]
+        self.assertIsNone(doc.blocks["profile"].raw)
+        panel=json.loads(url("/api/usage?view=panel")[2])
+        self.assertNotIn("profile",panel)
+        self.assertIsNone(doc.blocks["profile"].raw)
+        resp=json.loads(url("/api/usage-profile")[2])
+        self.assertNotIn("@",json.dumps(resp))
+        self.assertEqual(resp["profileRevision"],panel["profileRevision"])
+        with patch.object(srv,"collect",return_value=dict(src)),patch.object(utils,"save_disk_cache"):
+            srv.refresh()
+        self.assertIs(doc.blocks["profile"],srv.SNAPSHOT["document"].blocks["profile"])
+        self.assertEqual(json.loads(url("/api/usage-profile")[2]),resp)
+        with patch.object(srv,"collect",return_value=dict(src,profile={"streams":[]})),patch.object(utils,"save_disk_cache"):
+            srv.refresh()
+        self.assertNotEqual(json.loads(url("/api/usage-profile")[2])["profileRevision"],resp["profileRevision"])
+        self.assertIn("profile",json.loads(url("/api/usage")[2]))
+
+
 class PreferenciasYBoolInt(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

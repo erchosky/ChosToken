@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from chostoken import impact, notifications, obs, pricing, profile as profile_mod, state, updater, utils
+from chostoken import impact, notifications, obs, pricing, profile as profile_mod, state, updater, utils, snapshots
 from chostoken.providers import antigravity, claude, codex, gemini
 
 # ---------------------------------------------------------------- agregado y collect()
@@ -32,6 +32,17 @@ from chostoken.providers import antigravity, claude, codex, gemini
 _last_ingestion: dict = {}
 _FAILED_INGESTION = object()
 _summary_memo = utils.LastResult()
+_profile_merge = (None, None)
+
+def merged_profile(parts, plans):
+    global _profile_merge
+    before, last = _profile_merge
+    key = (dt.date.today(), pricing.PRICES["version"], tuple(sorted(plans.items())), tuple(parts))
+    if before and key[:3] == before[:3] and all(x is y for x, y in zip(key[3], before[3])):
+        return last
+    result = dict(profile_mod.merge_profile_parts(parts), plans=plans)
+    _profile_merge = key, result
+    return result
 
 
 def collect(force: bool = False, scrub: bool = True) -> dict:
@@ -91,13 +102,12 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         # Cada fuente con su actividad: al usar una herramienta solo se recalcula su parte del perfil.
         parts = (("claude", records), ("codex", codex_records), ("antigravity", antigravity_records),
                  ("gemini", gemini_records))
-        profile_data = utils.safe("perfil", {"streams": []}, lambda: profile_mod.merge_profile_parts([
-            profile_mod._profile_memo[name].get((rows, utils._activity.get(name, ())),
-                                                lambda rows=rows, name=name: profile_mod.profile_part(rows, utils._activity.get(name, ())))
-            for name, rows in parts]))
         plans = {tile.get("name"): tile.get("plan") for tile in providers
                  if isinstance(tile, dict) and tile.get("plan") and tile.get("name")}
-        profile_data = dict(profile_data, plans=plans)
+        profile_data = utils.safe("perfil", {"streams": []}, lambda: merged_profile([
+            profile_mod._profile_memo[name].get((rows, utils._activity.get(name, ())),
+                                                lambda rows=rows, name=name: profile_mod.profile_part(rows, utils._activity.get(name, ())))
+            for name, rows in parts], plans))
         current_state = state.load_state()
         result = {
             "refreshedAt": utils.iso(dt.datetime.now(dt.timezone.utc)),
@@ -332,7 +342,7 @@ _scrub_in_refresh = threading.local()  # refresh() comprueba los correos sobre e
 def refresh_failed():
     """Hay una lectura anterior visible, pero el último intento terminado falló."""
     with _refresh_lock:
-        return bool(_last_refresh_failed and _inflight is None and SNAPSHOT["body"] is not None)
+        return bool(_last_refresh_failed and _inflight is None and (SNAPSHOT["body"] is not None or SNAPSHOT.get("document") is not None))
 
 
 def refresh(force: bool = False):
@@ -345,18 +355,19 @@ def refresh(force: bool = False):
     finally:
         _scrub_in_refresh.on = False
     hidden = set(data.get("hiddenTiles") or [])
-    alerts = utils.safe("notificaciones", [], notifications.evaluate_notifications, data["providers"], hidden)
+    # Una sola lectura de las preferencias para las tres reglas y el formato de bandeja.
+    with _refresh_lock:
+        pref_revision = SNAPSHOT.get("pref_revision", 0)
+        previous = SNAPSHOT.get("document")
     current_state = state.load_state()
     notify_enabled = bool(state.get_pref("notifyEnabled", current_state))
     lang = state.get_pref("lang", current_state)
-    data["alerts"] = alerts
-    data["notifyEnabled"] = notify_enabled
-    data["lang"] = lang
-    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
-    if b"@" in body:  # una sola serialización si no hay ninguna arroba (lo normal)
-        data = utils.private_copy(data)
-        alerts = data["alerts"]
-        body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    alerts = utils.safe("notificaciones", [], lambda: notifications.evaluate_notifications(
+        data["providers"], hidden, notify_enabled=notify_enabled,
+        low_percent=state.get_pref("notifyLowPercent", current_state),
+        notify_reset=state.get_pref("notifyReset", current_state)))
+    data = dict(data, alerts=alerts, notifyEnabled=notify_enabled, lang=lang)
+    document = snapshots.Document(data, previous)
     bar = []
     for provider in data["providers"]:
         if provider.get("status") != "ok" or state.tile_hidden(provider, hidden):
@@ -368,15 +379,18 @@ def refresh(force: bool = False):
                         "stale": bool(provider.get("stale") or provider.get("cachedAt")),
                         "cachedAt": provider.get("cachedAt"),
                         "remaining": max(0, min(100, 100 - max(used)))})
-    bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
-    compact_body = json.dumps(
-        {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts},
-        separators=(",", ":"), allow_nan=False,
-    ).encode()
+    bar_body = snapshots.encode(bar)
+    compact_values = {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts}
+    compact_body = snapshots.encode(compact_values)
     # El overlay publica solo una proyección independiente del JSON privado del panel.
     overlay = utils.safe("overlay OBS", obs.empty("unavailable"), obs.project, data)
     with _overlay_changed:
-        SNAPSHOT.update(body=body, bar=bar_body, compact=compact_body, bar_rows=bar, overlay=overlay,
+        # No pisar un cambio de preferencias que coincidió con esta lectura.
+        if SNAPSHOT.get("pref_revision", 0) != pref_revision:
+            compact_values.update(SNAPSHOT.get("pref_edits", {}))
+            compact_body = None
+        SNAPSHOT.update(body=None, document=document, bar=bar_body, compact=compact_body,
+                        compact_values=compact_values, overlay=overlay,
                         overlay_version=SNAPSHOT.get("overlay_version", 0) + 1, overlay_day=local_day,
                         at=time.monotonic(), refreshed=data.get("refreshedAt"))
         _last_refresh_failed = False
@@ -661,6 +675,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 if not state.save_state(name, value):
                     return self.send(503, b"Sin acceso al estado", "text/plain")
+                if name in ("notifyEnabled", "lang"):
+                    with _refresh_lock:
+                        SNAPSHOT["pref_revision"] = SNAPSHOT.get("pref_revision", 0) + 1
+                        SNAPSHOT.setdefault("pref_edits", {})[name] = value
+                        if "compact_values" in SNAPSHOT:
+                            SNAPSHOT["compact_values"] = dict(SNAPSHOT["compact_values"], **{name: value})
+                            SNAPSHOT["compact"] = None
                 return self.send(200, b"{}", "application/json")
             if self.path == "/api/aliases":
                 if "key" not in payload:
@@ -816,6 +837,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, b"chostoken", "text/plain")
         if route in ("/", "/index.html"):
             return self.send(200, (utils.HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        if route == "/api/usage-profile":
+            with _refresh_lock:
+                document = SNAPSHOT.get("document")
+            if document is None:
+                return self.send(202, b'{"loading":true}', "application/json")
+            return self.send(200, document.bytes("profile"), "application/json")
         if route == "/api/usage":
             LAST_SEEN[0] = time.monotonic()
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -823,7 +850,7 @@ class Handler(BaseHTTPRequestHandler):
             bar = query.get("bar") == ["1"]
             compact = query.get("compact") == ["1"]
             light = bar or compact
-            first = SNAPSHOT["body"] is None
+            first = SNAPSHOT["body"] is None and SNAPSHOT.get("document") is None
             done = _inflight
             if force or first or time.monotonic() - SNAPSHOT["at"] > 45:
                 done = refresh_in_background(force)
@@ -832,31 +859,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(202, b'{"loading":true}', "application/json")
             # El cuerpo, su fecha y la señal de actualización corresponden a la misma lectura.
             with _refresh_lock:
-                if compact:
-                    bar_rows = SNAPSHOT.get("bar_rows")
-                    raw_bar = SNAPSHOT.get("bar")
-                    body = None
-                    if bar_rows is None and raw_bar is not None:
-                        try:
-                            bar_rows = json.loads(raw_bar)
-                        except ValueError:
-                            bar_rows = None
-                    if bar_rows is not None:
-                        current_state = state.load_state()
-                        body = json.dumps({
-                            "bar": bar_rows,
-                            "notifyEnabled": bool(state.get_pref("notifyEnabled", current_state)),
-                            "lang": state.get_pref("lang", current_state),
-                            "alerts": notifications.current_alerts(),
-                        }, separators=(",", ":"), allow_nan=False).encode()
-                else:
-                    body = SNAPSHOT["bar" if bar else "body"]
+                compact_values = SNAPSHOT.get("compact_values") if compact else None
+                document = SNAPSHOT.get("document") if not light else None
+                body = SNAPSHOT.get("compact" if compact else "bar" if bar else "body")
                 refreshed = SNAPSHOT.get("refreshed")
                 self.usage_updating = _inflight is not None
-            if body is None:
-                return self.send(202 if self.usage_updating else 503, b'{"loading":true}', "application/json")
             if not light and refreshed and self.headers.get("X-ChosToken-Since") == refreshed:
                 return self.send(204, b"", "application/json")
+            if compact and body is None and compact_values is not None:
+                body = snapshots.encode(compact_values)
+                with _refresh_lock:
+                    if compact_values is SNAPSHOT.get("compact_values"):
+                        SNAPSHOT["compact"] = body
+            if document is not None:
+                body = document.bytes("panel" if query.get("view") == ["panel"] else "full")
+            if body is None:
+                return self.send(202 if self.usage_updating else 503, b'{"loading":true}', "application/json")
             return self.send(200, body, "application/json")
         self.send(404, b"No encontrado", "text/plain")
 

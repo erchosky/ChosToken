@@ -228,4 +228,4 @@ class IngestionRegression(unittest.TestCase):
                 self.assertTrue(app.refresh_failed())
                 self.assertTrue(app.refresh_in_background(force=True).wait(5))
                 self.assertFalse(app.refresh_failed())
-                self.assertTrue(json.loads(app.SNAPSHOT["body"])["ok"])
+                self.assertTrue(json.loads(app.SNAPSHOT["document"].bytes())["ok"])
