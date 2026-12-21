@@ -44,12 +44,18 @@ def init(db):
 
 def read(path, detached):
     """Una fila cada vez; un valor corrupto no invalida todo el historial."""
+    from chostoken import state
     with closing(connect(path, True)) as db:
         if not current(db):
             return
         for reader, source, payload in db.execute("SELECT reader,path,payload FROM entries"):
             cache = utils.CACHES.get(reader)
-            if cache is None or not isinstance(payload, bytes):
+            if cache is None or not isinstance(payload, bytes) or not isinstance(source, str):
+                continue
+            if state.unlinked_cache_path(source, detached):
+                # Si el equipo se apagó tras desvincular y antes de vaciar, no recuperar la ruta.
+                cache.pending.add(source)
+                cache.dirty = True
                 continue
             try:
                 entry = utils.CacheReader(io.BytesIO(payload)).load()
@@ -133,7 +139,7 @@ def save(path, detached):
                     try:
                         os.stat(key)
                     except (FileNotFoundError,NotADirectoryError):
-                        if getattr(utils,"inventory_path_unavailable",lambda _:False)(key):
+                        if utils.inventory_path_unavailable(key):
                             continue
                     except OSError:
                         continue  # una interrupción de permisos no es una baja

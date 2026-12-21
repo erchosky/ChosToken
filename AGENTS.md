@@ -200,7 +200,7 @@ más nueva. El mensaje `instalar-actualizacion` debe mantenerse entre versiones.
 - `claude_records()` no recalcula nada si no ha cambiado ningún registro.
 - Los límites (red y `agy`) se consultan en paralelo dentro de `collect()`.
 - El servidor responde con la última instantánea y refresca en segundo plano (`SNAPSHOT`). La bandeja compacta no relee preferencias en cada consulta. `GET /api/usage?view=panel` no incluye `profile`; `GET /api/usage-profile` lee el detalle con `profileRevision` de la última publicación y nunca provoca otra recogida. La ruta histórica sin `view` conserva la respuesta completa. Los bloques JSON se forman al pedirlos; los datos mutables se congelan antes de publicar.
-- La caché regenerable sigue en `.cache/parsed.pickle` por compatibilidad de rutas. El contenido nuevo es SQLite, con transacciones y tope de 96 MiB. El lector entiende el formato antiguo y lo migra en una sustitución atómica al guardar. No distribuir bases de caché, ni sus temporales o diarios.
+- La caché regenerable sigue en `.cache/parsed.pickle` por compatibilidad de rutas. El contenido nuevo es SQLite, con transacciones y tope de 96 MiB. El lector entiende el formato antiguo y lo migra en una sustitución atómica al guardar si conserva la misma versión de parsers y zona; si no, los valores se reconstruyen. No distribuir bases de caché, ni sus temporales o diarios.
 - El perfil se calcula por fuente (`profile_part`, memorizada en `_profile_memo` con sus registros y su
   `_activity`) y se une con `merge_profile_parts`: al usar una herramienta solo se recalcula su parte. El
   resultado es idéntico a `profile_summary()`, que hace lo mismo con todo junto (la usan los tests).
