@@ -590,51 +590,67 @@
 
   <section class="prefs-section" id="dataSection" tabindex="-1">
     <h3><i data-icon="download"></i><span data-i18n="prefs.exportTitle">Exportación de datos</span></h3>
-    <p class="muted" style="margin-top:0" data-i18n="prefs.exportHint">Descarga tus datos crudos en CSV (hojas de cálculo / clientes) o JSON sin credenciales ni correos.</p>
-    <div class="prefs-btn-grid">
-      <button type="button" data-export-kind="daily" data-export-fmt="csv"><i data-icon="table"></i><span data-i18n="prefs.exportDailyCsv">Consumo diario (CSV)</span></button>
-      <button type="button" data-export-kind="projects" data-export-fmt="csv"><i data-icon="folder"></i><span data-i18n="prefs.exportProjectsCsv">Proyectos (CSV)</span></button>
-      <button type="button" data-export-kind="models" data-export-fmt="csv"><i data-icon="layers"></i><span data-i18n="prefs.exportModelsCsv">Modelos (CSV)</span></button>
-      <button type="button" data-export-kind="all" data-export-fmt="json"><i data-icon="download"></i><span data-i18n="prefs.exportAllJson">Todo (JSON)</span></button>
+    <div class="prefs-row prefs-row-block">
+      <div class="prefs-row-label"><small data-i18n="prefs.exportHint">Descarga tus datos crudos en CSV (hojas de cálculo / clientes) o JSON sin credenciales ni correos.</small></div>
+      <div class="prefs-btn-grid">
+        <button type="button" data-export-kind="daily" data-export-fmt="csv"><i data-icon="table"></i><span data-i18n="prefs.exportDailyCsv">Consumo diario (CSV)</span></button>
+        <button type="button" data-export-kind="projects" data-export-fmt="csv"><i data-icon="folder"></i><span data-i18n="prefs.exportProjectsCsv">Proyectos (CSV)</span></button>
+        <button type="button" data-export-kind="models" data-export-fmt="csv"><i data-icon="layers"></i><span data-i18n="prefs.exportModelsCsv">Modelos (CSV)</span></button>
+        <button type="button" data-export-kind="all" data-export-fmt="json"><i data-icon="download"></i><span data-i18n="prefs.exportAllJson">Todo (JSON)</span></button>
+      </div>
     </div>
-    <h3 style="margin-top:16px"><i data-icon="upload"></i><span data-i18n="prefs.backupTitle">Copia de seguridad</span></h3>
-    <p class="muted" style="margin-top:0" data-i18n="prefs.backupHint">Guarda o restaura preferencias, alias, perfil, orden de tarjetas e historial de cuotas (sin credenciales ni correos).</p>
-    <div class="prefs-btn-grid">
-      <button type="button" id="prefBackupExport"><i data-icon="download"></i><span data-i18n="prefs.backupExport">Exportar copia</span></button>
-      <button type="button" id="prefBackupImport"><i data-icon="upload"></i><span data-i18n="prefs.backupImport">Importar copia</span></button>
+  </section>
+
+  <section class="prefs-section">
+    <h3><i data-icon="upload"></i><span data-i18n="prefs.backupTitle">Copia de seguridad</span></h3>
+    <div class="prefs-row prefs-row-block">
+      <div class="prefs-row-label"><small data-i18n="prefs.backupHint">Guarda o restaura preferencias, alias, perfil, orden de tarjetas e historial de cuotas (sin credenciales ni correos).</small></div>
+      <div class="prefs-btn-grid">
+        <button type="button" id="prefBackupExport"><i data-icon="download"></i><span data-i18n="prefs.backupExport">Exportar copia</span></button>
+        <button type="button" id="prefBackupImport"><i data-icon="upload"></i><span data-i18n="prefs.backupImport">Importar copia</span></button>
+      </div>
       <input type="file" id="prefBackupFile" accept="application/json,.json" hidden>
     </div>
-    <p id="prefDataStatus" role="status" hidden style="margin-top:8px;font-size:12px;color:var(--codex)"></p>
-    <p id="prefDataError" class="warning" role="alert" hidden style="margin-top:8px;font-size:12px"></p>
+    <p id="prefDataStatus" class="prefs-status" role="status" hidden></p>
+    <p id="prefDataError" class="warning prefs-status" role="alert" hidden></p>
   </section>
 
   <section class="prefs-section" id="streaming" tabindex="-1">
     <h3><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h3>
     <div class="prefs-row">
       <div class="prefs-row-label"><small data-i18n="prefs.overlayHint">Muestra tus cuotas y tokens en directo.</small></div>
-      <button id="prefOverlayOpen" type="button" aria-haspopup="dialog" aria-controls="prefsOverlayDialog" data-i18n="prefs.overlayConfigure">Configurar</button>
+      <button id="prefOverlayOpen" type="button" aria-haspopup="dialog" aria-controls="prefsOverlayDialog"><i data-icon="sliders"></i><span data-i18n="prefs.overlayConfigure">Configurar</span></button>
     </div>
-    <h3 style="margin-top:16px"><i data-icon="grid"></i><span data-i18n="prefs.streamdeckTitle">Stream Deck</span></h3>
-    <p class="muted" style="margin-top:0" data-i18n="prefs.streamdeckHint">Reutiliza la clave segura de solo lectura de OBS para mostrar el % libre en una tecla de Stream Deck.</p>
-    <div class="prefs-sd-controls">
-      <label><span data-i18n="prefs.streamdeckTool">Herramienta</span>
-        <select id="sdTool">
-          <option value="" data-i18n="prefs.streamdeckAll">Mínimo global</option>
-          <option value="claude">Claude</option>
-          <option value="codex">Codex</option>
-          <option value="antigravity">Antigravity</option>
-        </select>
-      </label>
-      <label><span data-i18n="prefs.streamdeckWindow">Ventana</span>
-        <select id="sdWindow">
-          <option value="short" data-i18n="prefs.streamdeckShort">5 horas</option>
-          <option value="weekly" data-i18n="prefs.streamdeckWeekly">Semanal</option>
-        </select>
-      </label>
-      <button type="button" id="sdCopyJson"><i data-icon="copy"></i><span data-i18n="prefs.streamdeckCopyJson">Copiar URL JSON</span></button>
-      <button type="button" id="sdCopySvg"><i data-icon="copy"></i><span data-i18n="prefs.streamdeckCopySvg">Copiar URL icono SVG</span></button>
+  </section>
+
+  <section class="prefs-section">
+    <h3><i data-icon="grid"></i><span data-i18n="prefs.streamdeckTitle">Stream Deck</span></h3>
+    <div class="prefs-row">
+      <div class="prefs-row-label"><small data-i18n="prefs.streamdeckHint">Reutiliza la clave segura de solo lectura de OBS para mostrar el % libre en una tecla de Stream Deck.</small></div>
     </div>
-    <p class="muted" style="margin-top:6px" data-i18n="prefs.streamdeckNote"></p>
+    <div class="prefs-row prefs-sub">
+      <label class="prefs-row-label" for="sdTool"><span data-i18n="prefs.streamdeckTool">Herramienta</span></label>
+      <select id="sdTool" class="prefs-select">
+        <option value="" data-i18n="prefs.streamdeckAll">Mínimo global</option>
+        <option value="claude">Claude</option>
+        <option value="codex">Codex</option>
+        <option value="antigravity">Antigravity</option>
+      </select>
+    </div>
+    <div class="prefs-row prefs-sub">
+      <label class="prefs-row-label" for="sdWindow"><span data-i18n="prefs.streamdeckWindow">Ventana</span></label>
+      <select id="sdWindow" class="prefs-select">
+        <option value="short" data-i18n="prefs.streamdeckShort">5 horas</option>
+        <option value="weekly" data-i18n="prefs.streamdeckWeekly">Semanal</option>
+      </select>
+    </div>
+    <div class="prefs-row prefs-row-block">
+      <div class="prefs-row-label"><small data-i18n="prefs.streamdeckNote"></small></div>
+      <div class="prefs-btn-grid">
+        <button type="button" id="sdCopyJson"><i data-icon="copy"></i><span data-i18n="prefs.streamdeckCopyJson">Copiar URL JSON</span></button>
+        <button type="button" id="sdCopySvg"><i data-icon="copy"></i><span data-i18n="prefs.streamdeckCopySvg">Copiar URL icono SVG</span></button>
+      </div>
+    </div>
   </section>
 
   <section class="prefs-section" id="names" tabindex="-1">

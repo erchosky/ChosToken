@@ -509,10 +509,18 @@ html.battery-saver dialog::backdrop {
 .proj-detail-session { display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 8px; background: var(--card); }
 
 /* Preferencias: controles extra (exportación, backup, Stream Deck, horas de silencio) */
-.prefs-btn-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+/* Mismo patrón que el resto de filas: texto arriba y botones del mismo ancho, en rejilla. */
+.prefs-row-block { flex-direction: column; align-items: stretch; gap: 10px; }
+.prefs-row-block .prefs-row-label { flex: none; }
+.prefs-btn-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.prefs-btn-grid button { justify-content: flex-start; gap: 8px; min-height: 38px; padding: 7px 12px; font-size: 13px; }
+.prefs-btn-grid button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prefs-btn-grid .icon, #prefOverlayOpen .icon { width: 16px; height: 16px; flex: none; color: var(--accent); }
+#prefOverlayOpen { gap: 7px; }
+.prefs-status { margin-top: 8px; font-size: 12px; }
+#prefDataStatus { color: var(--codex); }
 .prefs-quiet-times { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.prefs-sd-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
-.prefs-sd-controls select { min-height: 34px; font-size: 12px; padding: 4px 8px; }
+@media (max-width: 460px) { .prefs-btn-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* Desgloses */
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
@@ -924,7 +932,9 @@ kbd { font: 600 12px var(--sans); display: inline-block; padding: 4px 8px; borde
 #prefsDialog { scroll-padding-top: 130px; }
 .prefs-links { display: flex; gap: 4px; background: var(--card); padding: 10px 0; border-bottom: 1px solid var(--border); position: sticky; top: 62px; z-index: 1; }
 .prefs-links button { gap: 6px; flex: 1; border-color: transparent; padding-inline: 5px; background: transparent; color: var(--dim); }
-.prefs-links button:is(:hover,[aria-current]) { background: var(--accent-soft); color: var(--accent-soft-fg); }
+.prefs-links button[aria-current] { background: var(--accent-soft); color: var(--accent-soft-fg); }
+/* Pasar el ratón ya no se confunde con la pestaña activa (antes tenían el mismo color). */
+.prefs-links button:hover:not([aria-current]) { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); color: var(--text); }
 .prefs-links .icon { width: 16px; height: 16px; }
 #aliasSearchBox { margin: 12px 0 6px; }
 #aliasSearch { width: 100%; padding-left: 38px; }

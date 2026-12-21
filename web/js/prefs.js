@@ -448,17 +448,33 @@ export function initPrefs({ onLanguageChanged } = {}) {
   const prefsDialog = byId("prefsDialog");
   const jumpIds = ["appearance", "notifications", "dataSection", "streaming", "names"];
   let prefsScrollRaf = 0;
+  // Tras pulsar una pestaña manda la pestaña pulsada hasta que el desplazamiento termina: antes el cálculo
+  // por posición (umbral de 120 px frente a un margen de salto de 130 px) marcaba la sección anterior.
+  let jumping = false, jumpSettle = 0;
+  const releaseJump = delay => {
+    clearTimeout(jumpSettle);
+    jumpSettle = setTimeout(() => { jumping = false; }, delay);
+  };
+  const activeFromScroll = () => {
+    // La sección activa es la última cuyo título ya pasó bajo la barra de pestañas (fija arriba).
+    const edge = (prefsDialog.querySelector(".prefs-links")?.getBoundingClientRect().bottom ?? 0) + 16;
+    let active = jumpIds[0];
+    for (const id of jumpIds) {
+      const sec = byId(id);
+      if (sec && sec.getBoundingClientRect().top <= edge) active = id;
+    }
+    // Al final del todo, la última sección aunque sea corta y no llegue arriba.
+    const last = byId(jumpIds.at(-1));
+    if (prefsDialog.scrollTop + prefsDialog.clientHeight >= prefsDialog.scrollHeight - 4 &&
+        last && last.getBoundingClientRect().top < prefsDialog.getBoundingClientRect().bottom) active = jumpIds.at(-1);
+    return active;
+  };
   prefsDialog?.addEventListener("scroll", () => {
+    if (jumping) { releaseJump(160); return; }
     if (prefsScrollRaf) return;
     prefsScrollRaf = requestAnimationFrame(() => {
       prefsScrollRaf = 0;
-      const top = prefsDialog.scrollTop + 120;
-      let active = jumpIds[0];
-      for (const id of jumpIds) {
-        const sec = byId(id);
-        if (sec && sec.offsetTop <= top) active = id;
-      }
-      setActivePrefsTab(active);
+      setActivePrefsTab(activeFromScroll());
     });
   }, { passive: true });
 
@@ -479,11 +495,12 @@ export function initPrefs({ onLanguageChanged } = {}) {
   byId("aliasSearch").addEventListener("input", filterAliases);
   byId("aliasesRetry").addEventListener("click", loadAliases);
   document.querySelectorAll("[data-jump]").forEach(button => button.addEventListener("click", () => {
-    for (const link of document.querySelectorAll("[data-jump]")) link.removeAttribute("aria-current");
-    button.setAttribute("aria-current", "location");
+    jumping = true;
+    setActivePrefsTab(button.dataset.jump);
     const section = byId(button.dataset.jump);
     section.focus({ preventScroll: true });
     section.scrollIntoView({ block: "start" });
+    releaseJump(400);  // si no hay nada que desplazar, se libera igual
   }));
 
   const overlayOpen = byId("prefOverlayOpen");
