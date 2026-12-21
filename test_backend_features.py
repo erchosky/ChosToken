@@ -120,7 +120,7 @@ class AligerarMotor(unittest.TestCase):
         url=lambda arg: _request(api,arg,token=api.capability)
         self.assertEqual(_request(api,"/api/usage-profile")[0],403)
         with patch.object(state,"load_state",side_effect=AssertionError("E/S innecesaria")):
-            for _ in range(10):
+            for _ in range(100):
                 self.assertEqual(url("/api/usage?compact=1")[0],200)
         doc=srv.SNAPSHOT["document"]
         self.assertIsNone(doc.blocks["profile"].raw)
