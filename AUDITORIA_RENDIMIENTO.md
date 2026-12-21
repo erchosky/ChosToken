@@ -122,3 +122,11 @@ node tests/e2e/obs_perf.cjs > medicion.json
 - Para A/B ejecutar **el mismo controlador y fixture** fijando `CHOSTOKEN_TEST_ROOT` a cada checkout. Mismo ordenador, mismo Python/Chromium y periodo. Ejecutar al menos cinco rondas alternando A/B y comparar mediana y dispersión por escenario; usar sesiones largas aparte. `CHOSTOKEN_PYTHON` permite seleccionar el intérprete. `CHOSTOKEN_IDLE_CPU_MS` activa un presupuesto local opcional para la CPU de reposo en el periodo elegido; CI no promete ni fuerza cifras de una máquina particular.
 - `node tests/e2e/obs_perf.cjs --check` comprueba en un navegador el valor inicial, cambio aproximadamente un segundo después de publicar (no un sondeo fijo de 20 s), datos antiguos al fallar, recuperación tras perder transporte y revocación sin seguir mostrando cifras. La prueba cuenta las únicas colecciones permitidas; las peticiones del overlay no pueden generar más.
 - Para una afirmación sobre batería/consumo final se necesita además comparar las aplicaciones empaquetadas en un Windows y un Mac, con la misma carga y OBS real, midiendo el árbol de procesos y distinguiendo OBS sin fuente frente a OBS con fuente. Los resultados del navegador sintético no sustituyen esa prueba.
+
+### Microprueba del motor y la caché (Windows, sintética)
+
+`python -B tests/perf_motor.py <checkout>` usa el mismo corpus artificial en ambos árboles, sin aplicación instalada, OBS ni proveedores. Comparación local de la base `91b5e8a` frente a la persistencia incremental y la proyección diferida:
+
+- Doce publicaciones solo para bandeja, con Perfil sintético de 9.600 días: 0,483 s → 0,003 s en total. Mide el coste de publicación, no el de leer el historial; la recolección se sustituye por una fuente fija.
+- Guardar un único cambio entre 800 archivos artificiales de aproximadamente 4 KiB: 3.346.040 → 41.524 bytes escritos según el contador de proceso de Windows; pico de asignaciones Python durante esa escritura, 4.951.174 → 18.162 bytes (`tracemalloc`, no RSS global).
+- Los valores de CPU inferiores a la resolución del reloj no significan «cero CPU». El ahorro con proyectos y discos reales no se deduce de esta microprueba.
