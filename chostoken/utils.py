@@ -14,7 +14,6 @@ import ntpath
 import os
 from pathlib import Path
 import pickle
-import platform
 import re
 import shutil
 import sqlite3
@@ -39,7 +38,20 @@ ANTIGRAVITY_DIRS = [
     for name in ("antigravity", "antigravity-ide", "antigravity-insiders", "antigravity-cli")
 ]
 DAYS = 30
-SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
+
+
+def _system_name(platform_id: str) -> str:
+    # platform.system() consulta más que el nombre. Si WMI falla en Windows,
+    # la biblioteca estándar puede arrancar «cmd /c ver» incluso en pythonw.exe.
+    name = {"win32": "Windows", "darwin": "Darwin", "linux": "Linux"}.get(platform_id)
+    if name is not None:
+        return name
+    # Mantener el comportamiento previo en otros intérpretes/plataformas.
+    import platform
+    return platform.system()
+
+
+SYSTEM = _system_name(sys.platform)
 VERSION = "1.5"  # única fuente de la versión: la usan las peticiones y distribuir.py
 USER_AGENT = f"ChosToken/{VERSION}"
 
