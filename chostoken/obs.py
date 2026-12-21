@@ -44,6 +44,33 @@ def scope_from_query(query):
     return _scope(query["tools"][0].split(","), query["metrics"][0].split(",") if query["metrics"][0] else [])
 
 
+def quota_clock(view, scope, now):
+    """Solo ventanas elegidas: estado vencido y tiempo hasta el siguiente cambio, sin publicar la fecha."""
+    expired = []
+    next_seconds = None
+    services, metrics = scope
+    windows = [name for name in WINDOWS.values() if name in metrics]
+    if not windows and "reset" in metrics:
+        windows = list(WINDOWS.values())
+    if not windows:
+        return (), None
+    for service in services:
+        row = view["tools"].get(service) or {}
+        if row.get("status") != "ok":
+            continue
+        delays = []
+        for name in windows:
+            stamp = utils.parse_time((row.get(name) or {}).get("resetsAt"))
+            if stamp is not None:
+                delays.append((stamp - now).total_seconds())
+        if any(delay <= 0 for delay in delays):
+            expired.append(service)
+        elif delays:
+            nearest = min(delays)
+            next_seconds = nearest if next_seconds is None else min(next_seconds, nearest)
+    return tuple(expired), next_seconds
+
+
 def filter_scope(view, scope):
     """Proyección mínima: nunca incluye cifras o reinicios no elegidos para esta fuente."""
     tools, metrics = scope
@@ -71,6 +98,8 @@ def filter_scope(view, scope):
             visible[key] = quota if any(v is not None for v in quota.values()) else None
         has_value = any(v is not None for k, v in visible.items() if k != "apiPartial")
         visible["status"] = row.get("status", "unavailable") if has_value else "unavailable"
+        if has_value and service in view.get("_expired_quotas", ()):
+            visible["status"] = "stale"
         result["tools"][service] = visible
     return result
 
