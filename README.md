@@ -56,7 +56,7 @@ Antigravity y Gemini para Mac se detectan automáticamente si hay datos compatib
 
 ## Descarga e instalación
 
-Esta rama contiene el código de la **1.5.4**. Para instalar la última versión publicada, abre [Descargas](../../releases/latest). Allí tienes el instalador de Windows, el ZIP de Mac y el ZIP completo con ambas y el código editable. Las apps de escritorio ya traen Python. Cuando sale una versión nueva, ChosToken te avisa y tú decides cuándo descargarla y pulsar **Reiniciar e instalar**.
+Esta rama contiene el código de la **1.5.5**. Para instalar la última versión publicada, abre [Descargas](../../releases/latest). Allí tienes el instalador de Windows, el ZIP de Mac y el ZIP completo con ambas y el código editable. Las apps de escritorio ya traen Python. Cuando sale una versión nueva, ChosToken te avisa y tú decides cuándo descargarla y pulsar **Reiniciar e instalar**.
 
 ### macOS
 
