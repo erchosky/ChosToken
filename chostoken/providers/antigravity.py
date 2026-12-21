@@ -224,9 +224,12 @@ def read_antigravity_rows(connection, path):
             return None  # 2017–2100: fuera de eso es un dato dañado (o en ms)
         return dt.datetime.fromtimestamp(stamp, dt.timezone.utc)
 
+    # Con texto, SQLite convierte cada paso (hasta varios MB) antes de buscar; con bytes busca directamente.
+    # El prefijo común descarta casi todos los pasos con una sola pasada en vez de dos.
     tool_steps = list(connection.execute(
-        "select idx,step_payload from steps where idx>? and "
-        "(instr(step_payload, 'generate_image')>0 or instr(step_payload, 'generate_video')>0)", (start,)))
+        "select idx,step_payload from steps where idx>? and instr(step_payload, ?)>0 and "
+        "(instr(step_payload, ?)>0 or instr(step_payload, ?)>0)",
+        (start, b"generate_", b"generate_image", b"generate_video")))
     if tool_steps:
         _prefetch_step_meta(connection, steps, (idx for idx, _ in tool_steps))
     for idx, payload in tool_steps:

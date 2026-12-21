@@ -89,6 +89,17 @@ def tool_use_block(raw: bytes) -> bool:
     return raw.count(b'"tool_use"') > raw.count(_STOP_TOOL_USE)
 
 
+def tool_result_line(raw: bytes) -> bool:
+    """¿Es la respuesta de una herramienta? Son la mitad de los bytes de los registros y nunca traen
+    consumo ni actividad: se descartan mirando solo el principio, sin recorrer la salida entera.
+
+    Dentro de un texto JSON las comillas van escapadas, así que estas marcas solo aparecen como campos. En
+    una fila de asistente el primer «type» es el del mensaje («message»), nunca «user»."""
+    first = raw.find(b'"type":"', 0, 4096)
+    return (first >= 0 and raw.startswith(b'"type":"user"', first)
+            and raw.find(b'"type":"tool_result"', first, first + 1024) >= 0)
+
+
 def _ingest_claude_usage(row: dict, message: dict | None, moment, epoch: int, path: str, seen: dict) -> bool:
     """Extrae el registro de tokens de una fila. Devuelve False si el uso está malformado."""
     usage = message.get("usage") if isinstance(message, dict) else None
@@ -174,6 +185,8 @@ def parse_claude_session(path: str):
             else:
                 seen, session, agent, events = {}, "", "", {}
             for raw in handle:
+                if tool_result_line(raw):
+                    continue
                 has_usage = b'"usage"' in raw
                 # Cortocircuito: en cuanto una marca encaja ya no se recorre la línea buscando las demás.
                 has_act = (tool_use_block(raw) or b"compact_boundary" in raw or b'"rate_limit"' in raw

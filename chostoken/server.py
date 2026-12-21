@@ -71,12 +71,23 @@ _summary_memo = utils.LastResult()
 # Primera publicación de la sesión: no se espera más de esto a los límites (red o `agy usage`,
 # que tarda segundos). Lo que falte se muestra con su última lectura buena y se republica al llegar.
 FIRST_LIMITS_WAIT = 0.8
+# Con tarjetas guardadas de otra sesión no hay nada que esperar: se enseñan ya («Actualizando…»). Como `agy`
+# tarda segundos, el plazo largo se agotaba siempre y el panel salía 0,8 s más tarde en cada arranque.
+FIRST_LIMITS_WAIT_SAVED = 0.05
 _late_limits: list = []
 _late_waiting: list = []  # consultas lentas de la primera publicación que aún pueden cambiar la vista
+_limits_running: dict = {}  # última consulta de límites de cada proveedor, para no repetir la que sigue en curso
 
 
 def late_limits_pending() -> list:
     return [job for job in _late_waiting if not job.done()]
+
+
+def first_limits_wait() -> float:
+    """Plazo de la primera publicación: mínimo si ya hay tarjetas que enseñar mientras llegan las nuevas."""
+    return FIRST_LIMITS_WAIT_SAVED if state.load_state().get("lastTiles") else FIRST_LIMITS_WAIT
+
+
 _profile_merge = (None, None)
 
 
@@ -95,6 +106,16 @@ def merged_profile(parts, plans, quota_peaks=None, quota_resets=None):
     result = dict(profile_mod.merge_profile_parts(parts), plans=plans, quotaPeaks=peaks, quotaResets=resets)
     _profile_merge = key, result
     return result
+
+
+def _limits_job(pool, name, label, default, reader, *args, force=False):
+    """Lanza una consulta de límites o, si la anterior aún no ha contestado, se queda con ella: al republicar
+    lo que ya ha llegado no se vuelve a preguntar a los proveedores que faltan."""
+    running = _limits_running.get(name)
+    if running is not None and not force and not running.done():
+        return running
+    job = _limits_running[name] = pool.submit(utils.safe, label, default, reader, *args, force)
+    return job
 
 
 def _limit_result(job, default, deadline, late: list):
@@ -181,11 +202,13 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             gemini_app_job = pool.submit(_source_in_worker, "Gemini", gemini.gemini_app_data)
             antigravity_source_job = pool.submit(_source_in_worker, "Antigravity", antigravity.antigravity_data)
             gemini_cli_job = pool.submit(_source_in_worker, "Gemini CLI", gemini.gemini_cli_records)
-            claude_job = pool.submit(utils.safe, "límites de Claude", [], claude.claude_limits, profiles, force) \
-                if profiles else None
-            agy_job = pool.submit(utils.safe, "límites de Antigravity", [], antigravity.antigravity_limits, force)
-            gemini_job = pool.submit(utils.safe, "límites de Gemini CLI", [], gemini.gemini_cli_limits, force)
-            codex_live_job = pool.submit(utils.safe, "límites de Codex en vivo", {}, codex.codex_live_limits, force)
+            claude_job = _limits_job(pool, "claude", "límites de Claude", [], claude.claude_limits, profiles,
+                                     force=force) if profiles else None
+            agy_job = _limits_job(pool, "antigravity", "límites de Antigravity", [], antigravity.antigravity_limits,
+                                  force=force)
+            gemini_job = _limits_job(pool, "gemini", "límites de Gemini CLI", [], gemini.gemini_cli_limits, force=force)
+            codex_live_job = _limits_job(pool, "codex", "límites de Codex en vivo", {}, codex.codex_live_limits,
+                                         force=force)
             # codex_data() pide el resultado en vivo después de leer los registros: con plazo, la consulta
             # lenta no retiene la primera publicación (antes esperaba sin límite a chatgpt.com).
             codex_live = _DeadlineResult(codex_live_job, {}, deadline, late)
@@ -318,11 +341,15 @@ def refresh(force: bool = False):
     with _refresh_lock:
         first = SNAPSHOT["body"] is None and SNAPSHOT.get("document") is None
     _scrub_in_refresh.on = True
-    _scrub_in_refresh.limits_wait = FIRST_LIMITS_WAIT if first else None
+    # Mientras quede alguna consulta lenta de la primera lectura, cada republicación enseña lo que ya ha llegado
+    # sin esperar a las demás. Una petición manual sí espera a todo.
+    _scrub_in_refresh.limits_wait = first_limits_wait() if first else \
+        FIRST_LIMITS_WAIT_SAVED if not force and late_limits_pending() else None
     _late_limits.clear()
     try:
         data = collect(force=force)
-        late = list(_late_limits) if first else []
+        missing = list(_late_limits)
+        late = missing if first else []
     finally:
         _scrub_in_refresh.on = False
         _scrub_in_refresh.limits_wait = None
@@ -343,7 +370,7 @@ def refresh(force: bool = False):
         quiet_end=state.get_pref("quietHoursEnd", current_state),
         # Mientras quede alguna consulta lenta de la primera lectura, cada pasada solo fija la línea base:
         # si llegaban en publicaciones distintas, la última avisaba de una cuota que ya estaba baja al abrir.
-        settling=bool(late or late_limits_pending())))
+        settling=bool(missing or late_limits_pending())))
     data = dict(data, alerts=alerts, notifyEnabled=notify_enabled, lang=lang)
     document = snapshots.Document(data, previous)
     bar, bar_with_keys = _build_bar_rows(data["providers"], hidden)

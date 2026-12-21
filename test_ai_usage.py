@@ -1059,6 +1059,64 @@ class Incoherencias(unittest.TestCase):
             shown = [t for t in data["providers"] if t["name"] == "Antigravity"]
             self.assertEqual([(t.get("stale"), t["windows"][0]["usedPercent"]) for t in shown], [(None, 40)])
 
+    def test_plazo_inicial_solo_espera_sin_tarjetas_guardadas(self):
+        from chostoken import server as srv
+        self.assertEqual(srv.first_limits_wait(), srv.FIRST_LIMITS_WAIT)
+        app.save_state("lastTiles", {"antigravity": {"tile": {"name": "Antigravity"}, "seenAt": 1}})
+        self.assertEqual(srv.first_limits_wait(), srv.FIRST_LIMITS_WAIT_SAVED)
+
+    def test_republica_cada_limite_al_llegar_sin_esperar_al_mas_lento(self):
+        import threading
+        from chostoken import server as srv
+
+        def tile(name, key, used):
+            return {"name": name, "key": key, "status": "ok", "windows": [app.window("weekly", 604800, used, None)]}
+
+        app.save_state("lastTiles", {k: {"tile": tile(n, k, 10), "seenAt": app.time.time() - 60}
+                                     for n, k in (("Gemini CLI", "gemini-cli:x"), ("Antigravity", "antigravity"))})
+        quick, slow = threading.Event(), threading.Event()
+        calls = {"gemini": 0, "antigravity": 0}
+
+        def reader(name, gate, value):
+            def read(force):
+                calls[name] += 1
+                gate.wait(5)
+                return [value]
+            return read
+
+        def shown():
+            return {t["name"]: (bool(t.get("stale")), t["windows"][0]["usedPercent"])
+                    for t in srv.SNAPSHOT["document"]._meta_values["providers"]}
+
+        snapshot = dict(srv.SNAPSHOT)
+        self.addCleanup(lambda: (srv.SNAPSHOT.clear(), srv.SNAPSHOT.update(snapshot)))
+        self.addCleanup(srv._late_waiting.clear)
+        self.addCleanup(srv._limits_running.clear)
+        self.addCleanup(slow.set)
+        self.addCleanup(quick.set)
+        srv.SNAPSHOT.update(body=None, document=None)
+        srv._limits_running.clear()
+        with patch.object(app, "claude_profiles", return_value=[]), \
+                patch.object(app, "desktop_sessions", return_value={}), \
+                patch.object(app, "gemini_app_data", return_value=([], None)), \
+                patch.object(app, "codex_live_limits", return_value={}), \
+                patch.object(srv, "refresh_again"), \
+                patch.object(app, "gemini_cli_limits", side_effect=reader("gemini", quick, tile("Gemini CLI", "gemini-cli:x", 20))), \
+                patch.object(app, "antigravity_limits", side_effect=reader("antigravity", slow, tile("Antigravity", "antigravity", 40))):
+            srv.refresh()
+            self.assertEqual(shown(), {"Gemini CLI": (True, 10), "Antigravity": (True, 10)})
+            quick.set()
+            srv._limits_running["gemini"].result(5)
+            start = app.time.monotonic()
+            srv.refresh()
+            self.assertLess(app.time.monotonic() - start, 3)
+            self.assertEqual(shown(), {"Gemini CLI": (False, 20), "Antigravity": (True, 10)})
+            self.assertEqual(calls["antigravity"], 1)  # la consulta en curso no se repite
+            slow.set()
+            srv._limits_running["antigravity"].result(5)
+            srv.refresh()
+            self.assertEqual(shown(), {"Gemini CLI": (False, 20), "Antigravity": (False, 40)})
+
     def test_dos_cuentas_de_claude_en_windows(self):
         profiles = []
         for folder, uuid, label in ((".claude", "uuid-ana", ""), (".claude-trabajo", "uuid-bea", "trabajo")):

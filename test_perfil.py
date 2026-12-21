@@ -192,6 +192,46 @@ class Perfil(unittest.TestCase):
         self.assertEqual(sorted(events), [("t", "t1"), ("t", "t2")])
         self.assertEqual(decoded.call_count, 2)  # las líneas de pensamiento y texto no se descodifican
 
+    def test_claude_descarta_respuestas_de_herramientas_sin_descodificar(self):
+        from chostoken.providers.claude import tool_result_line
+        t = "2026-12-01T10:00:00Z"
+        sep = (",", ":")  # como lo escribe Claude Code
+
+        def line(kind, uid, content, **message):
+            return json.dumps({"parentUuid": None, "type": kind, "message": dict(message, content=content),
+                               "uuid": uid, "timestamp": t}, separators=sep).encode()
+
+        result = line("user", "u1", [{"tool_use_id": "t1", "type": "tool_result", "content": 'x "usage" "tool_use"'}])
+        quoted = line("user", "u2", 'pega esto: "type":"tool_result"')
+        # Una herramienta cuya entrada imita una respuesta sigue siendo una fila de asistente.
+        tricky = line("assistant", "a1", [{"type": "tool_use", "id": "t2", "name": "Write", "input": {
+            "file_path": "/p/a", "x": {"type": "user", "y": {"type": "tool_result"}}}}],
+            type="message", id="m1", model="claude-opus-5-5", usage={"input_tokens": 5, "output_tokens": 7})
+        self.assertEqual([tool_result_line(raw) for raw in (result, quoted, tricky)], [True, False, False])
+        path = self.root / "respuestas.jsonl"
+        path.write_bytes(b"\n".join((result, quoted, tricky)) + b"\n")
+        with patch.object(app, "json_object", wraps=app.json_object) as decoded:
+            seen, (_, _, events) = app.parse_claude_session(str(path))
+        self.assertEqual(decoded.call_count, 2)
+        self.assertEqual(sorted(events), [("p", "u2"), ("t", "t2")])
+        self.assertEqual([row[3] for row in seen.values()], [12])
+
+    def test_antigravity_encuentra_imagenes_en_texto_y_en_bytes(self):
+        import sqlite3
+        path = self.root / "conv.db"
+        made = "ñ generate_image Generated image is saved Created At: 2026-12-01T10:00:00Z gemini-3-pro-image"
+        with sqlite3.connect(path) as db:
+            for table in ("steps(idx integer primary key, metadata blob, step_payload blob)", "gen_metadata(data)",
+                          "trajectory_metadata_blob(data)"):
+                db.execute("create table " + table)
+            db.executemany("insert into steps values (?,null,?)", [
+                (0, made.encode()), (1, made), (2, b"\x00\xff generate_video Generated video veo-3.1"),
+                (3, b"generate_text"), (4, None)])
+        db.close()
+        media = app.parse_antigravity_db(str(path))["media"]
+        self.assertEqual([(kind, model) for _, kind, model in media],
+                         [("image", "gemini-3-pro-image")] * 2 + [("video", "veo-3.1")])
+
     def test_actividad_de_codex_subagentes_mcp_y_limites(self):
         t = "2026-12-01T10:00:00Z"
 
