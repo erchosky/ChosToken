@@ -75,8 +75,29 @@ async function main(){
         setTimeout(()=>resolve([kept,!old.isConnected,host.children.length]),600);
       });obs.observe(host,{childList:true});
     }));
-    assert.deepEqual(transition,[true,true,1]);assert.deepEqual(errors,[]);
-    console.log(`OBS DOM OK: 100 publicaciones sin repintado, actualización ${Math.round(lag)} ms, cero lecturas oculta, relevo intacto.`);
+    assert.deepEqual(transition,[true,true,1]);
+    // Con la medida que recomienda el configurador, ninguna tarjeta se corta ni se monta sobre otra.
+    const strings=await fs.readFile(path.join(root,"web/obs/strings.js"),"utf8");
+    const advised=key=>{const m=strings.match(new RegExp(`"${key}": "[^"]*?(\\d+) × (\\d+) px"`));assert.ok(m,key);return {width:+m[1],height:+m[2]};};
+    for(const [mode,key] of [["fijo","obs.sourceSize"],["fila","obs.rowSize"]])for(const scale of ["sm","md","lg"])for(const compact of ["0","1"]){
+      const size=advised(key+(scale==="lg"?"Large":""));
+      await page.setViewportSize(size);
+      await page.goto(`${origin}/overlay-obs?vista=obs&modo=${mode}&herramientas=claude,codex,antigravity&metricas=short,weekly,tokens,api,reset,model,limit&moneda=USD&escala=${scale}&compacto=${compact}&lang=es#${"d".repeat(64)}`);
+      const boxes=await page.evaluate(()=>{
+        const q=n=>({remaining:n,resetsAt:new Date(Date.now()+3e8).toISOString()});
+        const tool={status:"ok",tokens:1234567890,apiUsd:1234.56,short:q(38),weekly:q(17),model:"GPT-5.5 Codex",limit:{reached:false}};
+        window.entregarInstantaneaSintetica({status:"ok",revision:"medidas",tools:{claude:tool,codex:tool,antigravity:tool}});
+        // El recorte puede hacerlo la ventana o la propia fila.
+        const row=document.querySelector(".overlay-row")?.getBoundingClientRect();
+        return [...document.querySelectorAll(".overlay-card")].map(c=>{const r=c.getBoundingClientRect();
+          return {left:r.left,right:r.right,bottom:r.bottom,maxRight:Math.min(innerWidth,row?.right??Infinity),maxBottom:Math.min(innerHeight,row?.bottom??Infinity)};});
+      });
+      const label=`${mode} ${scale} compacto=${compact} ${JSON.stringify(boxes)}`;
+      assert.equal(boxes.length,mode==="fila"?3:1,label);
+      boxes.forEach((b,i)=>assert.ok(b.right<=b.maxRight+1&&b.bottom<=b.maxBottom+1&&(!i||b.left>=boxes[i-1].right),label));
+    }
+    assert.deepEqual(errors,[]);
+    console.log(`OBS DOM OK: 100 publicaciones sin repintado, actualización ${Math.round(lag)} ms, cero lecturas oculta, relevo intacto, medidas recomendadas sin cortes.`);
   } finally {await browser.close();}
 }
 main().catch(error=>{console.error(error.message);process.exitCode=1;});

@@ -105,7 +105,6 @@ const openLink = $("#open-overlay");
 const feedback = $("#feedback");
 const pauseExample = $("#pause-example");
 const manualCopy = $("#overlay-url");
-const sourceSize = t("obs.sourceSize");
 
 const presentNumber = value => typeof value === "number" && Number.isFinite(value) && value >= 0;
 const presentQuota = value => presentNumber(value) && value <= 100;
@@ -520,7 +519,9 @@ function updateSettings() {
   if (canCopy) openLink.href = sourceUrl(true);
   $("#copy-overlay").disabled = !canCopy;
   manualCopy.hidden = true;
-  const sizeHint = mode === "row" ? t("obs.rowSize") : sourceSize;
+  const large = obsScale === "lg";
+  const sizeHint = mode === "row" ? t(large ? "obs.rowSizeLarge" : "obs.rowSize")
+    : t(large ? "obs.sourceSizeLarge" : "obs.sourceSize");
   feedback.textContent = canCopy ? sizeHint : issuingPreset ? t("obs.state.loading") : t("obs.openInside");
   history.replaceState(null, "", sourceUrl(false));
   render(true);

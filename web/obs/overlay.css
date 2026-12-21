@@ -347,10 +347,9 @@ body[data-view="embedded"] .intro { justify-content: flex-end; margin-bottom: 12
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
 }
 
-.overlay-card.scale-sm { transform: scale(0.85); transform-origin: bottom left; }
-.overlay-card.scale-lg { transform: scale(1.15); transform-origin: bottom left; }
-body[data-view="obs"] .overlay-card.scale-sm,
-body[data-view="obs"] .overlay-card.scale-lg { transform-origin: top left; }
+/* zoom, no transform: ocupa su tamaño real, así que en fila las tarjetas no se montan ni se recortan. */
+.overlay-card.scale-sm { zoom: .85; }
+.overlay-card.scale-lg { zoom: 1.15; }
 
 .overlay-card.is-compact { padding: 8px 10px; width: min(100%, 285px); }
 .overlay-card.is-compact .overlay-mark { width: 26px; height: 26px; flex-basis: 26px; padding: 5px; }

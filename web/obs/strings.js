@@ -53,7 +53,8 @@ export const STRINGS = {
     "obs.seconds": "{count} segundos",
     "obs.copy": "Copiar enlace para OBS",
     "obs.url": "Enlace del overlay para OBS",
-    "obs.sourceSize": "Fuente de navegador · 380 × 180 px",
+    "obs.sourceSize": "Fuente de navegador · 380 × 220 px",
+    "obs.sourceSizeLarge": "Fuente de navegador · 430 × 250 px",
     "obs.output": "Overlay de ChosToken",
     "obs.percentRemaining": "{value} por ciento restante",
     "obs.short": "5 horas",
@@ -86,7 +87,8 @@ export const STRINGS = {
     "obs.radiusLabel": "Bordes redondeados",
     "obs.showBorder": "Mostrar borde",
     "obs.hideLogo": "Ocultar logo y pie",
-    "obs.rowSize": "Fuente de navegador · 720 × 220 px",
+    "obs.rowSize": "Fuente de navegador · 720 × 230 px",
+    "obs.rowSizeLarge": "Fuente de navegador · 860 × 260 px",
   },
   en: {
     "obs.model": "Model in use",
@@ -141,7 +143,8 @@ export const STRINGS = {
     "obs.seconds": "{count} seconds",
     "obs.copy": "Copy OBS link",
     "obs.url": "OBS overlay link",
-    "obs.sourceSize": "Browser source · 380 × 180 px",
+    "obs.sourceSize": "Browser source · 380 × 220 px",
+    "obs.sourceSizeLarge": "Browser source · 430 × 250 px",
     "obs.output": "ChosToken overlay",
     "obs.percentRemaining": "{value} percent remaining",
     "obs.short": "5 hours",
@@ -174,7 +177,8 @@ export const STRINGS = {
     "obs.radiusLabel": "Corner radius",
     "obs.showBorder": "Show border",
     "obs.hideLogo": "Hide logo & credit",
-    "obs.rowSize": "Browser source · 720 × 220 px",
+    "obs.rowSize": "Browser source · 720 × 230 px",
+    "obs.rowSizeLarge": "Browser source · 860 × 260 px",
   }
 };
 const chosen = new URLSearchParams(location.search).get("lang");
