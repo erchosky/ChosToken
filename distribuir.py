@@ -410,6 +410,22 @@ def prepare_windows_motor(motor: Path):
     pruned.replace(archive)
 
 
+def windows_version_source(work, version):
+    """Genera los metadatos de Propiedades del EXE desde la misma versión que el Setup."""
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+        raise ValueError("La versión de Windows debe ser numérica")
+    parts = version.split(".")
+    if any(int(part) > 65534 for part in parts):
+        raise ValueError("Componente de versión fuera del rango de .NET")
+    numeric = ".".join(parts + ["0"] * (4 - len(parts)))
+    path = work / "ChosToken.Version.cs"
+    path.write_text(
+        f'[assembly: System.Reflection.AssemblyVersion("{numeric}")]\n'
+        f'[assembly: System.Reflection.AssemblyFileVersion("{numeric}")]\n'
+        f'[assembly: System.Reflection.AssemblyInformationalVersion("{version}")]\n', encoding="utf-8")
+    return path
+
+
 def windows(work, out, info, sdk_cache=None, source=None):
     out.mkdir(parents=True)
     net = unpack("net.zip", work, sdk_cache) / "build/.NETFramework/v4.8"
@@ -449,7 +465,8 @@ def windows(work, out, info, sdk_cache=None, source=None):
         flags.append("-deterministic")
     run(*cmd, *flags, "-win32icon:" + str(work / "app.ico"),
         "-win32manifest:" + str(source_file("windows/app.manifest", source)), "-out:" + str(out / "ChosToken.exe"),
-        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)))
+        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)),
+        str(windows_version_source(work, VERSION)))
 
 
 def inno_compiler():
