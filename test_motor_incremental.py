@@ -202,3 +202,124 @@ class MotorIncremental(unittest.TestCase):
                 rows,stats=antigravity.antigravity_summary(parsed,[])
             self.assertEqual(rows,[])
             self.assertEqual((stats["total"],stats["unknownDateTokens"],stats["models"][0]["today"]),(110,110,0))
+
+    def test_version_cache_por_lector_invalida_solo_ese_lector(self):
+        from chostoken import parsed_store
+        store = self.root / "parsed.pickle"
+        p_a = self.root / "a.jsonl"
+        p_b = self.root / "b.jsonl"
+        p_a.write_text("a\n", encoding="utf-8")
+        p_b.write_text("b\n", encoding="utf-8")
+
+        def reader_a(path):
+            return {"reader": "a"}
+
+        def reader_b(path):
+            return {"reader": "b"}
+
+        with patch.dict(utils.CACHES, {}, clear=True), patch.object(utils, "DATA", self.root):
+            ca = utils.FileCache(reader_a, version=1)
+            cb = utils.FileCache(reader_b, version=1)
+            sa = utils.file_stamp(str(p_a))
+            sb = utils.file_stamp(str(p_b))
+            ca.entries[str(p_a)] = (sa, {"reader": "a"})
+            ca.pending.add(str(p_a))
+            ca.dirty = True
+            cb.entries[str(p_b)] = (sb, {"reader": "b"})
+            cb.pending.add(str(p_b))
+            cb.dirty = True
+            self.assertTrue(parsed_store.save(store, ()))
+
+        # Subir solo la versión de reader_a: reader_b debe seguir cargando sin invalidarse.
+        with patch.dict(utils.CACHES, {}, clear=True), patch.object(utils, "DATA", self.root):
+            ca2 = utils.FileCache(reader_a, version=2)
+            cb2 = utils.FileCache(reader_b, version=1)
+            parsed_store.read(store, ())
+            self.assertEqual(ca2.entries, {})
+            self.assertTrue(ca2.reset_pending)
+            self.assertIn(str(p_b), cb2.entries)
+            self.assertFalse(cb2.reset_pending)
+
+    def test_parse_time_fast_path_y_local_day_epoch(self):
+        utils._PARSE_TIME_CACHE.clear()
+        utils._DAY_CACHE.clear()
+        for text in ("2026-12-21T16:52:03Z", "2026-12-21T16:52:03.123Z", "2026-12-21T16:52:03.123456Z"):
+            m1 = utils.parse_time(text)
+            m2 = utils.parse_time(text)
+            self.assertIsNotNone(m1)
+            self.assertEqual(m1, m2)
+            self.assertEqual(utils.local_day_epoch(int(m1.timestamp())), utils.local_day(m1))
+        self.assertIsNone(utils.parse_time("not-a-timestamp"))
+        self.assertIsNone(utils.parse_time(True))
+
+    def test_pasada_unica_claude_y_codex_con_resume_log(self):
+        from chostoken.providers import claude
+        cpath = self.root / "claude.jsonl"
+        rows = [
+            {"type": "user", "uuid": "u1", "sessionId": "s1", "timestamp": "2026-12-01T10:00:00Z",
+             "message": {"content": "Hola"}},
+            {"type": "assistant", "uuid": "a1", "requestId": "r1", "sessionId": "s1",
+             "timestamp": "2026-12-01T10:00:05Z",
+             "message": {"id": "m1", "model": "claude-sonnet-4", "usage": {
+                 "input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
+                 "cache_read_input_tokens": 0},
+                 "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]}},
+        ]
+        cpath.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+        usage1, (sess1, _, ev1) = claude.parse_claude_session(str(cpath))
+        self.assertEqual(len(usage1), 1)
+        self.assertEqual(sess1, "s1")
+        self.assertIn(("p", "u1"), ev1)
+        self.assertIn(("t", "t1"), ev1)
+        # Anexar un turno y verificar lectura incremental.
+        with cpath.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"type": "user", "uuid": "u2", "sessionId": "s1",
+                                "timestamp": "2026-12-01T10:01:00Z", "message": {"content": "Sigue"}}) + "\n")
+        usage2, (_, _, ev2) = claude.parse_claude_session(str(cpath))
+        self.assertEqual(len(usage2), 1)
+        self.assertIn(("p", "u1"), ev2)
+        self.assertIn(("p", "u2"), ev2)
+        # timeline_owner con times precomputados coincide con llamada normal.
+        entries = [[100, "a"], [200, "b"], [300, "c"]]
+        times = [t for t, _ in entries]
+        for moment in (50, 100, 150, 200, 299, 400):
+            self.assertEqual(claude.timeline_owner(entries, moment), claude.timeline_owner(entries, moment, times))
+
+        xpath = self.root / "codex.jsonl"
+        xrows = [
+            {"type": "session_meta", "timestamp": "2026-12-01T10:00:00Z",
+             "payload": {"id": "xs1", "creator_account_id": "acc1"}},
+            {"type": "event_msg", "timestamp": "2026-12-01T10:00:01Z",
+             "payload": {"type": "token_count", "info": {"total_token_usage": {
+                 "input_tokens": 20, "cached_input_tokens": 0, "output_tokens": 5,
+                 "cache_write_input_tokens": 0, "total_tokens": 25}},
+                 "rate_limits": {"primary": {"window_minutes": 300, "used_percent": 100, "resets_at": 1800000000}}}},
+        ]
+        xpath.write_text("\n".join(json.dumps(r) for r in xrows) + "\n", encoding="utf-8")
+        (xrecs, xlim, xacc, xsid), (_, xev) = codex.parse_codex_session(str(xpath))
+        self.assertEqual((len(xrecs), xacc, xsid), (1, "acc1", "xs1"))
+        self.assertIsNotNone(xlim)
+        self.assertTrue(any(k[0] == "l" for k in xev))
+
+    def test_antigravity_pb_fields_view_equivalencia(self):
+        from test_ai_usage import pb
+        blob = pb(1, pb(4, pb(1, 5) + pb(2, 100) + pb(3, 10)) + pb(19, "gemini-test"))
+        f_copy = antigravity.pb_fields(blob)
+        f_view = antigravity.pb_fields_view(blob)
+        self.assertEqual(set(f_copy), set(f_view))
+        self.assertEqual(bytes(f_view[1][0]), f_copy[1][0])
+
+    def test_gemini_messages_streaming_y_ttl(self):
+        jpath = self.root / "s.json"
+        jpath.write_text(json.dumps({"messages": [{"id": "1", "type": "user", "content": "hi"}]}), encoding="utf-8")
+        self.assertEqual(len(gemini.gemini_messages(str(jpath))), 1)
+        jlpath = self.root / "s.jsonl"
+        jlpath.write_text(
+            json.dumps({"$set": {"messages": [{"id": "1", "type": "user"}]}}) + "\n"
+            + json.dumps({"id": "2", "type": "gemini"}) + "\n", encoding="utf-8")
+        self.assertEqual(len(gemini.gemini_messages(str(jlpath))), 2)
+        with patch.object(gemini, "_gemini_cli_cache", {"at": 0.0, "checked": False, "path": None}), \
+                patch.object(gemini, "_find_gemini_cli_package", return_value="/fake/pkg") as find:
+            self.assertEqual(gemini.gemini_cli_installed(), "/fake/pkg")
+            self.assertEqual(gemini.gemini_cli_installed(), "/fake/pkg")
+            self.assertEqual(find.call_count, 1)

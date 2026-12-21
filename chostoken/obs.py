@@ -74,9 +74,11 @@ def quota_clock(view, scope, now):
 def filter_scope(view, scope):
     """Proyección mínima: nunca incluye cifras o reinicios no elegidos para esta fuente."""
     tools, metrics = scope
-    result = {k: view.get(k) for k in ("status", "refreshedAt", "revision")}
+    result = {k: view.get(k) for k in ("status", "refreshedAt", "revision", "lowPercent")}
     if "api" in metrics:
         result["usdEur"] = view.get("usdEur")
+        if isinstance(view.get("fxRates"), dict):
+            result["fxRates"] = view.get("fxRates")
     result["tools"] = {}
     for service in tools:
         row = view["tools"].get(service) or {}
@@ -147,13 +149,15 @@ class Link:
         self.lock = threading.Lock()
         stored = load_link()
         self.secret = stored[1] if stored and stored[0] == port else None
+        self._secret_bytes = bytes.fromhex(self.secret) if self.secret else None
         self.port_changed = bool(stored and stored[0] != port)
 
     def _key(self, scope):
         tools, metrics = scope
         # Solo el motor conoce el secreto. La clave exportada no deriva otros permisos.
         label = ("overlay-v2/" + ",".join(tools) + "/" + ",".join(metrics)).encode("ascii")
-        return hmac.new(bytes.fromhex(self.secret), label, hashlib.sha256).hexdigest()
+        key_bytes = self._secret_bytes if self._secret_bytes is not None else bytes.fromhex(self.secret)
+        return hmac.new(key_bytes, label, hashlib.sha256).hexdigest()
 
     def issue(self, rotate=False, scope=DEFAULT_SCOPE):
         with self.lock:
@@ -161,6 +165,7 @@ class Link:
                 secret = secrets.token_hex(32)
                 store_link(self.port, secret)
                 self.secret = secret
+                self._secret_bytes = bytes.fromhex(secret)
             return {"capability": self._key(scope), "portChanged": self.port_changed}
 
     def accepts(self, presented, scope=DEFAULT_SCOPE):
@@ -181,20 +186,26 @@ def _tool():
 
 
 def empty(status):
-    return {"status": status, "refreshedAt": None, "usdEur": None,
+    return {"status": status, "refreshedAt": None, "usdEur": None, "fxRates": None, "lowPercent": 20,
             "tools": {name: _tool() for name in SERVICES}}
 
 
-def project(data):
+def project(data, low_percent: int | None = None):
     """Proyección literal: no devuelve alias, claves, proyectos, perfiles ni historial."""
     result = empty("ok")
     known_prices = set()
     refreshed = utils.parse_time(data.get("refreshedAt"))
     result["refreshedAt"] = utils.iso(refreshed)
+    result["lowPercent"] = int(state.get_pref("notifyLowPercent") if low_percent is None else low_percent)
     cost = data.get("cost") or {}
     rate = _number(cost.get("usdEur"))
     if rate and cost.get("fxDate"):
         result["usdEur"] = rate
+    raw_rates = cost.get("rates")
+    if isinstance(raw_rates, dict) and cost.get("fxDate"):
+        clean_rates = {k: float(v) for k, v in raw_rates.items() if isinstance(k, str) and _number(v) and v > 0}
+        if clean_rates:
+            result["fxRates"] = clean_rates
     tools = result["tools"]
     missing_price = set()
     for row in data.get("tools") or []:

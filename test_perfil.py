@@ -121,7 +121,7 @@ class Perfil(unittest.TestCase):
                                                 "Codex": None}})["plans"]
             self.assertEqual(plans, {"Claude · A": {"label": "Max 20x", "price": 216.0, "currency": "EUR"}})
             for bad in ({"x": {"price": -1}}, {"x": {"price": True}}, {"a@b": {"price": 1}},
-                        {"x": {"price": 1, "currency": "GBP"}}, {"x": {"price": float("nan")}}):
+                        {"x": {"price": 1, "currency": "ZZZ"}}, {"x": {"price": float("nan")}}):
                 with self.assertRaises(ValueError, msg=bad):
                     app.save_profile({"plans": bad})
             self.assertEqual(app.read_profile()["name"], "Ana López")
@@ -169,6 +169,28 @@ class Perfil(unittest.TestCase):
         self.assertEqual(events[("t", "t1")][1][2], events[("t", "t3")][1][2])  # el mismo archivo
         self.assertNotIn("a.py", json.dumps([list(v) for v in events.values()]))  # nunca la ruta
         self.assertNotIn("secreto", json.dumps([list(v) for v in events.values()]))
+
+    def test_actividad_de_claude_salta_lineas_solo_con_stop_reason(self):
+        t = "2026-12-01T10:00:00Z"
+        sep = (",", ":")  # como lo escribe Claude Code
+
+        def assistant(uid, *blocks):
+            return {"type": "assistant", "uuid": uid, "timestamp": t,
+                    "message": {"stop_reason": "tool_use", "content": list(blocks)}}
+
+        path = self.root / "stop.jsonl"
+        rows = [assistant("a1", {"type": "thinking", "thinking": "pienso"}),
+                assistant("a2", {"type": "text", "text": "voy"}),
+                assistant("a3", {"type": "tool_use", "id": "t1", "name": "Bash", "input": {}})]
+        path.write_text("\n".join(json.dumps(r, separators=sep) for r in rows) + "\n"
+                        # con espacios el prefiltro no reconoce la forma y descodifica igual
+                        + json.dumps(assistant("a4", {"type": "tool_use", "id": "t2", "name": "Read", "input": {}})) + "\n")
+        self.assertFalse(app.tool_use_block(json.dumps(rows[0], separators=sep).encode()))
+        self.assertTrue(app.tool_use_block(json.dumps(rows[2], separators=sep).encode()))
+        with patch.object(app, "json_object", wraps=app.json_object) as decoded:
+            _, _, events = app.parse_claude_activity(str(path))
+        self.assertEqual(sorted(events), [("t", "t1"), ("t", "t2")])
+        self.assertEqual(decoded.call_count, 2)  # las líneas de pensamiento y texto no se descodifican
 
     def test_actividad_de_codex_subagentes_mcp_y_limites(self):
         t = "2026-12-01T10:00:00Z"
@@ -231,6 +253,44 @@ class Perfil(unittest.TestCase):
         self.assertEqual(tiers["Barato"]["tier"], "rápidos")
         self.assertEqual(tiers["Gemini 9 Flash"]["tier"], "rápidos")  # «Gemini» no cuenta como «mini»
         self.assertEqual(tiers["Misterio"]["tier"], "sin datos")
+
+    def test_picos_diarios_de_cuota_se_guardan_y_proyectan_por_nombre(self):
+        from chostoken import server, state, utils
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / ".ai-usage-state.json"
+            with patch.object(state, "STATE_FILE", state_file), \
+                    patch.object(state, "_quota_history", None), \
+                    patch.object(state, "_quota_daily", None), \
+                    patch.object(state, "_quota_daily_dirty", False), \
+                    patch.object(state, "_quota_saved_at", 0.0):
+                t0 = 1_770_000_000.0
+                day = utils.local_day(dt.datetime.fromtimestamp(t0, dt.timezone.utc))
+                tile = {
+                    "name": "Claude · Trabajo",
+                    "key": "claude:abc123",
+                    "status": "ok",
+                    "windows": [
+                        {"label": "5 hours", "windowSeconds": 18000, "usedPercent": 38.4, "resetsAt": "2026-12-21T20:00:00Z"},
+                        {"label": "weekly", "windowSeconds": 604800, "usedPercent": 24.0, "resetsAt": "2026-12-28T00:00:00Z"},
+                    ],
+                }
+                state.forecast_windows([tile], now=t0)
+                # Una lectura menor el mismo día no rebaja el pico ya registrado.
+                tile_low = dict(tile, windows=[
+                    {"label": "5 hours", "windowSeconds": 18000, "usedPercent": 12.0, "resetsAt": "2026-12-21T20:00:00Z"},
+                    {"label": "weekly", "windowSeconds": 604800, "usedPercent": 29.5, "resetsAt": "2026-12-28T00:00:00Z"},
+                ])
+                state.forecast_windows([tile_low], now=t0 + 120)
+                state.flush_quota(force=True)
+                saved = json.loads(state_file.read_text(encoding="utf-8"))
+                self.assertEqual(saved["quotaDaily"]["claude:abc123"][day], {"5 hours": 38.4, "weekly": 29.5})
+                # Al renombrar la tarjeta, la proyección sigue conservando el historial por clave estable.
+                renamed = dict(tile, name="Claude · Alias Nuevo")
+                peaks = state.quota_peaks_by_tile([renamed])
+                self.assertEqual(peaks["Claude · Alias Nuevo"][day], {"5 hours": 38.4, "weekly": 29.5})
+                merged = server.merged_profile([], {"Claude · Alias Nuevo": "Max 20x"}, peaks)
+                self.assertEqual(merged["quotaPeaks"]["Claude · Alias Nuevo"][day]["5 hours"], 38.4)
+                self.assertNotIn("@", json.dumps(saved))
 
 
 if __name__ == "__main__":

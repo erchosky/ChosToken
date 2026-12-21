@@ -2,6 +2,7 @@
 .cache/
 .window-profile/
 .ai-usage-state.json
+.ai-usage-state.json.danado
 .perfil.json
 .ai-usage-state.lock
 .motor.lock

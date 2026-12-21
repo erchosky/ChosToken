@@ -199,7 +199,15 @@ más nueva. El mensaje `instalar-actualizacion` debe mantenerse entre versiones.
 
 - `FileCache` solo vuelve a leer un archivo si cambia su tamaño o su fecha. La caché se guarda en disco.
 - `claude_records()` no recalcula nada si no ha cambiado ningún registro.
-- Los límites (red y `agy`) se consultan en paralelo dentro de `collect()`.
+- **Primera publicación sin esperar a los lentos.** En la primera lectura de la sesión, `refresh()` no espera a los
+  límites más de `FIRST_LIMITS_WAIT` (0,8 s; `agy usage` tarda segundos): lo que falte se muestra con su última tarjeta
+  buena (`stale`, nota «Actualizando…») y se republica al llegar (`refresh_again`). Mientras tanto, `GET /api/usage?wait=1`
+  espera a esa republicación sin sondeos y los avisos solo fijan la línea base (`settling`). `--json` y las demás
+  lecturas esperan a todo. `antigravity_limits` y `gemini_cli_limits` sirven una sola consulta a la vez por perfil.
+- Los límites (red y `agy`) se consultan en paralelo dentro de `collect()`. Mientras llegan, también se leen las
+  sesiones de Claude (`claude_inventory` + `warm_claude_files`): solo se agrupan después, con el correo de cada cuenta.
+- `parse_claude_activity` no descodifica las líneas cuyo único `"tool_use"` es `"stop_reason":"tool_use"` (`tool_use_block`).
+- Los clientes HTTPS del motor se crean con `utils.build_opener()`, que comparte un único contexto TLS.
 - El servidor responde con la última instantánea y refresca en segundo plano (`SNAPSHOT`). La bandeja compacta no relee preferencias en cada consulta. `GET /api/usage?view=panel` no incluye `profile`; `GET /api/usage-profile` lee el detalle con `profileRevision` de la última publicación y nunca provoca otra recogida. La ruta histórica sin `view` conserva la respuesta completa. Los bloques JSON se forman al pedirlos; los datos mutables se congelan antes de publicar.
 - La caché regenerable sigue en `.cache/parsed.pickle` por compatibilidad de rutas. El contenido nuevo es SQLite, con transacciones y tope de 96 MiB. El lector entiende el formato antiguo y lo migra en una sustitución atómica al guardar si conserva la misma versión de parsers y zona; si no, los valores se reconstruyen. No distribuir bases de caché, ni sus temporales o diarios.
 - El perfil se calcula por fuente (`profile_part`, memorizada en `_profile_memo` con sus registros y su
@@ -219,7 +227,8 @@ más nueva. El mensaje `instalar-actualizacion` debe mantenerse entre versiones.
 
 ## Archivos generados (no editar ni subir)
 
-`.cache/`, `.window-profile/`, `.ai-usage-state.json`, `.perfil.json`, `.motor.lock`, `.motor.json`, `actualizacion/`,
+`.cache/`, `.window-profile/`, `.ai-usage-state.json` (y `.ai-usage-state.json.danado`, copia apartada si el estado
+era ilegible), `.perfil.json`, `.motor.lock`, `.motor.json`, `actualizacion/`,
 `__pycache__/`, `ChosToken.app` (sale de `crear-app-mac.sh`).
 
 **Un motor por carpeta de datos.** `main()` toma `.motor.lock` (bloqueo exclusivo) y deja en `.motor.json` solo el

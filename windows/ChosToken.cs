@@ -103,17 +103,23 @@ sealed class ChosToken : Form
         BuildNativeBar(scale);
         UpdateTopGrip();
         openBrowser.Click += (s, e) => OpenFallbackBrowser();
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { AccessibleName = "ChosToken", ShowCheckMargin = true, ShowImageMargin = false };
         // Mismo orden y textos que el menú de la barra de macOS. En negrita, la acción del clic izquierdo.
         var open = menu.Items.Add(Idioma.T("Abrir ChosToken", "Open ChosToken"), null, (s, e) => OpenPanel());
         open.Font = new Font(menu.Font, FontStyle.Bold);
         menu.Items.Add(Idioma.T("Actualizar ahora", "Refresh now"), null, (s, e) => RefreshUsage(true));
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(Idioma.T("Abrir datos locales", "Open local data"), null, (s, e) => OpenDataFolder());
         menu.Items.Add(Idioma.T("Acerca de ChosToken", "About ChosToken"), null, (s, e) =>
             MessageBox.Show(this, buildLabel, Idioma.T("Acerca de ChosToken", "About ChosToken"), MessageBoxButtons.OK, MessageBoxIcon.Information));
         // Solo aparece con una versión nueva ya descargada y comprobada por el motor.
         var install = new ToolStripMenuItem(Idioma.T("Instalar actualización", "Install update")) { Visible = false };
-        install.Click += (s, e) => InstallUpdate();
+        install.Click += (s, e) => {
+            var answer = MessageBox.Show(Idioma.T("ChosToken se cerrará para instalar la actualización. ¿Continuar?",
+                "ChosToken will close to install the update. Continue?"), "ChosToken", MessageBoxButtons.YesNo,
+                MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+            if (answer == DialogResult.Yes) InstallUpdate();
+        };
         menu.Items.Add(install);
         menu.Items.Add(new ToolStripSeparator());
         // Arranca en segundo plano, solo en el área de notificación: por eso no dice «Abrir».
@@ -206,6 +212,15 @@ sealed class ChosToken : Form
         public string version { get; set; }
         public string revision { get; set; }
         public string sourceHash { get; set; }
+    }
+
+    static bool IsAllowedExternal(Uri url)
+    {
+        if (url == null || !string.Equals(url.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(url.Host, "github.com", StringComparison.OrdinalIgnoreCase)) return false;
+        var path = url.AbsolutePath ?? "";
+        return path.Equals("/erchosky/ChosToken", StringComparison.OrdinalIgnoreCase) ||
+               path.StartsWith("/erchosky/ChosToken/", StringComparison.OrdinalIgnoreCase);
     }
 
     bool TryOpenExternal(Uri url)
@@ -491,11 +506,19 @@ sealed class ChosToken : Form
                 if (exiting || !ReferenceEquals(address, url) || web != current) return;
                 current.CoreWebView2.NavigationStarting += (s, e) => {
                     Uri dest;
-                    e.Cancel = !Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) || address == null ||
-                               dest.GetLeftPart(UriPartial.Authority) != address.GetLeftPart(UriPartial.Authority);
+                    bool sameOrigin = Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) && address != null &&
+                                      dest.GetLeftPart(UriPartial.Authority) == address.GetLeftPart(UriPartial.Authority);
+                    e.Cancel = !sameOrigin;
+                    if (!sameOrigin && e.IsUserInitiated && IsAllowedExternal(dest)) TryOpenExternal(dest);
                     if (!e.Cancel && web == current) nativeBar.Visible = true;
                 };
-                current.CoreWebView2.NewWindowRequested += (s, e) => { e.Handled = true; };
+                current.CoreWebView2.NewWindowRequested += (s, e) => {
+                    e.Handled = true;
+                    Uri dest;
+                    if (e.IsUserInitiated && Uri.TryCreate(e.Uri, UriKind.Absolute, out dest) && IsAllowedExternal(dest)) {
+                        TryOpenExternal(dest);
+                    }
+                };
                 current.CoreWebView2.WebMessageReceived += (s, e) => OnPanelMessage(e);
                 current.CoreWebView2.ProcessFailed += (s, e) => OnWebProcessFailed(current, e.ProcessFailedKind);
             }
@@ -718,8 +741,13 @@ sealed class ChosToken : Form
                             foreach (var row in rows)
                                 if (!row.offline && !row.stale && (lowest == null || row.remaining < lowest.remaining)) lowest = row;
                         }
-                        string text = "ChosToken · " + (lowest == null ? Idioma.T("Sin cuotas actuales", "No current quotas") :
-                            lowest.remaining.ToString("0.#") + Idioma.T("% disponible · ", "% left · ") + lowest.name);
+                        string text;
+                        if (compact != null && !string.IsNullOrEmpty(compact.barText) && !string.IsNullOrEmpty(compact.barDisplay) && compact.barDisplay != "min") {
+                            text = "ChosToken · " + compact.barText;
+                        } else {
+                            text = "ChosToken · " + (lowest == null ? Idioma.T("Sin cuotas actuales", "No current quotas") :
+                                lowest.remaining.ToString("0.#") + Idioma.T("% disponible · ", "% left · ") + lowest.name);
+                        }
                         string label = text.Substring(0, Math.Min(63, text.Length));
                         if (tray.Text != label) tray.Text = label;
                         if (compact != null) ShowProactiveAlerts(compact);
@@ -814,6 +842,8 @@ sealed class ChosToken : Form
     public sealed class CompactUsage
     {
         public Quota[] bar { get; set; }
+        public string barDisplay { get; set; }
+        public string barText { get; set; }
         public bool? notifyEnabled { get; set; }
         public string lang { get; set; }
         public AlertItem[] alerts { get; set; }
@@ -966,6 +996,7 @@ sealed class ChosToken : Form
     protected override void OnDpiChanged(DpiChangedEventArgs e)
     {
         base.OnDpiChanged(e);
+        MinimumSize = new Size(Scaled(560), Scaled(420));
         UpdateTopGrip();
         if (nativeBar != null) {
             nativeBar.Height = Scaled(36);

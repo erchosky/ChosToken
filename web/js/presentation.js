@@ -2,6 +2,7 @@
 export const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
 export const paths = {
+  question: '<circle cx="12" cy="12" r="9.5"/><path d="M9.3 9a2.8 2.8 0 1 1 4.1 2.5c-1.1.6-1.4 1-1.4 2M12 17v.1"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   folder: '<path d="M3 7V6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Zm0 3h18"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-1a7 5 0 0 1 14 0v1m0-15a3.5 3.5 0 0 1 0 6.5m2 3a5 5 0 0 1 4 5"/>',
@@ -14,6 +15,9 @@ export const paths = {
   close: '<path d="m6 6 12 12M6 18 18 6"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>',
   eyeOff: '<path d="M10.6 5.1A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-2.3 3.2M6.6 6.6C3.7 8.4 2 12 2 12s3.5 7 10 7a9.6 9.6 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/>',
+  bars: '<path d="M3 4v16h18M8 15v-4m5 4V4m5 11V8" stroke-width="2.2"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M10 9v11"/>',
+  search: '<circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/>',
   chart: '<path d="M3 4v16h18M6 14l5-6 4 4 6-7"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-13 5h.2m4 0h.2"/>',
   flame: '<path d="M13 2c1 6-5 7-3 11-2 0-3-2-3-4-7 9 2 15 8 12 6-2 7-10-2-19Z"/>',
@@ -31,6 +35,11 @@ export const paths = {
   sliders: '<path d="M3 7h3m5 0h10M3 17h10m5 0h3"/><circle cx="8.5" cy="7" r="2.5"/><circle cx="15.5" cy="17" r="2.5"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
+  upload: '<path d="M12 15V3m-5 5 5-5 5 5M4 20h16"/>',
+  pin: '<path d="M12 17v5M5 17h14v-2l-3-3V5h2V3H6v2h2v7l-3 3v2Z"/>',
+  arrowLeft: '<path d="m15 18-6-6 6-6"/>',
+  arrowRight: '<path d="m9 6 6 6-6 6"/>',
+  shield: '<path d="M12 2 4 5v6c0 5 3.5 9.2 8 11 4.5-1.8 8-6 8-11V5l-8-3Z"/>',
   leaf: '<path d="M19 5c-7 0-12 4-13 11 4 1 11 0 13-11ZM6 16c2-3 5-5 9-7M6 16l-2 4"/>',
   claude: Array.from({ length: 14 }, (_, i) => '<path transform="rotate(' + i * 360 / 14 + ' 12 12)" stroke-width="2.3" d="M12 12V' + (i % 3 ? 1.5 : 3) + '"/>').join(""),
   codex: '<path stroke-width="2.2" d="m9 8 4 4-4 4m5 0h3"/><path d="m10 2-7 4v12l9 5 9-5V6l-9-5Z"/>',

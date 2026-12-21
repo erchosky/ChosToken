@@ -7,6 +7,7 @@ import collections
 import datetime as dt
 from functools import lru_cache
 import hashlib
+import http.client
 import io
 import json
 import math
@@ -15,17 +16,59 @@ import os
 from pathlib import Path
 import pickle
 import re
-import shutil
 import sqlite3
-import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
+
+from chostoken.fs_scan import (  # noqa: E402, F401
+    _inventory_error,
+    _inventory_previous,
+    _inventory_thread,
+    _under_failure,
+    begin_inventory_cycle,
+    conversation_files,
+    incomplete_inventories,
+    inventory,
+    inventory_path_unavailable,
+    is_reference,
+    keep_recent,
+    local_entries,
+    local_source,
+    profile_candidates,
+    profile_has_sources,
+    safe_sqlite_source,
+    tree_files,
+)
+from chostoken.provider_http import (  # noqa: E402, F401
+    CLAUDE_OAUTH,
+    CODEX_OAUTH,
+    KEYCHAIN_LINE_LIMIT,
+    NoProviderRedirect,
+    RENEW_RETRY_SECONDS,
+    _CLI_IMAGES,
+    _CLI_NODE_PATTERNS,
+    _CLI_PATTERNS,
+    _PROVIDER_ENDPOINTS,
+    _PROVIDER_HTTP,
+    _TLS,
+    _cli_seen,
+    _renew_lock,
+    _renewals,
+    _shared_tls,
+    _windows_node_cli_running,
+    build_opener,
+    mark_renewal,
+    oauth_refresh,
+    official_cli_running,
+    open_provider_request,
+    renew_allowed,
+    secret_mark,
+    seconds_or,
+    write_secret_file,
+)
 
 # Raíz del proyecto (el archivo `ai_usage.py` vive junto a esta carpeta).
 HERE = Path(__file__).resolve().parent.parent
@@ -51,8 +94,20 @@ def _system_name(platform_id: str) -> str:
     return platform.system()
 
 
+def _read_version() -> str:
+    """Lee la versión desde ai_usage.py para mantener una única fuente de verdad."""
+    try:
+        src = (HERE / "ai_usage.py").read_text(encoding="utf-8")
+        found = re.search(r'^VERSION\s*=\s*"([^"]+)"', src, re.M)
+        if found:
+            return found.group(1)
+    except OSError:
+        pass
+    return "0.0.0"
+
+
 SYSTEM = _system_name(sys.platform)
-VERSION = "1.5"  # única fuente de la versión: la usan las peticiones y distribuir.py
+VERSION = _read_version()
 USER_AGENT = f"ChosToken/{VERSION}"
 
 LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini"}
@@ -124,16 +179,54 @@ def period_start() -> str:
     return (dt.date.today() - dt.timedelta(days=DAYS - 1)).isoformat()
 
 
+_FRACTION_RE = re.compile(r"(\.\d+)(?=(?:[+-]\d{2}:?\d{2})?$)")
+_PARSE_TIME_CACHE: dict[str, dt.datetime | None] = {}
+_PARSE_TIME_BAD = object()  # texto ya visto que no es una fecha: no volver a intentarlo
+_DAY_CACHE: dict[int, tuple[int, int, str]] = {}  # epoch // 86400 → (start_epoch, end_epoch, "YYYY-MM-DD")
+
+
 def parse_time(value) -> dt.datetime | None:
     """ISO 8601 o epoch (s) → datetime con zona horaria."""
-    if value is None:
+    if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, str):
+        cached = _PARSE_TIME_CACHE.get(value)
+        if cached is not None:
+            return None if cached is _PARSE_TIME_BAD else cached
+        try:
+            n = len(value)
+            if n >= 20 and value[10] == "T" and value[-1] in ("Z", "z"):
+                if n == 20 or n == 24 or n == 27:
+                    moment = dt.datetime.fromisoformat(value[:-1]).replace(tzinfo=dt.timezone.utc)
+                    if len(_PARSE_TIME_CACHE) >= 4096:
+                        _PARSE_TIME_CACHE.clear()
+                    _PARSE_TIME_CACHE[value] = moment
+                    return moment
+            text = value.strip()
+            if text.endswith(("Z", "z")):
+                text = text[:-1] + "+00:00"
+            # Python 3.9–3.10 solo acepta 0, 3 o 6 decimales en fromisoformat().
+            if "." in text:
+                text = _FRACTION_RE.sub(lambda m: "." + m.group(1)[1:7].ljust(6, "0"), text)
+            moment = dt.datetime.fromisoformat(text)
+            moment = moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+            if len(_PARSE_TIME_CACHE) >= 4096:
+                _PARSE_TIME_CACHE.clear()
+            _PARSE_TIME_CACHE[value] = moment
+            return moment
+        except (ValueError, OSError, OverflowError):
+            if len(_PARSE_TIME_CACHE) >= 4096:
+                _PARSE_TIME_CACHE.clear()
+            _PARSE_TIME_CACHE[value] = _PARSE_TIME_BAD
+            return None
     try:
         if isinstance(value, (int, float)):
             return dt.datetime.fromtimestamp(float(value), dt.timezone.utc)
         text = str(value).strip()
-        if text.endswith("Z"):
+        if text.endswith(("Z", "z")):
             text = text[:-1] + "+00:00"
+        if "." in text:
+            text = _FRACTION_RE.sub(lambda m: "." + m.group(1)[1:7].ljust(6, "0"), text)
         moment = dt.datetime.fromisoformat(text)
         return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
     except (ValueError, OSError, OverflowError):
@@ -144,7 +237,30 @@ def iso(moment: dt.datetime | None) -> str | None:
     return moment.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z") if moment else None
 
 
+def local_day_epoch(epoch: int) -> str:
+    """Día local YYYY-MM-DD para un epoch en segundos, cacheado por rango exacto [medianoche, medianoche)."""
+    bucket = epoch // 86400
+    hit = _DAY_CACHE.get(bucket)
+    if hit is not None and hit[0] <= epoch < hit[1]:
+        return hit[2]
+    local_dt = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).astimezone()
+    day_str = local_dt.strftime("%Y-%m-%d")
+    start_local = local_dt.replace(hour=0, minute=0, second=0, microsecond=0)
+    next_local = dt.datetime.combine(start_local.date() + dt.timedelta(days=1), dt.time.min, tzinfo=start_local.tzinfo)
+    # En cambios de hora, recalculamos el desplazamiento real de la medianoche siguiente.
+    next_epoch = int(next_local.astimezone(dt.timezone.utc).timestamp())
+    start_epoch = int(start_local.astimezone(dt.timezone.utc).timestamp())
+    if start_epoch <= epoch < next_epoch:
+        if len(_DAY_CACHE) >= 2048:
+            _DAY_CACHE.clear()
+        _DAY_CACHE[bucket] = (start_epoch, next_epoch, day_str)
+    return day_str
+
+
 def local_day(moment: dt.datetime) -> str:
+    ts = moment.timestamp()
+    if ts >= 0:
+        return local_day_epoch(int(ts))
     return moment.astimezone().strftime("%Y-%m-%d")
 
 
@@ -152,6 +268,32 @@ def local_day(moment: dt.datetime) -> str:
 # «node_modules/@google/…» no cuentan como correo, pero «ana@empresa.com» o «ana@localhost» sí.
 EMAIL_PATTERN = re.compile(r"[\w.%+\-]+@(?=[\w.\-]*[A-Za-z])[\w\-]+(?:\.[\w\-]+)*")
 SAFE_AT = "\uff20"  # «＠»: se ve igual, pero no es la arroba ASCII y nunca forma un correo
+
+
+_HOME_UNIX_RE = re.compile(r"(?:/Users|/home)/[^/\\]+")
+_HOME_WIN_RE = re.compile(r"[A-Za-z]:\\Users\\[^\\]+", re.IGNORECASE)
+
+
+def redact_home(value: str) -> str:
+    """Oculta la carpeta personal del usuario en rutas para no exponer el nombre de usuario del sistema."""
+    if not isinstance(value, str) or not value:
+        return ""
+    clean = normalize_project_path(value)
+    home = normalize_project_path(str(HOME)).rstrip("/\\")
+    if home:
+        if SYSTEM == "Windows":
+            if clean.lower() == home.lower():
+                return "~"
+            if clean.lower().startswith(home.lower() + "\\"):
+                return "~\\" + clean[len(home) + 1:]
+        else:
+            if clean == home:
+                return "~"
+            if clean.startswith(home + "/"):
+                return "~/" + clean[len(home) + 1:]
+    clean = _HOME_UNIX_RE.sub("~", clean)
+    clean = _HOME_WIN_RE.sub("~", clean)
+    return clean
 
 
 def private_text(value):
@@ -236,7 +378,7 @@ def safe(label: str, default, function, *args):
 
 # ---------------------------------------------------------------- caché de archivos
 
-CACHE_VERSION = 18  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 21  # súbelo si cambia el formato del contenedor, de las firmas o de un lector parse_*
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
@@ -254,214 +396,6 @@ def file_stamp(path):
         if wal and wal[1]:
             key += wal
     return key
-
-
-def is_reference(info):
-    """Los puntos de reanálisis de Windows incluyen las uniones de directorios."""
-    return stat.S_ISLNK(info.st_mode) or bool(
-        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
-
-
-# Solo datos de descubrimiento (rutas/firmas), nunca archivos ni credenciales.
-_inventory_previous = collections.OrderedDict()
-_inventory_thread = threading.local()
-
-
-def begin_inventory_cycle():
-    _inventory_thread.partial = set()
-    _inventory_thread.unavailable = set()
-
-
-def inventory_path_unavailable(path):
-    return path in getattr(_inventory_thread, "unavailable", ())
-
-
-def incomplete_inventories():
-    return set(getattr(_inventory_thread, "partial", ()))
-
-
-def _inventory_error(exc, path):
-    errors = getattr(_inventory_thread, "scanning", None)
-    if errors is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
-        errors.add(os.path.normcase(os.path.abspath(path)))
-
-
-def _under_failure(path, blocked):
-    if not blocked:
-        return False
-    key = os.path.normcase(os.path.abspath(path))
-    return any(key == parent or key.startswith(parent + os.sep) for parent in blocked)
-
-
-def inventory(source, root, kind, scan, path_of):
-    """Una baja confirmada desaparece; un subárbol ilegible aporta su último inventario.
-    Los lectores nunca abren rutas retenidas: solo recuperan el análisis anterior en memoria."""
-    key = (source, str(root), kind)
-    errors = set()
-    previous_scope = getattr(_inventory_thread, "scanning", None)
-    _inventory_thread.scanning = errors
-    try:
-        current = list(scan())
-    finally:
-        _inventory_thread.scanning = previous_scope
-    if errors:
-        if not hasattr(_inventory_thread, "partial"):
-            begin_inventory_cycle()
-        _inventory_thread.partial.add(source)
-        known = {path_of(row) for row in current}
-        for row in _inventory_previous.get(key, ()):
-            path = path_of(row)
-            if path not in known and _under_failure(path, errors):
-                current.append(row)
-                _inventory_thread.unavailable.add(path)
-    keep_recent(_inventory_previous, key, current, limit=128)
-    return current
-
-
-def profile_candidates(root, prefix):
-    """Como glob, pero un acceso denegado no se confunde con que no haya perfiles."""
-    for entry, _ in local_entries(root, directories=True, prefix=prefix, hidden=True):
-        if entry.name[len(prefix):len(prefix) + 1] in ("-", "_", "."):
-            yield Path(entry.path)
-
-
-def profile_has_sources(folder, names):
-    error = None
-    for name in names:
-        try:
-            if not is_reference((folder / name).lstat()):
-                return True
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-        except OSError as exc:
-            error = exc
-    if error is not None:
-        _inventory_error(error, folder)
-    return False
-
-
-def local_source(path, *, root=None):
-    """Rechaza enlaces y puntos de reanálisis dentro de la raíz de una fuente."""
-    path = Path(os.path.abspath(path))
-    root = Path(os.path.abspath(root)) if root is not None else path
-    if not path.is_relative_to(root):
-        return False
-    home = Path(os.path.abspath(HOME))
-    anchor = home if root.is_relative_to(home) else root
-    current = anchor
-    try:
-        # HOME y raíces de entorno explícitas pueden tener ancestros gestionados por el SO.
-        info = current.lstat()
-        if is_reference(info):
-            return False
-        for part in path.relative_to(anchor).parts:
-            current /= part
-            info = current.lstat()
-            if is_reference(info):
-                return False
-        return stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
-    except OSError as exc:
-        _inventory_error(exc, current)
-        return False
-
-
-def tree_files(root: Path, endings=(".jsonl",), *, source=None):
-    if source:
-        return inventory(source, root, tuple(endings), lambda: _tree_files(root, endings), lambda pair: pair[0])
-    return _tree_files(root, endings)
-
-
-def _tree_files(root, endings):
-    """Una pasada por directorio, sin atravesar enlaces ni carpetas ocultas."""
-    files = []
-    if not local_source(root):
-        return files
-    pending = [(str(root), 0)]
-    while pending:
-        folder, depth = pending.pop()
-        children = []
-        try:
-            with os.scandir(folder) as entries:
-                for entry in entries:
-                    if entry.name.startswith("."):
-                        continue
-                    try:
-                        # En árboles mixtos se descartan los archivos ajenos sin pedir sus metadatos.
-                        wanted = entry.name.lower().endswith(endings)
-                        if not wanted and not entry.is_dir(follow_symlinks=False):
-                            continue
-                        info = entry.stat(follow_symlinks=False)
-                        if is_reference(info):
-                            continue
-                        if stat.S_ISDIR(info.st_mode):
-                            if depth < 16:
-                                children.append((entry.path, depth + 1))
-                        elif wanted and stat.S_ISREG(info.st_mode):
-                            files.append((entry.path, (info.st_mtime, info.st_size)))
-                    except OSError as exc:
-                        _inventory_error(exc, entry.path)
-                        continue
-        except OSError as exc:
-            _inventory_error(exc, folder)
-            continue
-        pending.extend(reversed(children))
-    return files
-
-
-def local_entries(folder, *, directories=False, prefix="", endings=(), hidden=False):
-    """Un nivel de una carpeta ya validada. Cada hijo se comprueba antes de abrirlo."""
-    accepts = stat.S_ISDIR if directories else stat.S_ISREG
-    try:
-        with os.scandir(folder) as entries:
-            for entry in entries:
-                name = entry.name
-                if not hidden and name.startswith("."):
-                    continue
-                if not name.startswith(prefix) or (endings and not os.path.normcase(name).endswith(endings)):
-                    continue
-                try:
-                    info = entry.stat(follow_symlinks=False)
-                except OSError as exc:
-                    _inventory_error(exc, entry.path)
-                    continue
-                if not is_reference(info) and accepts(info.st_mode):
-                    yield entry, (info.st_mtime, info.st_size)
-    except OSError as exc:
-        _inventory_error(exc, folder)
-        return
-
-
-def conversation_files(base):
-    return inventory("Antigravity", base, "sqlite", lambda: _conversation_files(base), lambda row: row[0])
-
-
-def _conversation_files(base):
-    """Valida la carpeta una vez y revisa también los auxiliares de cada SQLite."""
-    folder = base / "conversations"
-    if not local_source(folder, root=base):
-        return
-    for entry, stamp in local_entries(folder, endings=(".db",)):
-        for suffix in ("-wal", "-shm", "-journal"):
-            try:
-                info = os.lstat(entry.path + suffix)
-            except FileNotFoundError:
-                continue
-            except OSError as exc:
-                _inventory_error(exc, entry.path)
-                break
-            if is_reference(info) or not stat.S_ISREG(info.st_mode):
-                break
-            if suffix == "-wal" and info.st_size:
-                stamp += (info.st_mtime, info.st_size)
-        else:
-            yield entry.path, stamp
-
-
-def safe_sqlite_source(path, *, root=None):
-    if not local_source(path, root=root):
-        return False
-    files = (Path(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))
-    return all(not os.path.lexists(file) or local_source(file, root=root) for file in files)
 
 
 def zone_key():
@@ -493,6 +427,8 @@ def check_zone():
                 cache.dirty = True
         _tails.clear()
         _ag_steps.clear()
+        _DAY_CACHE.clear()
+        _PARSE_TIME_CACHE.clear()
 
 
 class LastResult:
@@ -513,8 +449,9 @@ class LastResult:
 class FileCache:
     """Recuerda el resultado de cada archivo mientras no cambie (también entre arranques)."""
 
-    def __init__(self, parser):
+    def __init__(self, parser, version: int = 1):
         self.parser = parser
+        self.version = int(version)
         self.entries: dict[str, tuple[tuple, object]] = {}
         self.lock = threading.Lock()
         self.failures: set[str] = set()
@@ -724,13 +661,6 @@ def window(label: str, seconds: int, used: float, resets) -> dict:
 
 # ---------------------------------------------------------------- lectura incremental y actividad
 
-def keep_recent(store, key, value, limit=64):
-    store[key] = value
-    store.move_to_end(key)
-    while len(store) > limit:
-        store.popitem(last=False)
-
-
 def boundary(handle, end):
     """Comprobar el principio y la antigua frontera antes de reutilizar un registro ampliado."""
     handle.seek(0)
@@ -789,121 +719,3 @@ def tool_label(name: str) -> tuple[str, str | None]:
         server = parts[1] if len(parts) > 2 and parts[1] else "mcp"
         return "MCP · " + server, server
     return name, None
-
-
-# ---------------------------------------------------------------- OAuth y HTTP de proveedores
-
-CLAUDE_OAUTH = ("https://platform.claude.com/v1/oauth/token", "9d1c250a-e61b-44d9-88ed-5944d1962f5e")
-CODEX_OAUTH = ("https://auth.openai.com/oauth/token", "app_EMoamEEZ73f0CkXaXp7hrann")
-RENEW_RETRY_SECONDS = 600
-KEYCHAIN_LINE_LIMIT = 3800  # «security -i» no admite líneas mucho más largas
-_renew_lock = threading.Lock()
-_renewals: dict = {}  # almacén → (último intento, huella del refresh rechazado o None)
-
-
-class NoProviderRedirect(urllib.request.HTTPRedirectHandler):
-    """Una redirección no puede reenviar credenciales a otro servidor."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-_PROVIDER_HTTP = urllib.request.build_opener(NoProviderRedirect())
-_PROVIDER_ENDPOINTS = frozenset({
-    CLAUDE_OAUTH[0], CODEX_OAUTH[0],
-    "https://api.anthropic.com/api/oauth/profile",
-    "https://api.anthropic.com/api/oauth/usage",
-    "https://chatgpt.com/backend-api/wham/usage",
-    "https://oauth2.googleapis.com/token",
-    "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist",
-    "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
-})
-
-
-def open_provider_request(request, timeout=5):
-    if request.full_url not in _PROVIDER_ENDPOINTS:
-        raise ValueError("Destino de cuota no permitido")
-    return _PROVIDER_HTTP.open(request, timeout=timeout)
-
-
-def seconds_or(value, default: float) -> float:
-    """Duración que manda un servidor: si no es un número razonable, la predeterminada."""
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return default
-    return number if math.isfinite(number) and 0 < number < 10 * 365 * 86400 else default
-
-
-def secret_mark(value) -> str:
-    """Huella para comparar un secreto sin guardarlo."""
-    return hashlib.sha256(str(value).encode()).hexdigest()[:16]
-
-
-def renew_allowed(store: str, refresh) -> bool:
-    last, rejected = _renewals.get(store, (None, None))
-    if not refresh or (rejected and rejected == secret_mark(refresh)):
-        return False  # ese refresh ya fue rechazado: hay que volver a iniciar sesión en la CLI
-    return last is None or time.monotonic() - last >= RENEW_RETRY_SECONDS
-
-
-def mark_renewal(store: str, rejected=None):
-    _renewals[store] = (time.monotonic(), rejected)
-
-
-# Claude y OpenAI rotan el refresh en cada renovación: si ChosToken y la CLI oficial gastan el mismo a la vez,
-# una de las dos se queda con uno ya usado y la CLI puede perder la sesión. Con la CLI abierta, renueva ella.
-_CLI_PATTERNS = {
-    "claude": r"(^|/)claude( |$)|claude-code/cli",
-    "codex": r"(^|/)codex( |$)|@openai/codex",
-}
-_CLI_IMAGES = {"claude": "claude.exe", "codex": "codex.exe"}
-_cli_seen: dict = {}  # herramienta → (instante monotónico, ¿abierta?)
-
-
-def official_cli_running(tool: str) -> bool:
-    """Si la CLI oficial de esa herramienta está en marcha en este equipo (se recuerda 30 s)."""
-    seen = _cli_seen.get(tool)
-    if seen and time.monotonic() - seen[0] < 30:
-        return seen[1]
-    running = False
-    try:
-        if SYSTEM == "Windows":
-            listed = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {_CLI_IMAGES[tool]}", "/NH"],
-                                    capture_output=True, text=True, timeout=5, **hidden_subprocess_kwargs())
-            running = _CLI_IMAGES[tool] in (listed.stdout or "").lower()
-        else:
-            found = subprocess.run(["pgrep", "-f", _CLI_PATTERNS[tool]], capture_output=True, text=True, timeout=5)
-            running = found.returncode == 0 and bool((found.stdout or "").strip())
-    except (OSError, subprocess.SubprocessError, KeyError):
-        running = False
-    _cli_seen[tool] = (time.monotonic(), running)
-    return running
-
-
-def oauth_refresh(url: str, body: dict) -> tuple[int, dict]:
-    request = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST", headers={
-        "Content-Type": "application/json", "Accept": "application/json", "User-Agent": USER_AGENT})
-    try:
-        with open_provider_request(request, timeout=8) as response:
-            return response.status, json_object(response.read()) or {}
-    except urllib.error.HTTPError as error:
-        error.close()
-        return error.code, {}
-    except (urllib.error.URLError, TimeoutError, ValueError):
-        return 0, {}
-
-
-def write_secret_file(path: Path, content: str) -> bool:
-    try:
-        atomic_write(path, lambda f: f.write(content.encode()))
-    except OSError:
-        try:  # Windows no deja sustituir un archivo abierto: se reescribe en su sitio.
-            path.write_text(content, encoding="utf-8")
-        except OSError:
-            return False
-    try:
-        os.chmod(path, 0o600)
-    except OSError:
-        pass
-    return True

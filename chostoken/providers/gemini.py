@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import glob
 import hashlib
+import http.client
 from itertools import chain
 import json
 import mmap
@@ -16,6 +17,7 @@ import re
 import shutil
 import sqlite3
 import stat
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -39,7 +41,7 @@ _QUOTA_INLINE = re.compile(r"CheckModeFeatureQuota:\s*(\d+) modes disabled,\s*(\
 
 def log_time(line: str) -> str | None:
     """«20261212-123622.233 …» → «2026-12-12T12:36:22» (hora local)."""
-    if len(line) < 15 or line[8] != "-" or not line[:8].isdigit():
+    if len(line) < 15 or line[8] != "-" or not line[:8].isdigit() or not line[9:15].isdigit():
         return None
     return f"{line[0:4]}-{line[4:6]}-{line[6:8]}T{line[9:11]}:{line[11:13]}:{line[13:15]}"
 
@@ -94,8 +96,19 @@ def gemini_app_images() -> dict[str, str]:
         connection.close()
     for url, stamp in rows:
         image_id = url.split("/gg-dl/", 1)[1].split("=", 1)[0].split("?", 1)[0]
-        moment = utils.parse_time(str(stamp).replace(" ", "T") + "Z") if stamp else None
-        found[image_id[:40]] = utils.local_day(moment) if moment else dt.date.today().isoformat()
+        if isinstance(stamp, (int, float)) and not isinstance(stamp, bool):
+            moment = utils.parse_time(stamp)
+        elif stamp:
+            text = str(stamp).strip().replace(" ", "T")
+            if not text.endswith(("Z", "z")) and not re.search(r"[+-]\d{2}:?\d{2}$", text):
+                text += "Z"
+            moment = utils.parse_time(text)
+        else:
+            moment = None
+        day = utils.local_day(moment) if moment else dt.date.today().isoformat()
+        key = image_id[:40]
+        if key not in found or day < found[key]:
+            found[key] = day
     return found
 
 
@@ -196,29 +209,33 @@ def gemini_app_data() -> tuple[list, dict | None]:
 # (loadCodeAssist + retrieveUserQuota) con la sesión de ~/.gemini/oauth_creds.json.
 
 def gemini_messages(path: str) -> list | None:
-    """Mensajes de una sesión; None indica que conviene volver a leer."""
-    try:
-        text = Path(path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
+    """Mensajes de una sesión en streaming; None indica que conviene volver a leer."""
     if str(path).lower().endswith(".json"):
-        row = utils.json_object(text)
-        messages = row.get("messages") if row is not None else None
+        try:
+            with open(path, "rb") as handle:
+                row = json.load(handle)
+        except (OSError, ValueError, TypeError):
+            return None
+        messages = row.get("messages") if isinstance(row, dict) else None
         return messages if isinstance(messages, list) else None
     messages = []
     malformed = False
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        row = utils.json_object(line)
-        if row is None:
-            malformed = True
-            continue
-        patch = row.get("$set")
-        if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
-            messages += patch["messages"]
-        elif row.get("type") and row.get("id"):
-            messages.append(row)
+    try:
+        with open(path, "rb") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = utils.json_object(line)
+                if row is None:
+                    malformed = True
+                    continue
+                patch = row.get("$set")
+                if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
+                    messages += patch["messages"]
+                elif row.get("type") and row.get("id"):
+                    messages.append(row)
+    except OSError:
+        return None
     return None if malformed and not messages else messages
 
 
@@ -254,16 +271,17 @@ def _gemini_tokens(message, path, project, seen, moment):
         breakdown = (input_tokens - counts["cached"], output, counts["cached"], 0)
     identifier = utils.stable_event_id(message.get("id")) or f"{state.profile_key(path)}:{len(seen)}"
     if identifier not in seen or seen[identifier][4] <= total:
-        seen[identifier] = (utils.local_day(moment), utils.family_of(model, "gemini"), "Gemini CLI", model,
-                            total, project, breakdown, int(moment.timestamp()))
+        epoch = int(moment.timestamp())
+        seen[identifier] = (utils.local_day_epoch(epoch), utils.family_of(model, "gemini"), "Gemini CLI", model,
+                            total, project, breakdown, epoch)
     return True
 
 
-def _gemini_event(message, index, events, moment):
+def _gemini_event(message, path, index, events, moment):
     if not moment:
         return
     epoch = int(moment.timestamp())
-    uid = utils.stable_event_id(message.get("id")) or str(index)
+    uid = utils.stable_event_id(message.get("id")) or f"{state.profile_key(path)}:{index}"
     content = message.get("content")
     if isinstance(content, list):  # Gemini guarda partes {"text": ...} sin tipo
         content = " ".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
@@ -292,7 +310,7 @@ def parse_gemini_session(path: str):
             moment = utils.parse_time(message.get("timestamp"))
             if not _gemini_tokens(message, path, project, seen, moment):
                 malformed = True
-            _gemini_event(message, count, events, moment)
+            _gemini_event(message, path, count, events, moment)
         count += 1
 
     try:
@@ -321,6 +339,10 @@ def parse_gemini_session(path: str):
                         continue
                     patch = row.get("$set")
                     if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
+                        # $set sustituye la lista completa de mensajes: reiniciar para no duplicar sin id.
+                        seen.clear()
+                        events.clear()
+                        count = 0
                         for message in patch["messages"]:
                             add(message)
                     elif row.get("type") and row.get("id"):
@@ -434,8 +456,20 @@ def gemini_cli_records() -> list:
     return result
 
 
+_gemini_cli_cache = {"at": 0.0, "checked": False, "path": None}
+
+
 def gemini_cli_installed() -> str | None:
-    """Carpeta del paquete @google/gemini-cli instalado con npm, si lo hay."""
+    """Carpeta del paquete @google/gemini-cli instalado con npm, si lo hay (cacheado 30 min)."""
+    now = time.monotonic()
+    if _gemini_cli_cache["checked"] and now - _gemini_cli_cache["at"] < 1800:
+        return _gemini_cli_cache["path"]
+    found = _find_gemini_cli_package()
+    _gemini_cli_cache.update(at=now, checked=True, path=found)
+    return found
+
+
+def _find_gemini_cli_package() -> str | None:
     appdata = os.environ.get("APPDATA", "")
     localappdata = os.environ.get("LOCALAPPDATA", "")
     roots = [
@@ -457,7 +491,9 @@ def gemini_cli_installed() -> str | None:
         real = os.path.realpath(binary)
         roots.insert(0, os.path.join(os.path.dirname(real), "node_modules"))
         roots.insert(0, os.path.join(os.path.dirname(os.path.dirname(real)), "lib", "node_modules"))
-        roots.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(real))))
+        parent3 = os.path.dirname(os.path.dirname(os.path.dirname(real)))
+        roots.insert(0, parent3)
+        roots.insert(0, os.path.dirname(parent3))
     for root in filter(None, roots):
         package = os.path.join(root, "@google", "gemini-cli")
         if os.path.isdir(package):
@@ -497,11 +533,21 @@ def google_post(url: str, body: bytes, headers: dict) -> tuple[int, dict]:
             return error.code, as_dict(error.read())
         except (ValueError, OSError):
             return error.code, {}
-    except (urllib.error.URLError, TimeoutError, ValueError):
+    except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return 0, {}
 
 
+def gemini_needs_license(body: dict) -> bool:
+    """True si un 403 de Code Assist indica que falta licencia, no que la sesión sea mala."""
+    error = body.get("error") if isinstance(body, dict) else None
+    details = error.get("details") if isinstance(error, dict) else None
+    return any(isinstance(item, dict) and item.get("reason") == "SUBSCRIPTION_REQUIRED"
+               for item in (details if isinstance(details, list) else ()))
+
+
 _gemini_caches = {}
+_gemini_locks: dict = {}
+_gemini_locks_guard = threading.Lock()
 
 
 def gemini_cli_limits(force: bool) -> list:
@@ -510,14 +556,23 @@ def gemini_cli_limits(force: bool) -> list:
     def query(item):
         root, name = item
         creds = root / "oauth_creds.json"
-        stamp = utils.file_stamp(creds)
-        cache = _gemini_caches.setdefault(root, {})
-        if cache.get("stamp") != stamp:
-            cache.clear()
-        if cache.get("value") is None or time.monotonic() - cache["at"] >= (30 if force else 300):
-            result = gemini_cli_limits_uncached(package, creds, cache, name)
-            cache.update(at=time.monotonic(), value=result, stamp=stamp)
-        return cache["value"]
+        with _gemini_locks_guard:
+            lock = _gemini_locks.setdefault(root, threading.Lock())
+        # Una consulta por perfil a la vez: el token renovado solo vive en esta caché, así que
+        # una segunda consulta simultánea vería «renovación reciente» sin token y pediría
+        # iniciar sesión. Esperando, reutiliza el resultado recién obtenido.
+        with lock:
+            stamp = utils.file_stamp(creds)
+            cache = _gemini_caches.setdefault(root, {})
+            if cache.get("stamp") != stamp:
+                cache.clear()
+            cached_val = cache.get("value")
+            has_error = bool(cached_val and any(t.get("status") == "error" for t in cached_val))
+            ttl = 30 if (force or has_error) else 300
+            if cached_val is None or time.monotonic() - cache["at"] >= ttl:
+                result = gemini_cli_limits_uncached(package, creds, cache, name)
+                cache.update(at=time.monotonic(), value=result, stamp=stamp)
+            return cache["value"]
 
     with ThreadPoolExecutor(max_workers=6) as pool:
         return list(chain.from_iterable(pool.map(lambda p: utils.safe("perfil de Gemini", [], query, p),
@@ -548,19 +603,22 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             if not client or not creds.get("refresh_token"):
                 return [dict(tile, error="Instala o actualiza Gemini CLI e inicia sesión")]
             renew_key = "gemini:" + str(creds_file)
-            if not utils.renew_allowed(renew_key, creds["refresh_token"]):
-                return [dict(tile, error=login_hint)]
-            utils.mark_renewal(renew_key)
+            with utils._renew_lock:
+                if not utils.renew_allowed(renew_key, creds["refresh_token"]):
+                    return [dict(tile, error=login_hint)]
+                utils.mark_renewal(renew_key)
             status, data = google_post("https://oauth2.googleapis.com/token", urllib.parse.urlencode({
                 "client_id": client[0], "client_secret": client[1],
                 "refresh_token": creds["refresh_token"], "grant_type": "refresh_token"}).encode(),
                 {"Content-Type": "application/x-www-form-urlencoded"})
-            if status in (400, 401) and str(data.get("error")) in ("invalid_grant", "unauthorized_client"):
-                utils.mark_renewal(renew_key, utils.secret_mark(creds["refresh_token"]))  # revocado: no se insiste
+            with utils._renew_lock:
+                if status in (400, 401) and str(data.get("error")) in ("invalid_grant", "unauthorized_client"):
+                    utils.mark_renewal(renew_key, utils.secret_mark(creds["refresh_token"]))  # revocado: no se insiste
+                elif status == 200 and data.get("access_token"):
+                    utils._renewals.pop(renew_key, None)  # funcionó: la próxima vez puede renovar sin esperar
             if status != 200 or not data.get("access_token"):
                 return [dict(tile, error=login_hint if status else "Sin conexión")]
             token = data["access_token"]
-            utils._renewals.pop(renew_key, None)  # funcionó: la próxima vez puede renovar sin esperar
             cache.update(token=token, expires=time.time() + utils.seconds_or(data.get("expires_in"), 3000))
     headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
     project, tier = cache.get("project"), cache.get("tier")
@@ -576,6 +634,11 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
             cache.update(project=project, tier=tier, projectAt=time.monotonic())
     status, quota = google_post("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
                                 json.dumps({"project": project} if project else {}).encode(), headers)
+    if status == 403 and gemini_needs_license(quota):
+        # La sesión es válida (Google la ha aceptado), pero la cuenta no tiene licencia de
+        # Code Assist: pedir que vuelva a iniciar sesión sería engañoso y, al vaciar la caché,
+        # obligaría a renovar el token cada 30 s. Se conserva el token y se espera el TTL normal.
+        return [dict(tile, status="paused", error="Esta cuenta no tiene licencia de Gemini Code Assist")]
     if status in (401, 403):
         cache.clear()
         return [dict(tile, error=login_hint)]
@@ -588,7 +651,7 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
     for bucket in quota.get("buckets") or []:
         model = str(bucket.get("modelId") or "").lower()
         fraction = bucket.get("remainingFraction")
-        if not model or not isinstance(fraction, (int, float)):
+        if not model or isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
             continue
         kind = "Flash Lite" if "flash-lite" in model else "Flash" if "flash" in model else "Pro" if "pro" in model else None
         if kind and (kind not in lowest or fraction < lowest[kind]["fraction"]):

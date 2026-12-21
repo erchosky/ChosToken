@@ -1,4 +1,5 @@
 // Comunicación HTTP local con el motor (clave X-ChosToken por sesión).
+import { notify } from "./feedback.js";
 import { t } from "./i18n.js";
 
 const CAP_STORAGE_KEY = "chostoken.localAccess";
@@ -33,13 +34,29 @@ export async function getPrefs() {
   return res.ok ? res.json() : {};
 }
 
+// Mantener el orden de las escrituras cuando se cambia de opción rápidamente.
+let pendingSave = Promise.resolve();
+let lastSave = 0;
+let batchFailed = false;
 export function savePref(name, value) {
-  return apiRequest("/api/prefs", {
+  const id = ++lastSave;
+  pendingSave = pendingSave.then(() => apiRequest("/api/prefs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ name, value }),
     keepalive: true,
+  })).then(response => {
+    if (!response.ok) throw new Error();
+    if (id === lastSave) {
+      if (!batchFailed) notify("ui.saved");
+      batchFailed = false;
+    }
+  }).catch(() => {
+    batchFailed = true;
+    notify("ui.saveFailed", true);
+    if (id === lastSave) batchFailed = false;
   });
+  return pendingSave;
 }
 
 export async function getAliases() {
@@ -95,6 +112,66 @@ export async function postTileAction(action, name) {
   });
   if (!res.ok) throw new Error();
   return res.json();
+}
+
+export async function postTileOrder(order) {
+  const res = await apiRequest("/api/tiles", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "reorder", order }),
+  });
+  if (!res.ok) throw new Error();
+  return res.json();
+}
+
+export async function getAutostart() {
+  const res = await apiRequest("/api/autostart", { cache: "no-store" });
+  return res.ok ? res.json() : { supported: false, enabled: false, native: false };
+}
+
+export async function setAutostart(enabled) {
+  const res = await apiRequest("/api/autostart", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ enabled: Boolean(enabled) }),
+  });
+  if (!res.ok) throw new Error();
+  return res.json();
+}
+
+export async function fetchExportBlob(kind, format, { from, to, currency, waterScope } = {}) {
+  const qs = new URLSearchParams({ kind, format });
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  if (currency) qs.set("currency", currency);
+  if (waterScope) qs.set("waterScope", waterScope);
+  const res = await apiRequest("/api/export?" + qs.toString(), { cache: "no-store" });
+  if (!res.ok) {
+    const err = await res.json().catch(() => null);
+    throw new Error(err?.message || t("prefs.exportError"));
+  }
+  const cd = res.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(cd);
+  return { blob: await res.blob(), filename: match ? match[1] : `chostoken-${kind}.${format}` };
+}
+
+export async function fetchBackupBlob() {
+  const res = await apiRequest("/api/backup", { cache: "no-store" });
+  if (!res.ok) throw new Error(t("prefs.exportError"));
+  const cd = res.headers.get("Content-Disposition") || "";
+  const match = /filename="([^"]+)"/.exec(cd);
+  return { blob: await res.blob(), filename: match ? match[1] : "chostoken-backup.json" };
+}
+
+export async function uploadBackup(bundle) {
+  const res = await apiRequest("/api/backup", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(bundle),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error(body?.message || t("prefs.backupImportError"));
+  return body;
 }
 
 export async function postProfileOperation(provider, alias, mode) {

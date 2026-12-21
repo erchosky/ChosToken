@@ -59,7 +59,7 @@ class UpdateRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_UPDATE_HTTP = urllib.request.build_opener(UpdateRedirect())
+_UPDATE_HTTP = utils.build_opener(UpdateRedirect())
 
 
 def update_dir() -> Path:
@@ -177,6 +177,7 @@ def check_update() -> dict:
         with _update_lock:
             _update.update(state="idle", release=release, checkedAt=utils.iso(dt.datetime.now(dt.timezone.utc)))
     except urllib.error.HTTPError as error:
+        error.close()
         message = ("Todavía no hay ninguna release publicada." if error.code == 404 else
                    "GitHub ha limitado las consultas. Prueba dentro de un rato." if error.code in (403, 429) else
                    f"GitHub respondió con el código {error.code}.")
@@ -185,7 +186,9 @@ def check_update() -> dict:
     except UpdateError as error:
         with _update_lock:
             _update.update(state="error", message=str(error))
-    except (OSError, ValueError):
+    except Exception:  # noqa: BLE001 — OSError, ValueError, http.client.HTTPException…
+        # IncompleteRead o RemoteDisconnected no son OSError: antes dejaban el estado en «checking»
+        # para siempre y ninguna comprobación ni descarga posterior llegaba a empezar.
         with _update_lock:
             _update.update(state="error", message="No se pudo consultar GitHub. Comprueba la conexión.")
     return update_status()

@@ -397,6 +397,9 @@ def run_browser_checks(url: str, home: Path) -> None:
             page.click('#currency button[data-currency="EUR"]')
             page.wait_for_function("() => document.getElementById('value').textContent.includes('€')", timeout=5000)
 
+            _verify_responsive_dashboard(page)
+            _verify_desktop_feedback(context, base, token)
+
             # 6. Modal de Preferencias (#prefsDialog): tema, idioma, notificaciones y renombre de cuentas
             _verify_preferences_dialog(page)
 
@@ -426,6 +429,93 @@ def run_browser_checks(url: str, home: Path) -> None:
             check_panel_perf(browser, base, token)
         finally:
             browser.close()
+
+
+def _verify_responsive_dashboard(page) -> None:
+    """La vista de barras comparte datos, días y navegación con la de áreas."""
+    total = page.inner_text("#total")
+    page.click('[data-chartmode="bars"]')
+    assert page.get_attribute('[data-chartmode="bars"]', "aria-pressed") == "true"
+    assert page.locator("#chart path[fill]").count() > 0
+    assert not page.locator("#chart linearGradient").count()
+    page.focus("#plot")
+    for key, day in (("Home", "1"), ("ArrowRight", "2"), ("End", "30")):
+        page.keyboard.press(key)
+        assert page.get_attribute("#plot", "aria-valuenow") == day
+    page.keyboard.press("Escape")
+    assert page.is_hidden("#tooltip")
+    page.click('[data-chartmode="area"]')
+    assert page.locator("#chart linearGradient").count() > 0
+    assert page.inner_text("#total") == total
+
+    original = page.viewport_size
+    try:
+        for width in (320, 560, 920):
+            page.set_viewport_size({"width": width, "height": 720})
+            for view in ("resumen", "proyectos", "cuentas", "perfil"):
+                page.click(f'nav a[href="#{view}"]')
+                page.wait_for_selector(f'section[data-view="{view}"]:not([hidden])')
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (view, width)
+                if view == "proyectos" and width == 320:
+                    assert page.locator("#projectTable").evaluate("el => el.scrollWidth <= el.clientWidth")
+                    page.click('[data-projecttool="claude"]')
+                    page.fill("#query", "Álpha Claude")
+                    # La búsqueda espera a que se deje de escribir (debounce): no se comprueba al instante.
+                    page.wait_for_function("document.querySelectorAll('#projRows tr').length === 1")
+                    page.check("#activeToday")
+                    page.fill("#query", "sin-resultados-xyz")
+                    page.wait_for_selector("#projectTable", state="hidden")
+                    page.click("#clearProjects")
+                    assert page.is_visible("#projectTable")
+                    assert not page.is_checked("#activeToday")
+                    assert page.input_value("#query") == ""
+                    assert page.get_attribute('[data-projecttool=""]', "aria-pressed") == "true"
+                    assert page.evaluate("document.activeElement.id === 'query'")
+    finally:
+        page.set_viewport_size(original)
+    page.click('nav a[href="#resumen"]')
+    page.wait_for_selector("#tiles .tile")
+
+
+def _verify_desktop_feedback(context, base, token) -> None:
+    """Prueba errores recuperables sin cortar el servidor ni cambiar perfiles."""
+    page = context.new_page()
+    page.set_default_timeout(10000)
+    usage = "**/api/usage?**"
+    try:
+        page.route(usage, lambda r: r.fulfill(status=202, body="{}"))
+        page.goto(base + "#" + token)
+        page.wait_for_selector("#loading + .skeleton")
+        page.unroute(usage)
+        page.route(usage, lambda r: r.fulfill(status=503, body="{}"))
+        page.wait_for_selector("#retry")
+        assert page.is_hidden("#loading + .skeleton")
+        page.unroute(usage)
+        page.click("#retry")
+        page.wait_for_selector("#tiles .tile")
+        assert page.is_hidden("#errorBox")
+        page.keyboard.press("/")
+        page.wait_for_function("document.activeElement.id === 'query'")
+        page.fill("#query", "prueba")
+        page.keyboard.press("Escape")
+        assert page.input_value("#query") == ""
+        page.click("#prefsOpen")
+        page.click('[data-jump="names"]')
+        page.fill("#aliasSearch", "codex")
+        assert page.locator(".pref-alias-row:visible").count() == 1
+        page.click('[data-jump="appearance"]')
+        page.route("**/api/prefs", lambda r: r.fulfill(status=503, body="{}"))
+        page.click('[data-pref-theme="system"]')
+        page.wait_for_selector("#prefsDialog .action-notice.failed")
+        page.click("#prefOverlayOpen")
+        page.click("#prefsOverlayRotate")
+        page.wait_for_selector("#confirmation")
+        assert page.evaluate("document.activeElement.value === 'cancel'")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#confirmation", state="hidden")
+        assert page.is_visible("#prefsOverlayDialog")
+    finally:
+        page.close()
 
 
 def _verify_preferences_dialog(page) -> None:

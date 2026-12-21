@@ -156,8 +156,8 @@ PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
     "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
-    "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py",
-    "test_qa_harness.py", "test_motor_incremental.py", "test_windows_console_startup.py", "tests/perf_motor.py", "tests/e2e/run_e2e.py", "tests/e2e/obs_fixture.py",
+    "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py", "test_nuevas_funciones.py",
+    "test_qa_harness.py", "test_motor_incremental.py", "test_windows_console_startup.py", "test_js_imports.py", "tests/perf_motor.py", "tests/e2e/run_e2e.py", "tests/e2e/obs_fixture.py",
     "tests/e2e/obs_perf.cjs", "tests/e2e/obs_dom.cjs", "probar_offline.py",
 ) + _OPTIONAL_PROJECT_FILES
 
@@ -214,7 +214,8 @@ def build_info():
         try:
             if Path(git("rev-parse", "--show-toplevel")).resolve() == ROOT.resolve():
                 head = git("rev-parse", "HEAD")
-                if re.fullmatch(r"[a-f0-9]{40}", head) and not git("status", "--short", "--untracked-files=no"):
+                untracked = git("ls-files", "--others", "--exclude-standard", "--", *PANEL)
+                if re.fullmatch(r"[a-f0-9]{40}", head) and not git("status", "--short", "--untracked-files=no") and not untracked:
                     revision = head
         except (OSError, subprocess.SubprocessError):
             pass

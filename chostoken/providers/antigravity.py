@@ -11,6 +11,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 import urllib.parse
 
@@ -28,6 +29,70 @@ def pb_varint(buf: bytes, offset: int) -> tuple[int, int]:
         shift += 7
         if byte < 0x80:
             return result, offset
+
+
+def pb_fields_view(buf: bytes | memoryview) -> dict[int, list]:
+    """Lector rápido de protobuf sin copiar campos wire=2 (devuelve memoryviews)."""
+    out: dict[int, list] = {}
+    view = buf if isinstance(buf, memoryview) else memoryview(buf)
+    offset = 0
+    total = len(view)
+    while offset < total:
+        tag = shift = 0
+        while True:
+            if offset >= total or shift > 63:
+                raise ValueError("varint")
+            byte = view[offset]
+            offset += 1
+            tag |= (byte & 0x7F) << shift
+            if byte < 0x80:
+                break
+            shift += 7
+        number, wire = tag >> 3, tag & 7
+        if number <= 0:
+            raise ValueError("campo")
+        if wire == 0:
+            value = shift = 0
+            while True:
+                if offset >= total or shift > 63:
+                    raise ValueError("varint")
+                byte = view[offset]
+                offset += 1
+                value |= (byte & 0x7F) << shift
+                if byte < 0x80:
+                    break
+                shift += 7
+        elif wire == 2:
+            length = shift = 0
+            while True:
+                if offset >= total or shift > 63:
+                    raise ValueError("varint")
+                byte = view[offset]
+                offset += 1
+                length |= (byte & 0x7F) << shift
+                if byte < 0x80:
+                    break
+                shift += 7
+            if length > total - offset:
+                raise ValueError("truncado")
+            value = view[offset:offset + length]
+            offset += length
+        elif wire == 1:
+            if offset + 8 > total:
+                raise ValueError("truncado")
+            value, offset = None, offset + 8
+        elif wire == 5:
+            if offset + 4 > total:
+                raise ValueError("truncado")
+            value, offset = None, offset + 4
+        else:
+            raise ValueError("tipo")
+        lst = out.get(number)
+        if lst is None:
+            out[number] = [value]
+        else:
+            lst.append(value)
+    return out
 
 
 def pb_fields(buf: bytes | memoryview) -> dict[int, list]:
@@ -49,8 +114,12 @@ def pb_fields(buf: bytes | memoryview) -> dict[int, list]:
             value = memoryview(buf)[offset:offset + length] if length > 4096 else bytes(buf[offset:offset + length])
             offset += length
         elif wire == 1:
+            if offset + 8 > len(buf):
+                raise ValueError("truncado")
             value, offset = None, offset + 8
         elif wire == 5:
+            if offset + 4 > len(buf):
+                raise ValueError("truncado")
             value, offset = None, offset + 4
         else:
             raise ValueError("tipo")
@@ -111,8 +180,20 @@ def antigravity_workspace(meta: bytes) -> str:
     return utils.normalize_project_path(urllib.parse.unquote(found.group(1).decode("ascii", "replace"))) if found else ""
 
 
+def _prefetch_step_meta(connection, steps: dict, indices) -> None:
+    """Precarga metadatos de pasos en lotes para evitar consultas N+1."""
+    missing = sorted({idx for idx in indices if idx is not None and idx not in steps})
+    for offset in range(0, len(missing), 500):
+        chunk = missing[offset:offset + 500]
+        placeholders = ",".join("?" for _ in chunk)
+        for idx, meta in connection.execute(f"select idx, metadata from steps where idx in ({placeholders})", chunk):
+            steps[idx] = meta
+        for idx in chunk:
+            steps.setdefault(idx, None)
+
+
 def read_antigravity_rows(connection, path):
-    """Recorre una fila a la vez. Solo los metadatos de pasos requieren acceso por índice."""
+    """Recorre una fila a la vez. Prefetch de metadatos de pasos en lotes y protobuf sin copias."""
     records, media = [], []
     # Si el registro crece, revisar también los últimos pasos que estaban en curso.
     last = connection.execute("select max(idx) from steps").fetchone()[0]
@@ -132,18 +213,22 @@ def read_antigravity_rows(connection, path):
         if index not in steps:
             row = connection.execute("select metadata from steps where idx=?", (index,)).fetchone()
             steps[index] = row[0] if row else None
-        if not steps[index]:
+        raw = steps[index]
+        if not raw:
             return None
         try:
-            stamp = pb_first(pb_fields(pb_first(pb_fields(steps[index]), 1, b"")), 1)
+            stamp = pb_first(pb_fields_view(pb_first(pb_fields_view(raw), 1, b"")), 1)
         except (ValueError, TypeError, IndexError):
             return None
         if not isinstance(stamp, int) or not 1_500_000_000 < stamp < 4_102_444_800:
             return None  # 2017–2100: fuera de eso es un dato dañado (o en ms)
         return dt.datetime.fromtimestamp(stamp, dt.timezone.utc)
 
-    tool_steps = connection.execute(
-        "select idx,step_payload from steps where idx>? and instr(step_payload, 'generate_')>0", (start,))
+    tool_steps = list(connection.execute(
+        "select idx,step_payload from steps where idx>? and "
+        "(instr(step_payload, 'generate_image')>0 or instr(step_payload, 'generate_video')>0)", (start,)))
+    if tool_steps:
+        _prefetch_step_meta(connection, steps, (idx for idx, _ in tool_steps))
     for idx, payload in tool_steps:
         payload = payload.encode() if isinstance(payload, str) else payload or b""
         for kind, call, done in (("image", b"generate_image", b"Generated image is saved"),
@@ -158,10 +243,11 @@ def read_antigravity_rows(connection, path):
     meta = b"".join(row[0] or b"" for row in connection.execute("select data from trajectory_metadata_blob"))
     # Carpeta de trabajo de la conversación: el primer file:// que guarda Antigravity.
     workspace = antigravity_workspace(meta)
+    pending_records = []
     for (data,) in connection.execute("select data from gen_metadata"):
         try:
-            inner = pb_fields(pb_first(pb_fields(data), 1, b""))
-            usage = pb_fields(pb_first(inner, 4, b""))
+            inner = pb_fields_view(pb_first(pb_fields_view(data), 1, b""))
+            usage = pb_fields_view(pb_first(inner, 4, b""))
             parts = [v if isinstance(v, int) else 0 for v in (pb_first(usage, n, 0) for n in (1, 2, 3, 5))]
             tokens = sum(parts)
             breakdown = (parts[0] + parts[1], parts[2], parts[3], 0)  # entrada, salida, caché leída
@@ -174,15 +260,19 @@ def read_antigravity_rows(connection, path):
                 continue
             step_index = None
             for pair in inner.get(20, []):
-                kv = pb_fields(pair)
+                kv = pb_fields_view(pair)
                 if pb_first(kv, 1) == b"last_step_index":
                     text = pb_text(kv, 2)
                     step_index = int(text) if text.isascii() and text.isdigit() and len(text) <= 12 else None
-            # Sin hora propia se hereda la de la generación anterior (van en orden); se resuelve al final.
-            records.append([step_moment(step_index), utils.family_of(model or display, "gemini"), model, display,
-                            tokens, utils.private_text(workspace), breakdown])
+            family = utils.family_of(model, "") or utils.family_of(display, "gemini")
+            pending_records.append((step_index, family, model, display, tokens, breakdown))
         except (ValueError, TypeError, IndexError):
             continue
+    if pending_records:
+        _prefetch_step_meta(connection, steps, (r[0] for r in pending_records))
+    safe_workspace = utils.private_text(workspace)
+    for step_index, family, model, display, tokens, breakdown in pending_records:
+        records.append([step_moment(step_index), family, model, display, tokens, safe_workspace, breakdown])
     known = next((r[0] for r in records if r[0]), None)
     for record in records:
         known = record[0] = record[0] or known
@@ -361,12 +451,21 @@ AGY_BUCKETS = {  # cubo de `agy usage` → (tarjeta, ventana)
 }
 
 
+_agy_lock = threading.Lock()
+
+
 def antigravity_limits(force: bool) -> list:
-    if _agy_cache["value"] is not None and time.time() - _agy_cache["at"] < (30 if force else 300):
-        return _agy_cache["value"]
-    result = antigravity_limits_uncached()
-    _agy_cache.update(at=time.time(), value=result)
-    return result
+    # `agy usage` tarda segundos: una sola consulta a la vez. Quien llega mientras otra
+    # está en curso espera y reutiliza su resultado en vez de lanzar otro proceso.
+    with _agy_lock:
+        cached = _agy_cache["value"]
+        has_error = bool(cached and any(t.get("status") == "error" for t in cached))
+        ttl = 30 if (force or has_error) else 300
+        if cached is not None and time.time() - _agy_cache["at"] < ttl:
+            return cached
+        result = antigravity_limits_uncached()
+        _agy_cache.update(at=time.time(), value=result)
+        return result
 
 
 def antigravity_limits_uncached() -> list:
@@ -380,15 +479,23 @@ def antigravity_limits_uncached() -> list:
     options = dict(capture_output=True, text=True, cwd=str(utils.HOME), **utils.hidden_subprocess_kwargs())
     try:
         # Las versiones antiguas no tienen "usage": lo comprobamos una vez por versión instalada.
-        version = f"{binary}:{os.path.getmtime(binary)}"
-        current_state = state.load_state()
-        known = current_state.setdefault("agyHasUsage", {})
+        version = f"{state.profile_key(binary)}:{os.path.getmtime(binary)}"
+        # Copia propia: load_state() comparte los objetos anidados con su caché, y un valor que no sea
+        # un diccionario (estado editado a mano) hacía fallar la consulta entera.
+        stored = state.load_state().get("agyHasUsage")
+        known = {k: v for k, v in stored.items() if isinstance(v, bool)} if isinstance(stored, dict) else {}
         if version not in known:
             help_run = subprocess.run([binary, "usage", "--help"], timeout=4, **options)
-            known.clear()  # solo nos importa la versión instalada ahora
-            known[version] = help_run.returncode == 0 and bool(re.search(
-                r"^Usage:\s+agy(?:\.exe)? usage\b", help_run.stdout + "\n" + help_run.stderr, re.M))
-            state.save_state("agyHasUsage", known)
+            output = (help_run.stdout or "") + "\n" + (help_run.stderr or "")
+            has_usage = help_run.returncode == 0 and bool(re.search(r"^Usage:\s+agy(?:\.exe)? usage\b", output, re.M))
+            clearly_old = help_run.returncode == 0 or bool(re.search(r"unknown|unrecognized|invalid\s+command", output, re.I))
+            if has_usage or clearly_old:
+                known.clear()  # solo nos importa la versión instalada ahora
+                known[version] = has_usage
+                state.save_state("agyHasUsage", known)
+            else:
+                unavailable[0]["error"] = "Antigravity CLI no responde. Reintento en breve"
+                return unavailable
         if not known[version]:
             unavailable[0]["error"] = "Actualiza Antigravity CLI: agy update"
             return unavailable
@@ -410,7 +517,7 @@ def antigravity_limits_uncached() -> list:
         for bucket in group.get("buckets") or []:
             spec = AGY_BUCKETS.get(bucket.get("id"))
             remaining = bucket.get("remaining_fraction")
-            if not spec or bucket.get("disabled") or not isinstance(remaining, (int, float)):
+            if not spec or bucket.get("disabled") or isinstance(remaining, bool) or not isinstance(remaining, (int, float)):
                 continue
             reset = utils.parse_time(bucket.get("reset_time"))
             used = (1 - remaining) * 100
@@ -418,4 +525,7 @@ def antigravity_limits_uncached() -> list:
                 used, reset = 0.0, None
             tile = tiles.setdefault(spec[0], {"name": spec[0], "key": "antigravity", "status": "ok", "windows": []})
             tile["windows"].append(utils.window(spec[1], spec[2], used, utils.iso(reset) if reset else None))
-    return list(tiles.values()) or unavailable
+    if not tiles:
+        return [{"name": "Antigravity", "key": "antigravity", "status": "paused", "windows": [],
+                 "error": "Esta cuenta no informa de cuotas de Gemini en Antigravity"}]
+    return list(tiles.values())

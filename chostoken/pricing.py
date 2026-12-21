@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import http.client
 import json
 import math
 import re
@@ -18,11 +19,36 @@ from chostoken import utils
 # funcionar sin internet; cada día se intenta renovar en `.cache/`. Con suscripción
 # no pagas por token: es el valor que tendría ese uso a precio de API.
 
+SUPPORTED_CURRENCIES = ("EUR", "USD", "GBP", "MXN", "BRL", "CAD", "JPY", "CHF", "AUD", "ARS", "COP", "CLP")
+DEFAULT_FX_RATES = {
+    "USD": 1.0,
+    "EUR": 0.92,
+    "GBP": 0.79,
+    "MXN": 17.2,
+    "BRL": 5.1,
+    "CAD": 1.36,
+    "JPY": 152.0,
+    "CHF": 0.88,
+    "AUD": 1.53,
+    "ARS": 980.0,
+    "COP": 4100.0,
+    "CLP": 940.0,
+}
+
 LITELLM_URL = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json"
 FX_URL = "https://open.er-api.com/v6/latest/USD"
-PRICES: dict = {"table": {}, "usd_eur": 0.92, "date": None, "version": 0, "fx_date": None, "loaded": False}
+PRICES: dict = {
+    "table": {},
+    "usd_eur": 0.92,
+    "fx_rates": dict(DEFAULT_FX_RATES),
+    "date": None,
+    "version": 0,
+    "fx_date": None,
+    "loaded": False,
+}
 _price_lock = threading.Lock()
 _rate_memo: dict = {}
+_suffix_index: dict[str, tuple | None] = {}
 PRICE_PROVIDER_PREFIX = {"anthropic": "anthropic/", "openai": "openai/", "gemini": "gemini/"}
 PRICES_MAX_BYTES = 16 * 1024 * 1024  # la tabla de LiteLLM ronda 1-2 MB
 FX_MAX_BYTES = 256 * 1024
@@ -38,7 +64,7 @@ class SameHostRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-_PUBLIC_HTTP = urllib.request.build_opener(SameHostRedirect())
+_PUBLIC_HTTP = utils.build_opener(SameHostRedirect())
 
 
 def _public_open(request, timeout):
@@ -110,17 +136,34 @@ def load_prices():
     except (OSError, ValueError):
         pass
     with _price_lock:
-        before = (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"])
+        before = (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"], dict(PRICES.get("fx_rates") or {}))
+        rates_map = dict(DEFAULT_FX_RATES)
         if best:
             PRICES.update(table=best["table"], date=best["date"])
             if valid_rate(best["fx"]) and best["fx"] > 0:
                 PRICES["usd_eur"] = float(best["fx"])
-        if isinstance(fx, dict) and valid_rate(fx.get("usd_eur")) and fx["usd_eur"] > 0:
-            PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=valid_price_date(fx.get("date")))
+                rates_map["EUR"] = float(best["fx"])
+        if isinstance(fx, dict):
+            raw_rates = fx.get("rates")
+            if isinstance(raw_rates, dict):
+                for code in SUPPORTED_CURRENCIES:
+                    if code == "USD":
+                        rates_map["USD"] = 1.0
+                        continue
+                    val = raw_rates.get(code)
+                    if valid_rate(val) and val > 0:
+                        rates_map[code] = float(val)
+            if valid_rate(fx.get("usd_eur")) and fx["usd_eur"] > 0:
+                PRICES.update(usd_eur=float(fx["usd_eur"]), fx_date=valid_price_date(fx.get("date")))
+                rates_map["EUR"] = float(fx["usd_eur"])
+        PRICES["fx_rates"] = rates_map
         PRICES["loaded"] = True
-        if before != (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"]):
+        if before != (PRICES["table"], PRICES["date"], PRICES["usd_eur"], PRICES["fx_date"], rates_map):
             PRICES["version"] += 1
-            _rate_memo.clear()
+            global _rate_memo, _suffix_index
+            if before[0] != PRICES["table"]:
+                _suffix_index = _build_suffix_index(PRICES["table"])
+            _rate_memo = {}
 
 
 def refresh_prices_if_old():
@@ -149,19 +192,24 @@ def refresh_prices_if_old():
                     separators=(",", ":")).encode("utf-8")
                 utils.atomic_write(cache / "prices.json", lambda f: f.write(payload))
                 changed = True
-    except (OSError, ValueError, urllib.error.URLError, TimeoutError):
-        pass
+    except (OSError, ValueError, urllib.error.URLError, TimeoutError, http.client.HTTPException):
+        pass  # una respuesta cortada de LiteLLM ya no impide renovar el cambio de moneda
     try:
         if PRICES.get("fx_date") != today:
             payload = fetch_public_json(FX_URL, FX_MAX_BYTES)
             rates = payload.get("rates") if isinstance(payload, dict) else None
             rate = rates.get("EUR") if isinstance(rates, dict) else None
             if valid_rate(rate) and rate > 0:
-                payload = json.dumps({"usd_eur": rate, "date": today}).encode("utf-8")
+                saved_rates = {"USD": 1.0, "EUR": float(rate)}
+                for code in SUPPORTED_CURRENCIES:
+                    val = rates.get(code)
+                    if valid_rate(val) and val > 0:
+                        saved_rates[code] = float(val)
+                payload = json.dumps({"usd_eur": float(rate), "rates": saved_rates, "date": today}).encode("utf-8")
                 utils.atomic_write(cache / "fx.json", lambda f: f.write(payload))
                 changed = True
-    except (OSError, ValueError, urllib.error.URLError, TimeoutError):
-        pass
+    except (OSError, ValueError, urllib.error.URLError, TimeoutError, http.client.HTTPException):
+        pass  # una respuesta cortada de LiteLLM ya no impide renovar el cambio de moneda
     if changed:
         # Cambiar la tabla entre lecturas para que una suma no mezcle dos versiones.
         with utils._lock:
@@ -169,11 +217,32 @@ def refresh_prices_if_old():
     return changed
 
 
+def _build_suffix_index(table: dict) -> dict[str, tuple | None]:
+    """Precalcula tarifas por sufijo ('/modelo'): None indica ambigüedad entre revendedores."""
+    index: dict[str, tuple | None] = {}
+    for k, row in table.items():
+        slash = k.rfind("/")
+        if slash < 0:
+            continue
+        rates = validated_rates(row)
+        if rates is None:
+            continue
+        tail = k[slash + 1:]
+        if not tail:
+            continue
+        if tail not in index:
+            index[tail] = rates
+        elif index[tail] != rates:
+            index[tail] = None
+    return index
+
+
 def rates_for(model: str):
     """Precio de entrada, salida, lectura de caché y escrituras de 5 minutos y de 1 hora."""
     key = (model or "").strip().lower()
-    if key in _rate_memo:
-        return _rate_memo[key]
+    memo = _rate_memo
+    if key in memo:
+        return memo[key]
     table = PRICES["table"]
     slug = re.sub(r"[^a-z0-9.]+", "-", key).strip("-")  # "Gemini 4 Neon" → "gemini-4-neon"
     found = None
@@ -187,12 +256,26 @@ def rates_for(model: str):
             break
     if found is None:
         # Dos revendedores no tienen por qué cobrar lo mismo por el mismo nombre.
-        suffixes = tuple("/" + name for name in names)
-        alternatives = {rates for k, row in table.items() if k.endswith(suffixes)
-                        and (rates := validated_rates(row)) is not None}
-        if len(alternatives) == 1:
-            found = alternatives.pop()
-    _rate_memo[key] = found
+        suffix_idx = _suffix_index
+        if suffix_idx:
+            alternatives = set()
+            ambiguous = False
+            for name in names:
+                if name in suffix_idx:
+                    val = suffix_idx[name]
+                    if val is None:
+                        ambiguous = True
+                        break
+                    alternatives.add(val)
+            if not ambiguous and len(alternatives) == 1:
+                found = alternatives.pop()
+        else:
+            suffixes = tuple("/" + name for name in names)
+            alternatives = {rates for k, row in table.items() if k.endswith(suffixes)
+                            and (rates := validated_rates(row)) is not None}
+            if len(alternatives) == 1:
+                found = alternatives.pop()
+    memo[key] = found
     return found
 
 

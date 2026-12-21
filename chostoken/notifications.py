@@ -29,7 +29,8 @@ def _reset_bucket(resets_at) -> str:
     moment = utils.parse_time(resets_at)
     if moment is None:
         return str(resets_at or "")
-    return str(int(moment.timestamp() // 120))
+    # Redondeo al múltiplo más cercano: ±59 s alrededor de :00:00 cae en el mismo cubo.
+    return str(int(round(moment.timestamp() / 120.0)))
 
 
 def _alert_id(tile_key: str, window_label: str, reset_bucket: str, alert_type: str) -> str:
@@ -130,6 +131,33 @@ def _exhausts_in_minutes(window: dict, now: float) -> int | None:
     return max(1, int(round(delta / 60.0)))
 
 
+def _parse_hhmm(value: str | None) -> int | None:
+    if not isinstance(value, str) or len(value) != 5 or value[2] != ":":
+        return None
+    try:
+        hh, mm = int(value[:2]), int(value[3:])
+    except ValueError:
+        return None
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        return None
+    return hh * 60 + mm
+
+
+def is_quiet_hours(now: float, enabled: bool, start: str | None, end: str | None) -> bool:
+    """True si la hora local cae dentro de la franja de silencio (admite cruce de medianoche)."""
+    if not enabled:
+        return False
+    s_min = _parse_hhmm(start)
+    e_min = _parse_hhmm(end)
+    if s_min is None or e_min is None or s_min == e_min:
+        return False
+    local = time.localtime(now)
+    cur = local.tm_hour * 60 + local.tm_min
+    if s_min < e_min:
+        return s_min <= cur < e_min
+    return cur >= s_min or cur < e_min
+
+
 class NotificationEngine:
     """Detecta caídas de cuota y recuperaciones tras reinicio durante la sesión del servidor."""
 
@@ -138,7 +166,8 @@ class NotificationEngine:
         self._lock = threading.Lock()
         self._initialized = False
         self._was_low: set[tuple[str, str]] = set()
-        self._emitted: set[tuple[str, str, str, str]] = set()
+        # Dict ordenado como conjunto: permite olvidar lo más antiguo y no crecer sin límite en sesiones largas.
+        self._emitted: dict[tuple[str, str, str, str], None] = {}
         self._alerts: list[dict] = []
 
     def reset(self):
@@ -147,6 +176,23 @@ class NotificationEngine:
             self._was_low.clear()
             self._emitted.clear()
             self._alerts.clear()
+
+    def _same_reset(self, tkey: str, wlabel: str, bucket: str) -> str:
+        """Un reinicio con unos segundos de diferencia puede caer en el cubo vecino (p. ej. 00:00:59 y
+        00:01:01): se reutiliza el cubo ya visto para esa ventana y no se repite el aviso."""
+        if not bucket.lstrip("-").isdigit():
+            return bucket
+        number = int(bucket)
+        for near in (str(number - 1), str(number + 1)):
+            if any((tkey, wlabel, near, kind) in self._emitted for kind in ("low", "reset")):
+                return near
+        return bucket
+
+    def _remember(self, entry) -> None:
+        self._emitted[entry] = None
+        if len(self._emitted) > 512:
+            for old in list(self._emitted)[:len(self._emitted) - 512]:
+                del self._emitted[old]
 
     def alerts(self) -> list[dict]:
         with self._lock:
@@ -160,9 +206,16 @@ class NotificationEngine:
         notify_enabled: bool | None = None,
         low_percent: int | None = None,
         notify_reset: bool | None = None,
+        quiet_enabled: bool | None = None,
+        quiet_start: str | None = None,
+        quiet_end: str | None = None,
         now: float | None = None,
+        settling: bool = False,
     ) -> list[dict]:
-        """Evalúa las tarjetas en vivo y devuelve la lista actual de alertas de sesión."""
+        """Evalúa las tarjetas en vivo y devuelve la lista actual de alertas de sesión.
+
+        `settling`: aún faltan proveedores de la primera lectura. La pasada solo fija la línea
+        base y la siguiente también lo hará, para no avisar de una cuota que ya estaba baja."""
         now = time.time() if now is None else float(now)
         if notify_enabled is None:
             notify_enabled = bool(state.get_pref("notifyEnabled"))
@@ -170,11 +223,19 @@ class NotificationEngine:
             low_percent = int(state.get_pref("notifyLowPercent"))
         if notify_reset is None:
             notify_reset = bool(state.get_pref("notifyReset"))
+        if quiet_enabled is None:
+            quiet_enabled = bool(state.get_pref("quietHoursEnabled"))
+        if quiet_start is None:
+            quiet_start = state.get_pref("quietHoursStart")
+        if quiet_end is None:
+            quiet_end = state.get_pref("quietHoursEnd")
+        quiet = is_quiet_hours(now, bool(quiet_enabled), quiet_start, quiet_end)
+        can_emit = bool(notify_enabled) and not quiet
         hidden = {item for item in (hidden_tiles or ()) if isinstance(item, str)}
 
         with self._lock:
-            first_pass = not self._initialized
-            self._initialized = True
+            first_pass = settling or not self._initialized
+            self._initialized = not settling
 
             for tile in providers or ():
                 if not _is_live_tile(tile, hidden):
@@ -190,7 +251,7 @@ class NotificationEngine:
                     wlabel = str(w.get("label") or "")
                     remaining_f = max(0.0, min(100.0, 100.0 - float(used)))
                     remaining_pct = int(round(remaining_f))
-                    reset_bucket = _reset_bucket(w.get("resetsAt"))
+                    reset_bucket = self._same_reset(tkey, wlabel, _reset_bucket(w.get("resetsAt")))
                     win_key = (tkey, wlabel)
                     is_low = remaining_f <= float(low_percent)
                     is_critical_for_reset = is_low or float(used) >= 90.0
@@ -200,15 +261,15 @@ class NotificationEngine:
                         if is_critical_for_reset:
                             self._was_low.add(win_key)
                         if is_low:
-                            self._emitted.add((tkey, wlabel, reset_bucket, "low"))
+                            self._remember((tkey, wlabel, reset_bucket, "low"))
                         continue
 
                     if is_low:
                         self._was_low.add(win_key)
-                        if notify_enabled:
+                        if can_emit:
                             dedup = (tkey, wlabel, reset_bucket, "low")
                             if dedup not in self._emitted:
-                                self._emitted.add(dedup)
+                                self._remember(dedup)
                                 alert = _build_alert(
                                     "low",
                                     tkey,
@@ -225,10 +286,12 @@ class NotificationEngine:
                             self._was_low.add(win_key)
                         if remaining_f >= 90.0 and win_key in self._was_low:
                             self._was_low.discard(win_key)
-                            if notify_enabled and notify_reset:
+                            if not reset_bucket:
+                                self._emitted.pop((tkey, wlabel, "", "low"), None)
+                            if can_emit and notify_reset:
                                 dedup = (tkey, wlabel, reset_bucket, "reset")
                                 if dedup not in self._emitted:
-                                    self._emitted.add(dedup)
+                                    self._remember(dedup)
                                     alert = _build_alert(
                                         "reset",
                                         tkey,
@@ -256,7 +319,11 @@ def evaluate_notifications(
     notify_enabled: bool | None = None,
     low_percent: int | None = None,
     notify_reset: bool | None = None,
+    quiet_enabled: bool | None = None,
+    quiet_start: str | None = None,
+    quiet_end: str | None = None,
     now: float | None = None,
+    settling: bool = False,
 ) -> list[dict]:
     return _engine.evaluate(
         providers,
@@ -264,7 +331,11 @@ def evaluate_notifications(
         notify_enabled=notify_enabled,
         low_percent=low_percent,
         notify_reset=notify_reset,
+        quiet_enabled=quiet_enabled,
+        quiet_start=quiet_start,
+        quiet_end=quiet_end,
         now=now,
+        settling=settling,
     )
 
 

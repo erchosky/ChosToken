@@ -44,9 +44,10 @@
         <div class="settings-heading"><h2 id="settings-title" data-i18n="obs.settings">Configurar overlay</h2></div>
         <fieldset class="setting">
           <legend data-i18n="obs.mode">Modo</legend>
-          <div class="mode-switch">
+          <div class="mode-switch mode-switch-3">
             <label class="radio-option"><input name="mode" type="radio" value="rotation" checked><span><i data-icon="refresh"></i><span data-i18n="obs.rotation">Rotación</span></span></label>
             <label class="radio-option"><input name="mode" type="radio" value="fixed"><span><i data-icon="pin"></i><span data-i18n="obs.fixed">Fijo</span></span></label>
+            <label class="radio-option"><input name="mode" type="radio" value="row"><span><i data-icon="grid"></i><span data-i18n="obs.row">Todas en fila</span></span></label>
           </div>
         </fieldset>
         <fieldset class="setting">
@@ -70,12 +71,62 @@
         </fieldset>
         <label class="speed-row" id="speed-row"><span data-i18n="obs.every">Cambiar cada</span>
           <select name="speed">
-            <option value="5">5 segundos</option>
-            <option value="8">8 segundos</option>
-            <option value="12" selected>12 segundos</option>
-            <option value="20">20 segundos</option>
+            <option value="5" data-i18n="obs.sec5">5 segundos</option>
+            <option value="8" data-i18n="obs.sec8">8 segundos</option>
+            <option value="12" selected data-i18n="obs.sec12">12 segundos</option>
+            <option value="20" data-i18n="obs.sec20">20 segundos</option>
           </select>
         </label>
+        <fieldset class="setting">
+          <legend data-i18n="obs.styleHeading">Estilo y marca</legend>
+          <div class="style-grid">
+            <label class="speed-row"><span data-i18n="obs.themeLabel">Tema del overlay</span>
+              <select name="obsTheme">
+                <option value="dark" data-i18n="obs.themeDark">Oscuro</option>
+                <option value="light" data-i18n="obs.themeLight">Claro</option>
+                <option value="transparent" data-i18n="obs.themeTransparent">Transparente</option>
+              </select>
+            </label>
+            <label class="speed-row"><span data-i18n="obs.currencyLabel">Moneda</span>
+              <select name="obsCurrency">
+                <option value="EUR">EUR (€)</option>
+                <option value="USD">USD ($)</option>
+                <option value="GBP">GBP (£)</option>
+                <option value="MXN">MXN (MX$)</option>
+                <option value="BRL">BRL (R$)</option>
+                <option value="CAD">CAD (CA$)</option>
+                <option value="CHF">CHF</option>
+                <option value="AUD">AUD (A$)</option>
+                <option value="JPY">JPY (¥)</option>
+              </select>
+            </label>
+            <label class="speed-row"><span data-i18n="obs.scaleLabel">Tamaño</span>
+              <select name="obsScale">
+                <option value="sm" data-i18n="obs.scaleSm">Pequeño</option>
+                <option value="md" selected data-i18n="obs.scaleMd">Normal</option>
+                <option value="lg" data-i18n="obs.scaleLg">Grande</option>
+              </select>
+            </label>
+            <label class="speed-row"><span data-i18n="obs.accentLabel">Color de acento</span>
+              <span class="accent-controls">
+                <select name="obsAccentMode">
+                  <option value="auto" data-i18n="obs.accentAuto">Por herramienta</option>
+                  <option value="custom">#</option>
+                </select>
+                <input type="color" name="obsAccentColor" value="#b3a2ff" hidden>
+              </span>
+            </label>
+            <label class="speed-row"><span data-i18n="obs.opacityLabel">Opacidad del fondo</span>
+              <input type="range" name="obsOpacity" min="0" max="100" step="5" value="95">
+            </label>
+            <label class="speed-row"><span data-i18n="obs.radiusLabel">Bordes redondeados</span>
+              <input type="range" name="obsRadius" min="0" max="24" step="2" value="12">
+            </label>
+            <label class="metric-toggle"><span data-i18n="obs.compact">Diseño compacto</span><input name="obsCompact" type="checkbox"><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.showBorder">Mostrar borde</span><input name="obsBorder" type="checkbox" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.hideLogo">Ocultar logo y pie</span><input name="obsHideLogo" type="checkbox"><span class="switch-track" aria-hidden="true"></span></label>
+          </div>
+        </fieldset>
         <div class="output-actions">
           <button type="button" class="copy-button" id="copy-overlay"><i data-icon="copy"></i><span data-i18n="obs.copy">Copiar enlace para OBS</span></button>
           <input type="text" id="overlay-url" data-i18n-aria="obs.url" aria-label="Enlace del overlay para OBS" readonly hidden>

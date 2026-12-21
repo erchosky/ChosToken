@@ -440,6 +440,18 @@ class NotificacionesProactivas(unittest.TestCase):
         ]
         self.assertEqual(engine.evaluate(ignored, hidden_tiles=["claude:hidden"], now=t0 + 60), [])
 
+    def test_arranque_con_proveedores_pendientes_no_avisa_de_cuota_ya_baja(self):
+        engine = notifications.NotificationEngine()
+        t0 = 1_766_270_000.0
+        # Primera publicación: aún falta un proveedor lento.
+        self.assertEqual(engine.evaluate([self._tile(20.0)], now=t0, settling=True), [])
+        # Llega ya en cuota baja: forma parte de la línea base del arranque, no es una caída nueva.
+        late = self._tile(95.0, key="antigravity", name="Antigravity")
+        self.assertEqual(engine.evaluate([self._tile(20.0), late], now=t0 + 2), [])
+        # A partir de ahí, una caída real sí avisa.
+        alerts = engine.evaluate([self._tile(96.0), late], now=t0 + 60)
+        self.assertEqual([a["type"] for a in alerts], ["low"])
+
     def test_limita_alertas_de_sesion_al_maximo(self):
         engine = notifications.NotificationEngine()
         t0 = 1_766_270_000.0
@@ -639,6 +651,75 @@ class EmpaquetadoYModularidad(unittest.TestCase):
                 elif isinstance(node, ast.ImportFrom) and node.module:
                     top = node.module.split(".")[0]
                     self.assertNotIn(top, pack.STDLIB_EXCLUDE, f"{path}: {top}")
+
+
+class OptimizacionesNucleo(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.state_file = self.root / ".ai-usage-state.json"
+
+    def test_update_state_many_y_cache_load_state(self):
+        with patch.object(state, "STATE_FILE", self.state_file):
+            state._invalidate_state_cache()
+            self.assertTrue(state.update_state_many({"currency": "USD", "lang": "en"}))
+            loaded = state.load_state()
+            self.assertEqual(loaded["currency"], "USD")
+            self.assertEqual(loaded["lang"], "en")
+            # Mutar la copia devuelta no corrompe la caché interna.
+            loaded["currency"] = "JPY"
+            self.assertEqual(state.load_state()["currency"], "USD")
+            # Actualizar solo una sección preserva las demás e invalida la caché.
+            self.assertTrue(state.update_state_many({"period": "7"}, {"hiddenTiles": lambda prev: ["claude:a"]}))
+            after = state.load_state()
+            self.assertEqual(after["currency"], "USD")
+            self.assertEqual(after["period"], "7")
+            self.assertEqual(after["hiddenTiles"], ["claude:a"])
+            # Modo solo lectura no modifica el archivo.
+            with patch.object(state, "_state_read_only", True):
+                self.assertTrue(state.update_state_many({"currency": "GBP"}))
+            self.assertEqual(state.load_state()["currency"], "USD")
+
+    def test_snapshots_document_retiene_panel_y_profile_sin_eviccion_mutua(self):
+        from chostoken import snapshots
+        doc = snapshots.Document({"spend": {"days": []}, "profile": {"streams": []}, "lang": "es"})
+        panel_bytes = doc.bytes("panel")
+        profile_bytes = doc.bytes("profile")
+        self.assertIn("panel", doc.cached)
+        self.assertIn("profile", doc.cached)
+        self.assertIs(doc.bytes("panel"), panel_bytes)
+        self.assertIs(doc.bytes("profile"), profile_bytes)
+        full_bytes = doc.bytes("full")
+        self.assertEqual(list(doc.cached.keys()), ["full"])
+        self.assertIn(b'"spend"', full_bytes)
+
+    def test_pricing_suffix_index_resuelve_unico_y_rechaza_ambiguo(self):
+        from chostoken import pricing
+        table = {
+            "reseller-a/model-unique": (1e-6, 2e-6, None, None, None),
+            "reseller-a/model-ambig": (1e-6, 2e-6, None, None, None),
+            "reseller-b/model-ambig": (3e-6, 4e-6, None, None, None),
+        }
+        with patch.dict(pricing.PRICES, {"table": table}):
+            with patch.object(pricing, "_rate_memo", {}), patch.object(pricing, "_suffix_index", pricing._build_suffix_index(table)):
+                self.assertEqual(pricing.rates_for("model-unique"), (1e-6, 2e-6, None, None, None))
+                self.assertIsNone(pricing.rates_for("model-ambig"))
+
+    def test_static_assets_etag_cache(self):
+        from chostoken import static_assets
+        asset = self.root / "sample.js"
+        asset.write_text("export const x = 1;\n", encoding="utf-8")
+        raw1, etag1 = static_assets.read_cached_asset(asset)
+        raw2, etag2 = static_assets.read_cached_asset(asset)
+        self.assertEqual(raw1, raw2)
+        self.assertEqual(etag1, etag2)
+
+    def test_obs_project_acepta_low_percent_sin_leer_estado(self):
+        from chostoken import obs
+        with patch.object(state, "get_pref", side_effect=AssertionError("no debe leer disco")):
+            view = obs.project({"refreshedAt": "2026-12-21T12:00:00Z", "tools": [], "providers": []}, low_percent=15)
+        self.assertEqual(view["lowPercent"], 15)
 
 
 if __name__ == "__main__":

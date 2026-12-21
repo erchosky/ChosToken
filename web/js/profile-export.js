@@ -162,7 +162,7 @@ export async function pfRenderCard() {
     g.addColorStop(1, pal.avatarB);
     ctx.fillStyle = g;
     ctx.fillRect(ax - 60, ay - 60, 120, 120);
-    text((state.pfInfo.name || "?").split(/\s+/).map(w => w[0]).join("").slice(0, 2).toUpperCase(), ax, ay + 15, 42, pal.avatarFg, 700, "center");
+    text((state.pfInfo.name || "?").split(/\s+/).map(w => Array.from(w)[0] || "").join("").slice(0, 2).toUpperCase(), ax, ay + 15, 42, pal.avatarFg, 700, "center");
   }
   ctx.restore();
   text(fit(state.pfInfo.name || t("nav.profile"), 560, 40, 700), ax + 90, ay - 8, 40, pal.text, 700, "left");
@@ -184,7 +184,8 @@ export async function pfRenderCard() {
   const half = (W - pad * 2 - 20) / 2;
   panel(pad, y, half, 140, pal.panelApi);
   text(t("pf.cardApiHead"), pad + 24, y + 34, 13, pal.dim, 650);
-  text(money(a.sum[2]), pad + 24, y + 92, 56, pal.apiValue, 750);
+  const apiValue = a.sum[3] && a.sum[3] === a.sum[0] ? t("common.noPrice") : money(a.sum[2]);
+  text(apiValue, pad + 24, y + 92, 56, pal.apiValue, 750);
   const apiDesc = (a.sum[3] > 0 ? t("pf.cardApiPartial") : t("pf.cardApiNoSub")) +
     (a.sum[9] ? t("pf.cardApiCache", { amount: money(a.sum[12]) }) : "");
   text(fit(apiDesc, half - 48, 14), pad + 24, y + 122, 14, pal.faint);

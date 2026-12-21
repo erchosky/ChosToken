@@ -1,6 +1,7 @@
-// Tarjetas de límites de uso, creaciones y gestión de tarjetas ocultas.
-import { t, getLocale, decimalFormat } from "./i18n.js";
-import { postTileAction } from "./api.js";
+// Tarjetas de límites de uso, creaciones, reordenación, fijación, vista compacta y tarjetas ocultas.
+import { t, getLocale, decimalFormat, formatDateTime } from "./i18n.js";
+import { notify } from "./feedback.js";
+import { postTileAction, postTileOrder, savePref } from "./api.js";
 import {
   state,
   hooks,
@@ -8,6 +9,7 @@ import {
   byId,
   esc,
   updateText,
+  markButtons,
   renderFocusedMarkup,
   css,
   getColors,
@@ -22,6 +24,8 @@ import {
   compact,
   duration,
   ago,
+  localizeServerError,
+  localizeServerPlan,
 } from "./state.js";
 
 export function slotOf(w) {
@@ -83,10 +87,13 @@ export function paceOf(w) {
   return Math.max(0, Math.min(100, (reset - horizon) / (w.windowSeconds * 1000) * 100));
 }
 
+// Mismo umbral que los avisos y Stream Deck (Preferencias → «avisar con»): con el umbral fijo en 30 %
+// la tarjeta ya se ponía en naranja aunque el aviso estuviera en 10 %, y al revés.
 export function tone(rem) {
   if (rem === null) return css("--faint");
-  if (rem <= 10) return css("--critical");
-  if (rem <= 30) return css("--warn");
+  const low = [5, 10, 15, 20, 25, 30].includes(state.notifyLowPercent) ? state.notifyLowPercent : 20;
+  if (rem <= Math.max(5, low / 2)) return css("--critical");
+  if (rem <= low) return css("--warn");
   return null;
 }
 
@@ -107,7 +114,7 @@ export function arc(cx, r, th, remaining, windowInfo, color) {
 function keyRow(w, i, color) {
   const rem = remainingOf(w);
   const label = slotLabel(w);
-  const time = w.resetsAt ? new Date(w.resetsAt).toLocaleString(getLocale()) : t("tiles.noResetDate");
+  const time = w.resetsAt ? formatDateTime(w.resetsAt) : t("tiles.noResetDate");
   return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
     <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
     <span class="reset" title="${esc(time)}">${icon("clock")}<span data-reset-at="${esc(w.resetsAt || "")}">${compactReset(w)}</span></span>`;
@@ -134,19 +141,52 @@ function forecastLine(windows) {
   return "";
 }
 
-function tileHeading(p, subtitle, warning = false) {
-  return `<button class="tile-hide" data-hide-tile="${esc(p.key || p.name)}" aria-label="${esc(t("tiles.hideAria", { name: p.name }))}" title="${esc(t("tiles.hideTitle"))}">${icon("eyeOff")}</button>
-    <h2 class="name">${brandIcon(p.name)}${esc(p.name)}</h2>
-    <div class="sub${warning ? " warning" : ""}" title="${esc(p.note || subtitle)}">${esc(subtitle)}${p.cachedAt ? ` · <span data-cached-at="${esc(p.cachedAt)}">${ago(p.cachedAt)}</span>` : ""}</div>`;
+function cachedAgo(when) {
+  const m = Math.max(0, Math.round((state.now - new Date(when).getTime()) / 60000));
+  if (!m) return t("tiles.justNow");
+  return ago(when);
 }
 
-function appTile(p) {
+function tileControls(id, name, pinned, index, total) {
+  const pinLabel = pinned ? t("tiles.unpin") : t("tiles.pin");
+  return `<div class="tile-controls">
+    ${total > 1 ? `<button type="button" class="tile-act" data-move-tile="prev" data-tile-key="${esc(id)}" ${index === 0 ? "disabled" : ""} aria-label="${esc(t("tiles.moveLeft"))}" title="${esc(t("tiles.moveLeft"))}">${icon("arrowLeft")}</button>
+    <button type="button" class="tile-act" data-move-tile="next" data-tile-key="${esc(id)}" ${index === total - 1 ? "disabled" : ""} aria-label="${esc(t("tiles.moveRight"))}" title="${esc(t("tiles.moveRight"))}">${icon("arrowRight")}</button>` : ""}
+    <button type="button" class="tile-act${pinned ? " is-pinned" : ""}" data-pin-tile="${esc(id)}" aria-pressed="${pinned}" aria-label="${esc(pinLabel)}" title="${esc(pinLabel)}">${icon("pin")}</button>
+    <button type="button" class="tile-act tile-hide" data-hide-tile="${esc(id)}" aria-label="${esc(t("tiles.hideAria", { name }))}" title="${esc(t("tiles.hideTitle"))}">${icon("eyeOff")}</button>
+  </div>`;
+}
+
+function tileHeading(p, subtitle, warning = false, { pinned = false, index = 0, total = 1 } = {}) {
+  const id = p.key || p.name;
+  const missing = p.layout !== "app" && !p.windows?.some(w => remainingOf(w) !== null);
+  const fromSession = p.source === "session" && !p.offline && !p.stale;
+  const old = !fromSession && (p.stale || p.offline || p.cachedAt || p.status === "error");
+  const previous = byId("status").classList.contains("problem");
+  const label = missing || p.status === "paused" ? t("ui.unavailable")
+    : fromSession ? t("tiles.recentLog")
+      : old || previous ? t("ui.cached") : t("ui.available");
+  const kind = missing || p.status === "paused" ? "missing" : (old || fromSession) ? "old" : previous ? "live previous" : "live";
+  const cachedHtml = p.cachedAt ? `<span data-cached-at="${esc(p.cachedAt)}">${esc(cachedAgo(p.cachedAt))}</span>` : "";
+  const subText = [subtitle ? esc(subtitle) : "", cachedHtml].filter(Boolean).join(" · ");
+  return `${tileControls(id, p.name, pinned, index, total)}
+    <h2 class="name">${brandIcon(p.name)}<span class="acct-mask">${esc(p.name)}</span></h2>
+    <div class="sub" title="${esc(localizeServerError(p.note) || subtitle)}"><span class="reading ${kind}">${esc(label)}</span>
+      ${subText ? `<span class="${warning ? "warning" : ""}">${subText}</span>` : ""}</div>`;
+}
+
+function appTile(p, ctrl) {
+  const id = p.key || p.name;
   const colors = getColors();
   const kinds = [
     ["image", t("tiles.images"), colors.gemini],
     ["video", t("tiles.videos"), colors.claude],
     ["music", t("tiles.music"), css("--accent")],
-  ].map(([id, label, color]) => ({ label, color, ...((p.stats || {})[id] || {}) }));
+  ].map(([k, label, color]) => ({ label, color, ...((p.stats || {})[k] || {}) }));
+  const count = value => {
+    const exact = (value || 0).toLocaleString(getLocale());
+    return `<span title="${esc(exact)}">${value >= 10000 ? compact(value) : exact}</span>`;
+  };
   const total = kinds.reduce((sum, k) => sum + (k.days30 || 0), 0);
   let offset = 0;
   const rings = kinds.map(k => {
@@ -156,13 +196,13 @@ function appTile(p) {
     offset += share;
     return ring;
   }).join("");
-  return `<article class="tile creations" style="--brand:${css("--accent")};--wash:${alpha(css("--accent"), .08)}">
-    ${tileHeading(p, p.limitReached ? t("tiles.limitReachedToday") : t("tiles.creationsNoWarnings"), p.limitReached)}
+  return `<article class="tile creations${ctrl?.pinned ? " is-pinned" : ""}" draggable="true" data-tile-card="${esc(id)}" style="--brand:${css("--accent")};--wash:${alpha(css("--accent"), .08)}"><div class="tile-body">
+    ${tileHeading(p, p.limitReached ? t("tiles.limitReachedToday") : t("tiles.creationsNoWarnings"), p.limitReached, ctrl)}
     <div class="ring"><svg viewBox="0 0 112 112" aria-hidden="true">${total ? rings : arc(56, 47, 10, 0, null, colors.gemini)}</svg>
       <span class="value">${compact(total)}</span><small>${esc(t("common.days30"))}</small></div>
     <div class="keys"><span></span><small>${esc(t("common.today"))}</small><small>${esc(t("common.days30Short"))}</small><small>${esc(t("common.total"))}</small>
-      ${kinds.map(k => `<span class="slot">${dot(k.color)}${esc(k.label)}</span><span>${k.today || 0}</span><span>${k.days30 || 0}</span><span>${k.total || 0}</span>`).join("")}
-    </div></article>`;
+      ${kinds.map(k => `<span class="slot">${dot(k.color)}${esc(k.label)}</span>${count(k.today)}${count(k.days30)}${count(k.total)}`).join("")}
+    </div></div></article>`;
 }
 
 export function renderHiddenDialog() {
@@ -204,6 +244,7 @@ export async function changeHiddenTile(action, name) {
     rendered.delete(renderTiles);
     hooks.renderView();
     if (dialog.open && (action === "show_all" || byId("hiddenBtn").hidden)) dialog.close();
+    notify(action === "hide" ? "ui.hidden" : "ui.shown");
   } catch {
     const error = dialog.open ? byId("hiddenTilesError") : byId("tileError");
     updateText(error, t("tiles.visibilityError"));
@@ -213,19 +254,78 @@ export async function changeHiddenTile(action, name) {
   }
 }
 
+function sortProviders(list) {
+  const pinned = new Set(state.data?.pinnedTiles || []);
+  const order = state.data?.tileOrder || [];
+  const orderIndex = new Map(order.map((k, i) => [k, i]));
+  const idOf = p => p.key || p.name;
+  return [...list].sort((a, b) => {
+    const pa = pinned.has(idOf(a)) ? 0 : 1;
+    const pb = pinned.has(idOf(b)) ? 0 : 1;
+    if (pa !== pb) return pa - pb;
+    const oa = orderIndex.has(idOf(a)) ? orderIndex.get(idOf(a)) : 1e6;
+    const ob = orderIndex.has(idOf(b)) ? orderIndex.get(idOf(b)) : 1e6;
+    if (oa !== ob) return oa - ob;
+    return rank(a) - rank(b);
+  });
+}
+
+async function saveTileOrderKeys(keys) {
+  if (!state.data) return;
+  state.data.tileOrder = keys;
+  rendered.delete(renderTiles);
+  hooks.renderView();
+  try {
+    const out = await postTileOrder(keys);
+    if (state.data && Array.isArray(out.tileOrder)) state.data.tileOrder = out.tileOrder;
+    notify("tiles.orderSaved");
+  } catch {
+    notify("ui.saveFailed", true);
+  }
+}
+
+async function toggleTilePin(key) {
+  if (!state.data || tileMutation) return;
+  tileMutation = true;
+  const pinned = new Set(state.data.pinnedTiles || []);
+  const action = pinned.has(key) ? "unpin" : "pin";
+  try {
+    const out = await postTileAction(action, key);
+    if (state.data) state.data.pinnedTiles = out.pinnedTiles || [];
+    rendered.delete(renderTiles);
+    hooks.renderView();
+    notify("tiles.pinSaved");
+  } catch {
+    notify("ui.saveFailed", true);
+  } finally {
+    tileMutation = false;
+  }
+}
+
 export function renderTiles() {
   const data = state.data;
-  const all = [...(data.providers || [])].sort((a, b) => rank(a) - rank(b));
+  const all = sortProviders(data.providers || []);
   const hiddenSet = new Set(data.hiddenTiles || []);
+  const pinnedSet = new Set(data.pinnedTiles || []);
   const providers = all.filter(p => !hiddenSet.has(p.key || p.name) && !hiddenSet.has(p.name));
   const count = providers.length;
   renderHiddenDialog();
   byId("welcome").hidden = all.length > 0;
-  byId("tiles").hidden = !all.length;
-  byId("tiles").style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1, count));
+  byId("paceHint").hidden = !count;
+  const viewSwitch = byId("tileViewSwitch");
+  if (viewSwitch) {
+    viewSwitch.hidden = count < 2;
+    markButtons("tileview", state.tileView);
+  }
+  const container = byId("tiles");
+  container.hidden = !all.length;
+  container.classList.toggle("is-compact", state.tileView === "compact");
+  container.style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1, count));
   const secondaryMixTarget = isLightTheme() ? "#151824" : "#ffffff";
-  const markup = providers.map(p => {
-    if (p.layout === "app") return appTile(p);
+  const markup = providers.map((p, index) => {
+    const id = p.key || p.name;
+    const ctrl = { pinned: pinnedSet.has(id), index, total: count };
+    if (p.layout === "app") return appTile(p, ctrl);
     const brand = colorOf(p.name);
     const shades = [brand, mix(brand, secondaryMixTarget, isLightTheme() ? .35 : .48), css("--dim")];
     const windows = p.layout === "models" ? p.windows || [] :
@@ -235,22 +335,20 @@ export function renderTiles() {
       });
     const paused = p.status === "paused";
     const meta = [];
-    if (p.plan) meta.push(t("tiles.plan", { plan: p.plan === "Free" ? t("tiles.planFree") : p.plan }));
+    if (p.plan) meta.push(t("tiles.plan", { plan: p.plan === "Free" ? t("tiles.planFree") : localizeServerPlan(p.plan) }));
     if (p.offline) meta.push(t("tiles.offline"));
-    else if (p.stale) meta.push(t("tiles.stale"));
-    else if (p.cachedAt) meta.push(t("tiles.cache"));
     else if (p.layout === "models") meta.push(t("tiles.dailyQuota"));
 
-    const fallbackSub = windows.length ? t("tiles.quotaAvailable") : t("tiles.noQuotaAvailable");
-    const head = tileHeading(p, meta.join(" · ") || fallbackSub, p.stale || p.offline || p.cachedAt);
+    // No repetir "Caché" cuando la etiqueta ya dice "Lectura anterior" o "Último registro".
+    const head = tileHeading(p, meta.join(" · "), false, ctrl);
     const style = `--brand:${brand};--wash:${alpha(brand, windows.length ? .085 : .03)}`;
     if (!windows.length) {
-      return `<article class="tile inactive" style="${style}">${head}
+      return `<article class="tile inactive${ctrl.pinned ? " is-pinned" : ""}" draggable="true" data-tile-card="${esc(id)}" style="${style}"><div class="tile-body">${head}
         <div class="ring">${icon(paused ? "pause" : "info")}<small>${esc(paused ? t("tiles.paused") : t("status.noData"))}</small></div>
-        <div class="err">${esc(p.error || t("tiles.noLimits"))}</div></article>`;
+        <div class="err">${esc(localizeServerError(p.error) || t("tiles.noLimits"))}</div></div></article>`;
     }
     const rem = remainingOf(windows[0]);
-    return `<article class="tile" style="${style}">${head}
+    return `<article class="tile${ctrl.pinned ? " is-pinned" : ""}" draggable="true" data-tile-card="${esc(id)}" style="${style}"><div class="tile-body">${head}
       <div class="ring">
         <svg viewBox="0 0 112 112" aria-hidden="true">
           ${arc(56, 47, 9, rem, windows[0], brand)}
@@ -260,16 +358,16 @@ export function renderTiles() {
         <small>${esc(t("tiles.left"))}</small>
       </div>
       <div class="keys">${windows.map((w, i) => keyRow(w, i, shades[i] || brand)).join("")}</div>
-      ${p.offline || p.stale ? "" : forecastLine(windows)}</article>`;
+      ${p.offline || p.stale ? "" : forecastLine(windows)}</div></article>`;
   }).join("") || (all.length ? `<p class="empty">${esc(t("tiles.allHidden"))}</p>` :
     `<p class="empty">${esc(t("tiles.noneFound"))}</p>`);
-  renderFocusedMarkup(byId("tiles"), markup, "data-hide-tile", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
+  renderFocusedMarkup(container, markup, "data-hide-tile", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
 }
 
 export function updateTileClock() {
   const tiles = byId("tiles");
   for (const el of tiles.querySelectorAll("[data-reset-at]")) updateText(el, compactReset({ resetsAt: el.dataset.resetAt }));
-  for (const el of tiles.querySelectorAll("[data-cached-at]")) updateText(el, ago(el.dataset.cachedAt));
+  for (const el of tiles.querySelectorAll("[data-cached-at]")) updateText(el, cachedAgo(el.dataset.cachedAt));
   for (const el of tiles.querySelectorAll("[data-pace-at]")) {
     const pace = paceOf({ resetsAt: el.dataset.paceAt, windowSeconds: Number(el.dataset.paceSeconds) });
     el.style.display = pace === null ? "none" : "";
@@ -279,10 +377,76 @@ export function updateTileClock() {
 }
 
 export function initTiles() {
-  byId("tiles").addEventListener("click", e => {
-    const btn = e.target.closest("[data-hide-tile]");
-    if (btn) changeHiddenTile("hide", btn.dataset.hideTile);
+  const container = byId("tiles");
+  container.addEventListener("click", e => {
+    const hideBtn = e.target.closest("[data-hide-tile]");
+    if (hideBtn) { changeHiddenTile("hide", hideBtn.dataset.hideTile); return; }
+    const pinBtn = e.target.closest("[data-pin-tile]");
+    if (pinBtn) { toggleTilePin(pinBtn.dataset.pinTile); return; }
+    const moveBtn = e.target.closest("[data-move-tile]");
+    if (moveBtn && !moveBtn.disabled) {
+      const key = moveBtn.dataset.tileKey;
+      const cards = [...container.querySelectorAll("[data-tile-card]")].map(el => el.dataset.tileCard);
+      const idx = cards.indexOf(key);
+      const nextIdx = moveBtn.dataset.moveTile === "prev" ? idx - 1 : idx + 1;
+      if (idx >= 0 && nextIdx >= 0 && nextIdx < cards.length) {
+        [cards[idx], cards[nextIdx]] = [cards[nextIdx], cards[idx]];
+        saveTileOrderKeys(cards);
+      }
+    }
   });
+
+  // Arrastrar y soltar tarjetas para reordenar en Resumen.
+  let draggedKey = null;
+  container.addEventListener("dragstart", e => {
+    const card = e.target.closest("[data-tile-card]");
+    if (!card || e.target.closest("button")) { e.preventDefault(); return; }
+    draggedKey = card.dataset.tileCard;
+    card.classList.add("is-dragging");
+    e.dataTransfer.effectAllowed = "move";
+    try { e.dataTransfer.setData("text/plain", draggedKey); } catch { /* noop */ }
+  });
+  container.addEventListener("dragend", () => {
+    draggedKey = null;
+    container.querySelectorAll(".is-dragging, .is-drop-target").forEach(el => {
+      el.classList.remove("is-dragging", "is-drop-target");
+    });
+  });
+  container.addEventListener("dragover", e => {
+    const card = e.target.closest("[data-tile-card]");
+    if (!card || !draggedKey || card.dataset.tileCard === draggedKey) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "move";
+    container.querySelectorAll(".is-drop-target").forEach(el => el.classList.remove("is-drop-target"));
+    card.classList.add("is-drop-target");
+  });
+  container.addEventListener("drop", e => {
+    const card = e.target.closest("[data-tile-card]");
+    if (!card || !draggedKey || card.dataset.tileCard === draggedKey) return;
+    e.preventDefault();
+    const targetKey = card.dataset.tileCard;
+    const cards = [...container.querySelectorAll("[data-tile-card]")].map(el => el.dataset.tileCard);
+    const from = cards.indexOf(draggedKey);
+    const to = cards.indexOf(targetKey);
+    if (from >= 0 && to >= 0 && from !== to) {
+      const [moved] = cards.splice(from, 1);
+      cards.splice(to, 0, moved);
+      saveTileOrderKeys(cards);
+    }
+  });
+
+  byId("tileViewSwitch")?.addEventListener("click", e => {
+    const btn = e.target.closest("[data-tileview]");
+    if (!btn) return;
+    const mode = btn.dataset.tileview === "compact" ? "compact" : "detailed";
+    if (state.tileView === mode) return;
+    state.tileView = mode;
+    try { localStorage.setItem("chostoken.tileView", mode); } catch { /* noop */ }
+    savePref("tileView", mode);
+    rendered.delete(renderTiles);
+    hooks.renderView();
+  });
+
   byId("hiddenList").addEventListener("click", e => {
     const btn = e.target.closest("[data-show-tile]");
     if (btn) changeHiddenTile("show", btn.dataset.showTile);

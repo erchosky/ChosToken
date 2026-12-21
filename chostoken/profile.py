@@ -172,19 +172,31 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
     local_hours: dict[int, int] = {}
     local_days: dict[int, str] = {}
     savings: dict[str, tuple] = {}
+    model_names: dict[str, str] = {}
+    project_names: dict[str, str] = {}
+    slot_cache: dict[int, tuple[str, int]] = {}
+    _localtime = time.localtime
+    _strftime = time.strftime
+    _impact_of = impact.impact_of
 
     def hour_of(moment):
         quarter = moment // 900
         hour = local_hours.get(quarter)
         if hour is None:
-            hour = local_hours[quarter] = time.localtime(moment).tm_hour
+            local = _localtime(moment)
+            hour = local_hours[quarter] = local.tm_hour
+            if quarter not in local_days:
+                local_days[quarter] = f"{local.tm_year:04d}-{local.tm_mon:02d}-{local.tm_mday:02d}"
         return hour
 
     def day_of(moment):
         quarter = moment // 900
         day = local_days.get(quarter)
         if day is None:
-            day = local_days[quarter] = time.strftime("%Y-%m-%d", time.localtime(moment))
+            local = _localtime(moment)
+            day = local_days[quarter] = f"{local.tm_year:04d}-{local.tm_mon:02d}-{local.tm_mday:02d}"
+            if quarter not in local_hours:
+                local_hours[quarter] = local.tm_hour
         return day
 
     def saving_of(model, cache_read):
@@ -214,11 +226,14 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         _, family, tool, model, tokens, folder, cost, imp, meta = row[:9]
         moment, session, breakdown = meta[:3]
         subagent = bool(meta[3]) if len(meta) > 3 else False
-        stream = stream_for(tool)
+        stream = streams.get(tool)
+        if stream is None:
+            stream = stream_for(tool)
         from_records.add(tool)
-        daily = stream["days"].get(day)
+        s_days = stream["days"]
+        daily = s_days.get(day)
         if daily is None:
-            daily = stream["days"][day] = [0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.0, 0]
+            daily = s_days[day] = [0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.0, 0]
         daily[0] += tokens
         daily[1] += 1
         if cost is None:
@@ -226,40 +241,62 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         else:
             daily[2] += cost
         if imp is None:
-            imp = impact.impact_of(family, model, None, tokens)
+            imp = _impact_of(family, model, None, tokens)
         daily[4] += imp[0]
         daily[5] += imp[1]
         daily[6] += imp[2]
         if breakdown:
-            daily[7] += breakdown[0]
-            daily[8] += breakdown[1]
-            daily[9] += breakdown[2]
-            daily[10] += breakdown[3]
-            saving = saving_of(model, breakdown[2])
+            b0, b1, b2, b3 = breakdown[0], breakdown[1], breakdown[2], breakdown[3]
+            daily[7] += b0
+            daily[8] += b1
+            daily[9] += b2
+            daily[10] += b3
+            saving = saving_of(model, b2)
             if saving is None:
-                daily[13] += breakdown[2]
+                daily[13] += b2
             else:
                 daily[12] += saving
         else:
             daily[11] += tokens
         # Por modelo y día: [tokens, entrada, salida, caché leída, caché escrita, coste USD, tokens sin precio]
-        models = stream["models"].setdefault(day, {})
-        name = model_display(model)
+        s_models = stream["models"]
+        models = s_models.get(day)
+        if models is None:
+            models = s_models[day] = {}
+        name = model_names.get(model)
+        if name is None:
+            name = model_names[model] = model_display(model)
         per_model = models.get(name)
         if per_model is None:
             per_model = models[name] = [0, 0, 0, 0, 0, 0.0, 0]
-            raw_by_name.setdefault(name, set()).add(model)
+            rset = raw_by_name.get(name)
+            if rset is None:
+                rset = raw_by_name[name] = set()
+            rset.add(model)
+        else:
+            rset = raw_by_name.get(name)
+            if rset is None:
+                rset = raw_by_name[name] = set()
+            if model not in rset:
+                rset.add(model)
         per_model[0] += tokens
         if breakdown:
-            for index in range(4):
-                per_model[index + 1] += breakdown[index]
+            per_model[1] += b0
+            per_model[2] += b1
+            per_model[3] += b2
+            per_model[4] += b3
         if cost is None:
             per_model[6] += tokens
         else:
             per_model[5] += cost
         # Por proyecto y día: [tokens, coste USD, tokens sin precio]
-        projects = stream["projects"].setdefault(day, {})
-        project = profile_project(folder)
+        s_projects = stream["projects"]
+        projects = s_projects.get(day)
+        if projects is None:
+            projects = s_projects[day] = {}
+        project = project_names.get(folder)
+        if project is None:
+            project = project_names[folder] = profile_project(folder)
         per_project = projects.get(project)
         if per_project is None:
             per_project = projects[project] = [0, 0.0, 0]
@@ -270,59 +307,84 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
             per_project[1] += cost
         if moment:
             hour = hour_of(moment)
-            hours = stream["hours"].get(day)
+            s_hours = stream["hours"]
+            hours = s_hours.get(day)
             if hours is None:
-                hours = stream["hours"][day] = [0] * 24
+                hours = s_hours[day] = [0] * 24
                 stream["hourTokens"][day] = [0] * 24
             hours[hour] += 1
             stream["hourTokens"][day][hour] += tokens
-            by_day = stream["sessions"].setdefault((session, subagent), {})
+            s_sessions = stream["sessions"]
+            sk = (session, subagent)
+            by_day = s_sessions.get(sk)
+            if by_day is None:
+                by_day = s_sessions[sk] = {}
             entry = by_day.get(day)
             if entry is None:
                 entry = by_day[day] = [[], 0, {}]
             entry[0].append(moment)
             entry[1] += tokens
-            entry[2][name] = entry[2].get(name, 0) + tokens
+            em = entry[2]
+            prev_t = em.get(name)
+            em[name] = tokens if prev_t is None else prev_t + tokens
 
     # Actividad: prompts, herramientas, MCP, archivos, compactaciones y límites, sin repetir eventos.
     seen = set()
     limit_moments: dict[str, list] = {}
     for tool, kind, epoch, extra, uid, subagent in activity:
-        if not epoch or (tool, kind, uid) in seen:
+        if not epoch:
             continue
-        seen.add((tool, kind, uid))
+        event_key = (tool, kind, uid)
+        if event_key in seen:
+            continue
+        seen.add(event_key)
         day = day_of(epoch)
         if day > today:
             continue
-        stream = stream_for(tool)
+        stream = streams.get(tool)
+        if stream is None:
+            stream = stream_for(tool)
         if kind == "l":
-            limit_moments.setdefault(tool, []).append(epoch)
+            lm = limit_moments.get(tool)
+            if lm is None:
+                lm = limit_moments[tool] = []
+            lm.append(epoch)
             continue
         if kind == "p" and subagent:
             continue  # lo que un agente le encarga a un subagente no es un prompt de la persona
-        acts = stream["acts"].setdefault(day, {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []})
+        s_acts = stream["acts"]
+        acts = s_acts.get(day)
+        if acts is None:
+            acts = s_acts[day] = {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []}
         if kind in ("p", "c"):
             acts[kind] += 1
         elif kind == "t" and extra:
             label, server, targets = extra
             acts["t"] += 1
-            acts["tools"][label] = acts["tools"].get(label, 0) + 1
+            atools = acts["tools"]
+            atools[label] = atools.get(label, 0) + 1
             if server:
-                acts["mcp"][server] = acts["mcp"].get(server, 0) + 1
-            acts["files"].extend(targets)
+                amcp = acts["mcp"]
+                amcp[server] = amcp.get(server, 0) + 1
+            if targets:
+                acts["files"].extend(targets)
     for tool, moments in limit_moments.items():
         moments.sort()
         last = None
+        s_acts = streams[tool]["acts"]
         for epoch in moments:
             if last is None or epoch - last > LIMIT_EPISODE_SECONDS:
                 day = day_of(epoch)
-                acts = streams[tool]["acts"].setdefault(day, {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []})
+                acts = s_acts.get(day)
+                if acts is None:
+                    acts = s_acts[day] = {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []}
                 acts["l"] += 1
             last = epoch
 
     out = []
     for stream in streams.values():
         sessions, slots = [], collections.Counter()
+        is_not_ag = stream["service"] != "antigravity"
         for (_, subagent), by_day in stream["sessions"].items():
             # Solo las sesiones de varios días necesitan desglose para recortarlas al periodo.
             parts, used, occupied = [], collections.Counter(), set()
@@ -339,7 +401,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
                 tokens += count
                 messages += len(moments)
                 used.update(models)
-                if stream["service"] != "antigravity":  # hereda las horas entre pasos
+                if is_not_ag:  # hereda las horas entre pasos
                     occupied.update(moment // AGENT_SLOT_SECONDS for moment in moments)
             slots.update(occupied)
             day, start = parts[0][:2]
@@ -351,9 +413,18 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         # Agentes activos por intervalo de 5 minutos, agrupados por día local: el panel suma las cuentas elegidas.
         agents: dict[str, list] = {}
         for slot, count in sorted(slots.items()):
-            local = time.localtime(slot * AGENT_SLOT_SECONDS)
-            agents.setdefault(time.strftime("%Y-%m-%d", local), []).append(
-                [(local.tm_hour * 60 + local.tm_min) // 5, count])
+            cached_slot = slot_cache.get(slot)
+            if cached_slot is None:
+                local = _localtime(slot * AGENT_SLOT_SECONDS)
+                sday = local_days.get((slot * AGENT_SLOT_SECONDS) // 900)
+                if sday is None:
+                    sday = f"{local.tm_year:04d}-{local.tm_mon:02d}-{local.tm_mday:02d}"
+                cached_slot = slot_cache[slot] = (sday, (local.tm_hour * 60 + local.tm_min) // 5)
+            sday, sidx = cached_slot
+            alist = agents.get(sday)
+            if alist is None:
+                alist = agents[sday] = []
+            alist.append([sidx, count])
         days = {day: [round(v, 6) if isinstance(v, float) else v for v in values]
                 for day, values in sorted(stream["days"].items())}
         models = {day: {name: [round(v, 6) if isinstance(v, float) else v for v in values]
@@ -423,7 +494,7 @@ def clean_plan(name, plan) -> dict | None:
             or not math.isfinite(price):
         raise ValueError
     currency = plan.get("currency", "USD")
-    if currency not in ("EUR", "USD"):
+    if currency not in pricing.SUPPORTED_CURRENCIES:
         raise ValueError
     return {"label": clean_profile_text(plan.get("label") or "", 40), "price": round(float(price), 2),
             "currency": currency}
@@ -486,8 +557,40 @@ def save_profile(payload: dict) -> dict:
         return _save_profile(payload)
 
 
+def rename_plans(mapping: dict) -> None:
+    """Lleva el plan guardado de un nombre de cuenta al nuevo tras renombrarla (si el nuevo no tiene uno)."""
+    with _profile_lock:
+        current = read_profile()
+        plans = dict(current.get("plans") or {})
+        moved = False
+        for old, new in mapping.items():
+            if old != new and old in plans and new not in plans:
+                plans[new] = plans.pop(old)
+                moved = True
+        if moved:
+            _save_profile_unlocked(dict(current, plans=plans))
+
+
+def validate_profile_patch(payload: dict) -> dict:
+    """Comprueba un cambio de perfil sin guardarlo (ValueError si algo no vale)."""
+    return _apply_profile_patch({"name": "", "handle": "", "avatar": None, "plans": {}}, payload)
+
+
 def _save_profile(payload: dict) -> dict:
-    current = read_profile()
+    return _save_profile_unlocked(_apply_profile_patch(read_profile(), payload))
+
+
+def _save_profile_unlocked(current: dict) -> dict:
+    PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    utils.atomic_write(PROFILE_FILE, lambda f: f.write(json.dumps(current).encode()))
+    try:
+        os.chmod(PROFILE_FILE, 0o600)
+    except OSError:
+        pass
+    return current
+
+
+def _apply_profile_patch(current: dict, payload: dict) -> dict:
     if "name" in payload:
         current["name"] = clean_profile_text(payload["name"], 40)
     if "handle" in payload:
@@ -503,12 +606,6 @@ def _save_profile(payload: dict) -> dict:
             raise ValueError from None
     if "plans" in payload:
         current["plans"] = clean_plans(payload["plans"])
-    PROFILE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    utils.atomic_write(PROFILE_FILE, lambda f: f.write(json.dumps(current).encode()))
-    try:
-        os.chmod(PROFILE_FILE, 0o600)
-    except OSError:
-        pass
     return current
 
 
@@ -533,11 +630,14 @@ def save_export(payload: dict) -> tuple[str, str]:
         raise ValueError
     folder = export_folder()
     stem = "ChosToken-perfil-" + dt.datetime.now().strftime("%Y%m%d-%H%M%S")
-    target = folder / f"{stem}.png"
-    counter = 1
-    while target.exists():
-        counter += 1
-        target = folder / f"{stem}-{counter}.png"
-    with open(target, "xb") as handle:  # nunca sobrescribe un archivo existente
-        handle.write(raw)
-    return target.name, folder.name
+    # Se reserva el nombre al crearlo («xb»): dos exportaciones en el mismo segundo ya no chocan
+    # entre la comprobación y la escritura (antes la segunda acababa en error 503).
+    for counter in range(1, 1000):
+        target = folder / (f"{stem}.png" if counter == 1 else f"{stem}-{counter}.png")
+        try:
+            with open(target, "xb") as handle:  # nunca sobrescribe un archivo existente
+                handle.write(raw)
+        except FileExistsError:
+            continue
+        return target.name, folder.name
+    raise OSError("No hay un nombre libre para la exportación.")

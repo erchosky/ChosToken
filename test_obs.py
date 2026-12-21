@@ -32,7 +32,7 @@ class ObsProjection(unittest.TestCase):
                 "cost": {"usdEur": .92}, "profile": {"name": "Alias ficticio"},
                 "projects": [{"name": "Proyecto ficticio"}]}
         projected = obs.project(data)
-        self.assertEqual(set(projected), {"status", "refreshedAt", "usdEur", "tools"})
+        self.assertEqual(set(projected), {"status", "refreshedAt", "usdEur", "fxRates", "lowPercent", "tools"})
         self.assertEqual(set(projected["tools"]), set(obs.SERVICES))
         self.assertIsNone(projected["usdEur"])
         rows = projected["tools"]

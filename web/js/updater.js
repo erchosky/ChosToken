@@ -1,5 +1,6 @@
 // Comprobación, descarga y aviso de actualizaciones (sin innerHTML en las notas de la release).
-import { t, getLocale } from "./i18n.js";
+import { t, getLocale, formatShortDate } from "./i18n.js";
+import { confirmAction } from "./feedback.js";
 import { updateRequest } from "./api.js";
 import { state, byId, showChosDialog } from "./state.js";
 
@@ -129,7 +130,11 @@ export function renderUpdate(s = updateState) {
   } else if (!s.available) {
     text.textContent = installed + " " + t("update.isLatest");
   } else {
-    const date = latest.publishedAt ? " · " + new Date(latest.publishedAt).toLocaleDateString(getLocale(), { day: "numeric", month: "long", year: "numeric" }) : "";
+    // Respeta el formato de fecha elegido en Preferencias (ISO, d/m/a…) como el resto del panel.
+    const published = new Date(latest.publishedAt || "");
+    const date = Number.isFinite(published.getTime())
+      ? " · " + formatShortDate([published.getFullYear(), String(published.getMonth() + 1).padStart(2, "0"),
+        String(published.getDate()).padStart(2, "0")].join("-")) : "";
     const releaseName = latest.name?.includes(latest.tag) ? latest.name
       : latest.name ? `${latest.name} (${latest.tag})` : latest.tag;
     text.textContent = (notice ? t("update.availableNotice", { tag: latest.tag }) : t("update.availableNew", { name: releaseName })) + date + ". " + installed;
@@ -143,12 +148,26 @@ export function renderUpdate(s = updateState) {
     }
   }
   clearTimeout(updateTimer);
-  if (busy) updateTimer = setTimeout(() => updateRequest().then(renderUpdate).catch(() => {}), 600);
+  if (busy) {
+    let retries = 0;
+    const poll = () => {
+      updateRequest().then(next => {
+        retries = 0;
+        renderUpdate(next);
+      }).catch(() => {
+        if (++retries >= 5) updateFailed();
+        else updateTimer = setTimeout(poll, 1200);
+      });
+    };
+    updateTimer = setTimeout(poll, 600);
+  }
 }
 
 function updateFailed() {
+  clearTimeout(updateTimer);
   byId("updateText").textContent = t("update.engineError");
   byId("updateCheck").disabled = false;
+  byId("updateAction").disabled = false;
 }
 
 function searchUpdate() {
@@ -218,17 +237,20 @@ export function initUpdater() {
     else checkUpdateManually();
   });
   byId("updateCheck").addEventListener("click", checkUpdateManually);
-  byId("updateAction").addEventListener("click", () => {
+  byId("updateAction").addEventListener("click", async () => {
     const action = byId("updateAction");
-    action.disabled = true;
     if (updateState?.state === "ready") {
+      const ready = updateState;
+      if (!await confirmAction("update.restartInstall", "ui.confirmInstall") || ready !== updateState) return;
       const bridge = updateBridge();
       if (bridge) {
+        action.disabled = true;
         byId("updateText").textContent = t("update.closing");
         bridge("instalar-actualizacion");
       }
       return;
     }
+    action.disabled = true;
     updateRequest("descargar").then(renderUpdate).catch(updateFailed);
   });
 }

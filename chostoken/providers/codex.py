@@ -7,7 +7,9 @@ import collections
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
 import glob
+import http.client
 import json
+import math
 import os
 from pathlib import Path
 import sys
@@ -18,162 +20,194 @@ import urllib.request
 from chostoken import impact, pricing, profile as profile_mod, state, utils
 
 
-def parse_codex_file(path: str):
-    """Registros de tokens y el último aviso de límites de una sesión de Codex."""
-    records = []
-    last_limits = None
-    previous_total = 0
-    previous = {}
-    model, cwd, account, session_id = "gpt", "", None, utils.private_text(Path(path).stem)
-    malformed = False
-    keys = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
-    try:
-        with open(path, "rb") as handle:
-            prior = utils.resume_log(handle, path)
-            if prior:
-                records, last_limits, account, session_id, model, cwd, previous_total, previous = prior
-                records = records.copy()
-            for raw in handle:
-                if not any(marker in raw for marker in (b'"turn_context"', b'"session_meta"', b'"token_count"')):
-                    continue
-                row = utils.json_object(raw)
-                if row is None:
-                    malformed = True
-                    continue
-                payload = row.get("payload")
-                if not isinstance(payload, dict):
-                    malformed = True
-                    continue
-                shape = row.get("type")
-                if shape in ("turn_context", "session_meta"):
-                    if shape == "turn_context":
-                        model = utils.safe_label(payload.get("model")) or model
-                    else:
-                        account = utils.safe_label(payload.get("creator_account_id")) or account
-                        session_id = utils.safe_label(payload.get("id")) or session_id
-                    cwd = utils.safe_label(payload.get("cwd")) or cwd
-                    continue
-                if payload.get("type") != "token_count":
-                    continue
-                moment = utils.parse_time(row.get("timestamp"))
-                info = payload.get("info")
-                usage = info.get("total_token_usage") if isinstance(info, dict) else None
-                if isinstance(usage, dict):
-                    counts = utils.token_values(usage, (*keys, "total_tokens"))
-                    if counts is None:
-                        malformed = True
-                    elif moment and counts["total_tokens"] > previous_total:
-                        total = counts["total_tokens"] - previous_total
-                        delta = {key: counts[key] - previous.get(key, 0) for key in keys}
-                        breakdown = None
-                        if (all(delta[key] >= 0 for key in keys)
-                                and delta["cached_input_tokens"] <= delta["input_tokens"]
-                                and delta["input_tokens"] + delta["output_tokens"] == total):
-                            breakdown = (delta["input_tokens"] - delta["cached_input_tokens"],
-                                         delta["output_tokens"], delta["cached_input_tokens"],
-                                         delta["cache_write_input_tokens"])
-                        records.append((utils.local_day(moment), utils.family_of(model, "openai"), "Codex", model,
-                                        total, cwd, breakdown, int(moment.timestamp())))
-                        previous_total, previous = counts["total_tokens"], counts
-                limits = payload.get("rate_limits")
-                if isinstance(limits, dict) and moment:
-                    windows = {
-                        slot: {key: utils.private_text(part.get(key)) for key in ("window_minutes", "resets_at", "used_percent")}
-                        for slot in ("primary", "secondary")
-                        if isinstance((part := limits.get(slot)), dict)
-                    }
-                    if windows and (last_limits is None or moment.timestamp() >= last_limits[0]):
-                        last_limits = (moment.timestamp(), windows)
-            if malformed and not records and not last_limits:
-                return None
-            utils.mark_log(handle, path, (records, last_limits, account, session_id, model, cwd,
-                                          previous_total, previous))
-    except OSError:
-        return None
-    return records, last_limits, account, session_id
-
-
-codex_files = utils.FileCache(parse_codex_file)
-
+_CODEX_USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
+_CODEX_ALL_KEYS = (*_CODEX_USAGE_KEYS, "total_tokens")
 _CODEX_SILENT = {"UserMessage", "AgentMessage", "Reasoning", "ContextCompaction", "SubAgentActivity"}
 _CODEX_TOOLS = {"CommandExecution": "Terminal", "FileChange": "Editar archivos", "ImageView": "Ver imagen",
                 "WebSearch": "Búsqueda web", "Extension": "Extensión"}
 
 
-def parse_codex_activity(path: str):
-    """Actividad de una sesión de Codex: prompts, herramientas, MCP, archivos, compactaciones y límites agotados."""
-    key = path + "#actividad"
+def _finalize_codex_events(events: dict) -> dict:
+    """«compacted» y ContextCompaction describen lo mismo: solo se usa el primero si falta el segundo."""
+    if any(k[0] == "c" for k in events):
+        return {k: v for k, v in events.items() if k[0] != "cx"}
+    return {(("c", k[1]) if k[0] == "cx" else k): v for k, v in events.items()}
+
+
+def _ingest_codex_activity(kind, payload: dict, epoch: int, events: dict, subagent: bool, compacted: int):
+    if kind == "compacted":
+        compacted += 1
+        events[("cx", str(compacted))] = (epoch, None)
+        return subagent, compacted
+    ptype = payload.get("type")
+    if ptype == "item_completed" and isinstance(payload.get("item"), dict):
+        item = payload["item"]
+        item_type, item_id = utils.safe_label(item.get("type")), utils.stable_event_id(item.get("id"))
+        if not item_type or not item_id:
+            return subagent, compacted
+        if item_type == "UserMessage":
+            events[("p", item_id)] = (epoch, None)
+        elif item_type == "ContextCompaction":
+            events[("c", item_id)] = (epoch, None)
+        elif item_type == "McpToolCall":
+            server = utils.safe_label(item.get("server")) or "mcp"
+            events[("t", item_id)] = (epoch, ("MCP · " + server, server, ()))
+        elif item_type not in _CODEX_SILENT:
+            targets = ()
+            if item_type == "FileChange" and isinstance(item.get("changes"), dict):
+                targets = tuple(filter(None, (utils.file_mark(p) for p in item["changes"])))
+            events[("t", item_id)] = (epoch, (_CODEX_TOOLS.get(item_type, item_type), None, targets))
+        return subagent, compacted
+    limits = payload.get("rate_limits")
+    if ptype == "token_count" and isinstance(limits, dict):
+        for slot in ("primary", "secondary"):
+            part = limits.get(slot)
+            used = part.get("used_percent") if isinstance(part, dict) else None
+            if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 100:
+                win = f"{slot}:{part.get('resets_at') or part.get('window_minutes')}"
+                events.setdefault(("l", win), (epoch, None))
+    return subagent, compacted
+
+
+def _session_window(part: dict, epoch: int) -> dict:
+    """Ventana de rate_limits de un registro. Las versiones de Codex que dan «resets_in_seconds» (relativo
+    al evento) en vez de «resets_at» se quedaban sin hora de reinicio en la tarjeta."""
+    window = {key: utils.private_text(part.get(key)) for key in ("window_minutes", "resets_at", "used_percent")}
+    relative = part.get("resets_in_seconds")
+    if (window["resets_at"] is None and isinstance(relative, (int, float)) and not isinstance(relative, bool)
+            and math.isfinite(relative) and 0 <= relative < 400 * 86400):
+        window["resets_at"] = int(epoch + relative)
+    return window
+
+
+def parse_codex_session(path: str):
+    """Pasada única unificada: tokens, límites y actividad de una sesión de Codex."""
+    path = os.fspath(path)
+    records = []
+    last_limits = None
+    previous_total = 0
+    previous = {}
+    model, cwd, account, session_id = "gpt", "", None, utils.private_text(Path(path).stem)
+    subagent, events, compacted = False, {}, 0
+    malformed = False
+    log_key = path + "#sesion"
     try:
         with open(path, "rb") as handle:
-            prior = utils.resume_log(handle, key)
-            subagent, events, compacted = (prior[0], dict(prior[1]), prior[2]) if prior else (False, {}, 0)
+            prior = utils.resume_log(handle, log_key)
+            if prior:
+                (records, last_limits, account, session_id, model, cwd,
+                 previous_total, previous, subagent, events, compacted) = prior
+                records = records.copy()
+                events = events.copy()
             for raw in handle:
-                if not any(m in raw for m in (b"item_completed", b'"session_meta"', b'"compacted"', b'"rate_limits"')):
+                has_turn = b'"turn_context"' in raw
+                has_meta = b'"session_meta"' in raw
+                has_tok = b'"token_count"' in raw
+                has_item = b"item_completed" in raw
+                has_comp = b'"compacted"' in raw
+                has_lim = b'"rate_limits"' in raw
+                if not (has_turn or has_meta or has_tok or has_item or has_comp or has_lim):
                     continue
                 row = utils.json_object(raw)
-                payload = row.get("payload") if row else None
-                if not isinstance(payload, dict):
+                if row is None:
+                    if has_turn or has_meta or has_tok:
+                        malformed = True
                     continue
-                moment = utils.parse_time(row.get("timestamp"))
-                epoch = int(moment.timestamp()) if moment else None
-                kind = row.get("type")
-                if kind == "session_meta":
+                payload = row.get("payload")
+                if not isinstance(payload, dict):
+                    if has_turn or has_meta or has_tok:
+                        malformed = True
+                    continue
+                shape = row.get("type")
+                if shape == "turn_context":
+                    model = utils.safe_label(payload.get("model")) or model
+                    cwd = utils.safe_label(payload.get("cwd")) or cwd
+                    continue
+                if shape == "session_meta":
+                    account = utils.safe_label(payload.get("creator_account_id")) or account
+                    session_id = utils.safe_label(payload.get("id")) or session_id
+                    cwd = utils.safe_label(payload.get("cwd")) or cwd
                     source = payload.get("source")
                     subagent = subagent or (isinstance(source, dict) and "subagent" in source)
                     continue
-                if kind == "compacted":
-                    compacted += 1
-                    if epoch:
-                        events[("cx", str(compacted))] = (epoch, None)
+                moment = utils.parse_time(row.get("timestamp"))
+                epoch = int(moment.timestamp()) if moment else None
+                if shape == "compacted":
+                    if epoch is not None:
+                        subagent, compacted = _ingest_codex_activity(shape, payload, epoch, events, subagent, compacted)
+                    else:
+                        compacted += 1
                     continue
-                if epoch is None:
+                if has_item or has_lim:
+                    if epoch is not None:
+                        subagent, compacted = _ingest_codex_activity(shape, payload, epoch, events, subagent, compacted)
+                if payload.get("type") != "token_count":
                     continue
-                if payload.get("type") == "item_completed" and isinstance(payload.get("item"), dict):
-                    item = payload["item"]
-                    item_type, item_id = utils.safe_label(item.get("type")), utils.stable_event_id(item.get("id"))
-                    if not item_type or not item_id:
-                        continue
-                    if item_type == "UserMessage":
-                        events[("p", item_id)] = (epoch, None)
-                    elif item_type == "ContextCompaction":
-                        events[("c", item_id)] = (epoch, None)
-                    elif item_type == "McpToolCall":
-                        server = utils.safe_label(item.get("server")) or "mcp"
-                        events[("t", item_id)] = (epoch, ("MCP · " + server, server, ()))
-                    elif item_type not in _CODEX_SILENT:
-                        targets = ()
-                        if item_type == "FileChange" and isinstance(item.get("changes"), dict):
-                            targets = tuple(filter(None, (utils.file_mark(p) for p in item["changes"])))
-                        events[("t", item_id)] = (epoch, (_CODEX_TOOLS.get(item_type, item_type), None, targets))
-                    continue
+                info = payload.get("info")
+                usage = info.get("total_token_usage") if isinstance(info, dict) else None
+                if isinstance(usage, dict):
+                    counts = utils.token_values(usage, _CODEX_ALL_KEYS)
+                    if counts is None:
+                        malformed = True
+                    elif moment and counts["total_tokens"] > previous_total:
+                        total = counts["total_tokens"] - previous_total
+                        delta = {key: counts[key] - previous.get(key, 0) for key in _CODEX_USAGE_KEYS}
+                        breakdown = None
+                        if all(delta[key] >= 0 for key in _CODEX_USAGE_KEYS):
+                            cw = delta["cache_write_input_tokens"]
+                            cr = delta["cached_input_tokens"]
+                            if (delta["input_tokens"] + delta["output_tokens"] == total
+                                    and cr + cw <= delta["input_tokens"]):
+                                breakdown = (delta["input_tokens"] - cr - cw, delta["output_tokens"], cr, cw)
+                            elif (cw > 0 and delta["input_tokens"] + delta["output_tokens"] + cw == total
+                                  and cr <= delta["input_tokens"]):
+                                breakdown = (delta["input_tokens"] - cr, delta["output_tokens"], cr, cw)
+                        records.append((utils.local_day_epoch(epoch), utils.family_of(model, "openai"), "Codex", model,
+                                        total, cwd, breakdown, epoch))
+                        previous_total, previous = counts["total_tokens"], counts
                 limits = payload.get("rate_limits")
-                if payload.get("type") == "token_count" and isinstance(limits, dict):
-                    for slot in ("primary", "secondary"):
-                        part = limits.get(slot)
-                        used = part.get("used_percent") if isinstance(part, dict) else None
-                        if isinstance(used, (int, float)) and not isinstance(used, bool) and used >= 100:
-                            # Una vez por ventana: el mismo límite agotado se repite en cada aviso.
-                            win = f"{slot}:{part.get('resets_at') or part.get('window_minutes')}"
-                            events.setdefault(("l", win), (epoch, None))
-            utils.mark_log(handle, key, (subagent, events, compacted))
+                if isinstance(limits, dict) and moment:
+                    windows = {
+                        slot: _session_window(part, epoch)
+                        for slot in ("primary", "secondary")
+                        if isinstance((part := limits.get(slot)), dict)
+                    }
+                    if windows and (last_limits is None or epoch >= last_limits[0]):
+                        last_limits = (float(epoch), windows)
+            if malformed and not records and not last_limits:
+                return None
+            utils.mark_log(handle, log_key, (records, last_limits, account, session_id, model, cwd,
+                                             previous_total, previous, subagent, events, compacted))
     except OSError:
         return None
-    # «compacted» y ContextCompaction describen lo mismo: solo se usa el primero si falta el segundo.
-    if any(k[0] == "c" for k in events):
-        events = {k: v for k, v in events.items() if k[0] != "cx"}
-    else:
-        events = {(("c", k[1]) if k[0] == "cx" else k): v for k, v in events.items()}
-    return subagent, events
+    return (records, last_limits, account, session_id), (subagent, _finalize_codex_events(events))
 
 
-codex_activity_files = utils.FileCache(parse_codex_activity)
+def parse_codex_file(path: str):
+    """Registros de tokens y el último aviso de límites de una sesión de Codex."""
+    result = parse_codex_session(path)
+    return result[0] if result is not None else None
+
+
+def parse_codex_activity(path: str):
+    """Actividad de una sesión de Codex: prompts, herramientas, MCP, archivos, compactaciones y límites agotados."""
+    result = parse_codex_session(path)
+    return result[1] if result is not None else None
+
+
+codex_session_files = utils.FileCache(parse_codex_session, version=1)
+codex_files = utils.FileCache(parse_codex_file, version=1)
+codex_activity_files = utils.FileCache(parse_codex_activity, version=1)
 
 
 def jwt_claims(token: str) -> dict:
+    if not isinstance(token, str):
+        return {}
     try:
         part = token.split(".")[1]
-        return json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
-    except (IndexError, ValueError):
+        data = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        return data if isinstance(data, dict) else {}
+    except (IndexError, ValueError, TypeError):
         return {}
 
 
@@ -267,12 +301,29 @@ def codex_windows(limits: dict) -> list:
         part = limits.get(slot)
         if not isinstance(part, dict):
             continue
-        minutes = part.get("window_minutes") or 0
+        raw_used = part.get("used_percent")
+        if raw_used is None or isinstance(raw_used, bool):
+            continue
+        try:
+            used = float(raw_used)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(used):
+            continue
+        raw_minutes = part.get("window_minutes")
+        if raw_minutes is None:
+            minutes = 0
+        elif isinstance(raw_minutes, bool) or not isinstance(raw_minutes, (int, float)) or not math.isfinite(raw_minutes):
+            continue
+        else:
+            minutes = int(raw_minutes)
         resets = part.get("resets_at")
-        used = float(part.get("used_percent") or 0)
-        # Por duración, no por posición: en el plan gratuito la semana llega en "primary".
-        label = ("5 hours" if minutes == 300 else "weekly" if minutes == 10080
+        # Por duración, no por posición: en el plan gratuito la semana llega en "primary". Con margen:
+        # algunas versiones dan 299 o 10079 minutos y la ventana salía como «299 min», sin su lugar.
+        label = ("5 hours" if 290 <= minutes <= 310 else "weekly" if 9900 <= minutes <= 10300
                  else "monthly" if minutes >= 40000 else f"{minutes} min")
+        if label in ("5 hours", "weekly"):
+            minutes = 300 if label == "5 hours" else 10080
         windows.append(utils.window(label, minutes * 60, used, resets))
     return windows
 
@@ -294,7 +345,10 @@ def codex_live_limits(force: bool) -> dict:
             file = prof["dir"] / "auth.json"
             if not utils.local_source(file, root=prof["dir"]):
                 return None
-            tokens = json.loads(file.read_text(encoding="utf-8")).get("tokens") or {}
+            parsed_auth = json.loads(file.read_text(encoding="utf-8"))
+            tokens = parsed_auth.get("tokens") if isinstance(parsed_auth, dict) else None
+            if not isinstance(tokens, dict):
+                return None
         except (OSError, ValueError):
             return None
         token, account = tokens.get("access_token"), tokens.get("account_id") or prof["account"]
@@ -312,13 +366,19 @@ def codex_live_limits(force: bool) -> dict:
         try:
             with utils.open_provider_request(request) as response:
                 body = json.loads(response.read().decode("utf-8"))
-        except (urllib.error.URLError, TimeoutError, ValueError):
+        except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
+            return None
+        if not isinstance(body, dict):
             return None
         windows = []
         for part in ((body.get("rate_limit") or {}).get(k) for k in ("primary_window", "secondary_window")):
             if not isinstance(part, dict) or part.get("used_percent") is None:
                 continue
             seconds = int(part.get("limit_window_seconds") or 0)
+            if 17400 <= seconds <= 18600:
+                seconds = 18000
+            elif 594000 <= seconds <= 618000:
+                seconds = 604800
             label = ("5 hours" if seconds == 18000 else "weekly" if seconds == 604800
                      else "monthly" if seconds >= 2400000 else f"{seconds // 60} min")
             windows.append(utils.window(label, seconds, float(part["used_percent"]), part.get("reset_at")))
@@ -431,7 +491,12 @@ def codex_data(live=None):
     key = (profiles, sessions, images, state.account_aliases(), state.tile_aliases())
     records, accounts, labels, newest = _codex_memo.get(
         key, lambda: codex_history(profiles, sessions, images))
-    if codex_files.has_failures(path for _, paths in sessions for path, _ in paths):
+    all_paths = [path for _, paths in sessions for path, _ in paths]
+    failed = codex_session_files.has_failures(all_paths)
+    with codex_files.lock:
+        with codex_session_files.lock:
+            codex_files.failures = set(codex_session_files.failures)
+    if failed:
         _codex_memo.key = None
     tiles = codex_tiles(profiles, labels, newest, live.result() if hasattr(live, "result") else live)
     return records, tiles, accounts
@@ -441,17 +506,27 @@ def codex_history(profiles, files, image_files):
     names = {p["account"]: p for p in profiles if p["account"]}
     sessions, newest, copies = {}, {}, {}
     active_scores, active_parts = {}, {}
+    use_split_caches = (
+        getattr(codex_files.get, "__func__", None) is not utils.FileCache.get
+        or getattr(codex_activity_files.get, "__func__", None) is not utils.FileCache.get
+    )
     for default_account, paths in files:
         for path, stamp in paths:
-            parsed = codex_files.get(path, stamp)
-            if not parsed:
-                continue
-            records, limits, account, session_id = parsed
+            if use_split_caches:
+                parsed = codex_files.get(path, stamp)
+                if not parsed:
+                    continue
+                records, limits, account, session_id = parsed
+                act = codex_activity_files.get(path, stamp)
+            else:
+                parsed = codex_session_files.get(path, stamp)
+                if not parsed:
+                    continue
+                (records, limits, account, session_id), act = parsed
             # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
             score = (*_copy_score(path, records, active_scores),
                      len(records), account is not None, stamp[0] if stamp else 0, str(path))
-            copies.setdefault(session_id, []).append((score, records, limits, account, default_account,
-                                                      codex_activity_files.get(path, stamp)))
+            copies.setdefault(session_id, []).append((score, records, limits, account, default_account, act))
 
     activity = {}
     for session_id, variants in copies.items():
@@ -474,8 +549,12 @@ def codex_history(profiles, files, image_files):
     accounts = {a for _, a in sessions.values()} | set(names)
     several = len([a for a in accounts if a]) > 1
 
+    for prof in profiles:
+        if prof.get("account") and prof.get("email"):
+            state.set_account_name(prof["account"], prof["email"])
+
     def label(account):
-        email = (names.get(account) or {}).get("email")
+        email = (names.get(account) or {}).get("email") or state.get_account_name(account)
         return state.profile_name(names.get(account), email, account) if (email or account) else "sin identificar"
 
     default_labels = {account: label(account) for account in accounts}
@@ -533,7 +612,11 @@ def codex_history(profiles, files, image_files):
     utils._activity["codex"] = codex_events
     accounts_out = []
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
-        top = sorted(entry["models"].items(), key=lambda kv: -kv[1])[:3]
+        display_models: dict[str, int] = {}
+        for m, t in entry["models"].items():
+            label = profile_mod.model_display(m)
+            display_models[label] = display_models.get(label, 0) + t
+        top = sorted(display_models.items(), key=lambda kv: -kv[1])[:3]
         accounts_out.append(dict(utils.finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return out, accounts_out, default_labels, newest
 
@@ -558,5 +641,6 @@ def codex_tiles(profiles, labels, newest, live):
         else:
             tile["windows"] = codex_windows(limits[1])
             tile["cachedAt"] = utils.iso(utils.parse_time(limits[0]))
+            tile["source"] = "session"
         tiles.append(tile)
     return tiles

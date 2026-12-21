@@ -76,6 +76,9 @@ IMPACT_REFERENCE = [
 ]
 
 
+_PROFILE_CACHE: dict[tuple[str, str], tuple[float, float, float, float]] = {}
+
+
 @lru_cache(maxsize=256)
 def impact_profile(family: str, model: str) -> tuple[float, float, float, float]:
     """Devuelve (wh_entrada_por_M_con_PUE, wue_directo_ml_por_Wh, wue_total_ml_por_Wh, pue)."""
@@ -95,13 +98,25 @@ def impact_profile(family: str, model: str) -> tuple[float, float, float, float]
 
 def impact_of(family: str, model: str, breakdown, total_tokens: int = 0) -> tuple[float, float, float]:
     """Devuelve (electricidad_Wh, agua_directa_mL, agua_total_mL) de un registro."""
-    wh_in_m, direct_ml_wh, total_ml_wh, _ = impact_profile(family, model)
+    key = (family, model)
+    profile = _PROFILE_CACHE.get(key)
+    if profile is None:
+        profile = impact_profile(family, model)
+        if len(_PROFILE_CACHE) >= 512:
+            _PROFILE_CACHE.clear()
+        _PROFILE_CACHE[key] = profile
+    wh_in_m, direct_ml_wh, total_ml_wh, _ = profile
     if breakdown:
-        inp, out, cr, cw = breakdown[:4]
-        long_cw = breakdown[4] if len(breakdown) > 4 else 0
-        equiv_in = inp + 5.0 * out + 0.1 * cr + 1.25 * (cw + long_cw)
+        n = len(breakdown)
+        inp = breakdown[0]
+        out = breakdown[1]
+        cr = breakdown[2]
+        cw = breakdown[3]
+        if n > 4:
+            cw += breakdown[4]
+        equiv_in = inp + 5.0 * out + 0.1 * cr + 1.25 * cw
     else:
         # Si llega un registro sin desglose (ej. pruebas sintéticas): mezcla conservadora 70% entrada / 30% salida.
-        equiv_in = total_tokens * (0.7 + 0.3 * 5.0)
-    wh = (equiv_in / 1_000_000.0) * wh_in_m
+        equiv_in = total_tokens * 2.2
+    wh = equiv_in * (wh_in_m * 1e-6)
     return wh, wh * direct_ml_wh, wh * total_ml_wh

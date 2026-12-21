@@ -270,10 +270,13 @@ class Rendimiento(unittest.TestCase):
         self.assertEqual(claude[0]["name"], "solo-claude")
 
     def test_estado_ilegible(self):
+        # El original dañado se conserva aparte, intacto, y los guardados vuelven a funcionar
+        # (antes ninguno volvía a guardarse mientras el archivo siguiera ilegible).
         app.STATE_FILE.write_bytes(b"{")
-        with patch.object(app.sys, "stderr"):
-            self.assertFalse(app.save_state("dato", 1))
-        self.assertEqual(app.STATE_FILE.read_bytes(), b"{")
+        with patch("sys.stderr"):
+            self.assertTrue(app.save_state("dato", 1))
+        self.assertEqual(app.STATE_FILE.with_name(app.STATE_FILE.name + ".danado").read_bytes(), b"{")
+        self.assertEqual(app.load_state().get("dato"), 1)
 
     def test_bloqueo_sqlite_transitorio(self):
         path = self.root / "datos.db"
@@ -773,6 +776,51 @@ class Incoherencias(unittest.TestCase):
         self.assertEqual(tile["status"], "paused")
         self.assertEqual(cache["project"], "p")
 
+    def test_gemini_sin_licencia_no_pide_sesion_ni_tira_la_cache(self):
+        path = self.root / "cuenta.json"
+        path.write_text(json.dumps({"access_token": True, "expiry_date": 9e12}))
+        cache = {"project": "p", "projectAt": app.time.monotonic()}
+        denied = {"error": {"code": 403, "status": "PERMISSION_DENIED", "details": [
+            {"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": "SUBSCRIPTION_REQUIRED"}]}}
+        with patch.object(app, "google_post", return_value=(403, denied)):
+            tile = app.gemini_cli_limits_uncached(None, path, cache, "Gemini CLI")[0]
+        self.assertEqual(tile["status"], "paused")
+        self.assertIn("licencia", tile["error"])
+        self.assertEqual(cache["project"], "p")
+        # Un 403 sin ese motivo sigue siendo una sesión que no vale.
+        with patch.object(app, "google_post", return_value=(403, {"error": {"code": 403}})):
+            tile = app.gemini_cli_limits_uncached(None, path, cache, "Gemini CLI")[0]
+        self.assertEqual(tile["status"], "error")
+        self.assertNotIn("project", cache)
+
+    def test_gemini_consultas_simultaneas_no_renuevan_dos_veces(self):
+        import threading
+        from chostoken.providers import gemini as gemini_mod
+        root = self.root / "gemini-perfil"
+        root.mkdir()
+        calls, gate = [], threading.Event()
+
+        def slow(package, creds, cache, name):
+            calls.append(name)
+            gate.wait(2)
+            return [{"name": name, "status": "ok", "windows": []}]
+
+        with patch.object(gemini_mod, "gemini_cli_installed", return_value=None), \
+                patch.object(gemini_mod, "gemini_profiles", return_value=[(root, "Gemini CLI")]), \
+                patch.object(gemini_mod, "gemini_cli_limits_uncached", side_effect=slow), \
+                patch.dict(gemini_mod._gemini_caches, clear=True):
+            results = []
+            threads = [threading.Thread(target=lambda: results.append(gemini_mod.gemini_cli_limits(True)))
+                       for _ in range(2)]
+            for thread in threads:
+                thread.start()
+            app.time.sleep(0.2)
+            gate.set()
+            for thread in threads:
+                thread.join(5)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([r[0]["status"] for r in results], ["ok", "ok"])
+
     def test_codex_solo_imagenes(self):
         image = self.root / "generated_images" / "sesion" / "a.png"
         image.parent.mkdir(parents=True)
@@ -975,6 +1023,41 @@ class Incoherencias(unittest.TestCase):
         self.assertEqual(sorted(t["tool"] for t in data["tools"]),
                          ["Claude · Trabajo", "Claude · ana", "Codex · Trabajo", "Codex · carla"])
         self.assertNotIn("@", json.dumps(data))
+
+    def test_primera_lectura_no_espera_a_los_limites_lentos(self):
+        import threading
+        from chostoken import server as srv
+        tile = {"name": "Antigravity", "key": "antigravity", "status": "ok",
+                "windows": [app.window("weekly", 604800, 30, None)]}
+        app.save_state("lastTiles", {"antigravity": {"tile": tile, "seenAt": app.time.time() - 60}})
+        gate, finished = threading.Event(), threading.Event()
+
+        def slow(force):
+            gate.wait(5)
+            finished.set()
+            return [dict(tile, windows=[app.window("weekly", 604800, 40, None)])]
+
+        with patch.object(app, "claude_profiles", return_value=[]), \
+                patch.object(app, "desktop_sessions", return_value={}), \
+                patch.object(app, "gemini_app_data", return_value=([], None)), \
+                patch.object(app, "codex_live_limits", return_value={}), \
+                patch.object(app, "gemini_cli_limits", return_value=[]), \
+                patch.object(app, "antigravity_limits", side_effect=slow):
+            start = app.time.monotonic()
+            data = app.collect(limits_wait=0.05)
+            self.assertLess(app.time.monotonic() - start, 3)
+            self.assertEqual(len(srv._late_limits), 1)
+            shown = [t for t in data["providers"] if t["name"] == "Antigravity"]
+            # Se ve la última lectura buena como «anterior», nunca como cuenta desconectada.
+            self.assertEqual([(t.get("stale"), t.get("offline"), t["windows"][0]["usedPercent"]) for t in shown],
+                             [(True, False, 30)])
+            gate.set()
+            self.assertTrue(finished.wait(5))
+            # Sin plazo (p. ej. --json) se espera a todo, como antes.
+            data = app.collect()
+            self.assertEqual(srv._late_limits, [])
+            shown = [t for t in data["providers"] if t["name"] == "Antigravity"]
+            self.assertEqual([(t.get("stale"), t["windows"][0]["usedPercent"]) for t in shown], [(None, 40)])
 
     def test_dos_cuentas_de_claude_en_windows(self):
         profiles = []

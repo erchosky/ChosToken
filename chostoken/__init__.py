@@ -1,6 +1,7 @@
 """Paquete modular del motor local de ChosToken (solo biblioteca estándar de Python)."""
 
 from chostoken import (
+    exports,
     impact,
     notifications,
     pricing,
@@ -25,6 +26,7 @@ MODULES = (
     gemini,
     profile,
     notifications,
+    exports,
     updater,
     server,
 )
@@ -34,6 +36,7 @@ __all__ = [
     "antigravity",
     "claude",
     "codex",
+    "exports",
     "gemini",
     "impact",
     "notifications",

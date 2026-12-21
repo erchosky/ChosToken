@@ -1,5 +1,6 @@
 // Vista de Cuentas, asistente de perfiles independientes y vista Antigravity.
 import { t, getLocale } from "./i18n.js";
+import { confirmAction } from "./feedback.js";
 import { postProfileOperation } from "./api.js";
 import {
   state,
@@ -12,6 +13,7 @@ import {
   getColors,
   colorOf,
   brandIcon,
+  icon,
   compact,
   rowCost,
   moneySpan,
@@ -34,7 +36,7 @@ export function renderAccounts() {
   ];
   const markup = entries.filter(p => Object.hasOwn(tools, p.provider)).map(({ alias, provider, pending }) =>
     `<button data-select-profile="${esc(provider + ":" + alias)}" data-provider="${esc(provider)}"
-      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${esc(tools[provider].name + " · " + alias)}${pending ? esc(t("accounts.pendingTag")) : ""}</button>`
+      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${brandIcon(provider)}${esc(tools[provider].name + " · " + alias)}${pending ? esc(t("accounts.pendingTag")) : ""}</button>`
   ).join("");
   renderFocusedMarkup(profiles, markup, "data-select-profile", byId("addAccounts"));
   profiles.hidden = !profiles.childElementCount;
@@ -46,8 +48,9 @@ export function renderAccounts() {
       <div class="sub">${a.account ? (a.plan ? esc(t("tiles.plan", { plan: a.plan })) : esc(t("accounts.tokensAndApi"))) : esc(t("accounts.unrecorded"))}</div>
       <div class="nums">${stat(t("common.today"), a.today, "Today")}${stat(t("common.days30"), a.days30, "30")}${stat(t("common.allTime"), a.total, "")}</div>
       ${a.images ? `<div class="meta">${t("accounts.imagesMeta", { total: a.images.total, days30: a.images.days30 })}</div>` : ""}
-      <div class="meta">${esc(t("accounts.sinceLast", { first: shortDate(a.first), last: shortDate(a.last) }))}<br>
-        ${a.models.map(m => `${esc(m.model)} <b>${compact(m.tokens)}</b>`).join(" · ")}</div>
+      <div class="model-list">${a.models.map(m =>
+        `<div class="part"><span>${esc(m.model)}</span><b>${compact(m.tokens)}</b></div>`).join("")}</div>
+      <div class="meta">${icon("calendar")}${esc(t("accounts.sinceLast", { first: shortDate(a.first), last: shortDate(a.last) }))}</div>
     </article>`;
   }).join("") || `<p class="empty">${esc(t("accounts.empty"))}</p>`;
 }
@@ -97,7 +100,6 @@ export function renderAntigravity() {
 }
 
 // ---- Asistente de conexión de perfiles independientes
-let confirmRemove = false;
 let profileBusy = false;
 let profileSession = 0;
 
@@ -116,11 +118,6 @@ function setFeedback(text, warn = false) {
   el.classList.toggle("warn", warn);
 }
 
-function resetRemoveConfirm() {
-  confirmRemove = false;
-  byId("removeProfile").textContent = t("connect.unlink");
-}
-
 export function openProfile(provider, alias = "", opener = document.activeElement) {
   profileSession++;
   if (provider) byId("provider").value = provider;
@@ -132,7 +129,6 @@ export function openProfile(provider, alias = "", opener = document.activeElemen
 }
 
 export function profilePreview() {
-  resetRemoveConfirm();
   const { provider, alias, valid, known, pending } = selectedProfile();
   const tool = tools[provider];
   const folder = tool.folder + (valid ? alias : "trabajo");
@@ -145,6 +141,7 @@ export function profilePreview() {
     ? (known ? t("connect.manualUsePs") : t("connect.manualSetupPs"))
     : (known ? t("connect.manualUseTerm") : t("connect.manualSetupTerm"));
   if (state.data?.platform === "Linux") byId("manual").open = true;
+  byId("alias").setAttribute("aria-invalid", String(!!alias && !valid));
   byId("launch").disabled = !valid;
   byId("launch").hidden = state.data?.platform === "Linux";
   byId("launch").textContent = known ? t("connect.launchKnown") : pending ? t("connect.launchRetry") : t("connect.launch");
@@ -152,7 +149,7 @@ export function profilePreview() {
   byId("discard").disabled = !pending;
   byId("removeProfile").hidden = !known;
   byId("removeProfile").disabled = !known;
-  byId("connectTitle").textContent = known ? tool.name + " · " + alias : t("connect.title");
+  byId("connectTitleText").textContent = known ? tool.name + " · " + alias : t("connect.title");
   byId("check").disabled = byId("copy").disabled = !valid;
   byId("check").textContent = known || state.data?.platform === "Linux" ? t("connect.checkSimple") : t("connect.check");
   const note = byId("providerNote");
@@ -203,7 +200,6 @@ async function profileOperation(mode, { provider, alias }) {
     }
   } catch (error) {
     if (!stillOpen()) return;
-    resetRemoveConfirm();
     setFeedback(error?.message && !(error instanceof TypeError) ? error.message : t("connect.opRetry"), true);
     if (mode === "login" || mode === "use") byId("manual").open = true;
   } finally {
@@ -222,22 +218,16 @@ export function initAccounts() {
     const profile = selectedProfile();
     if (profile.valid) profileOperation(profile.known ? "use" : "login", profile);
   };
-  byId("discard").onclick = () => {
-    const profile = selectedProfile();
-    if (profile.pending) profileOperation("discard", profile);
-  };
-  byId("removeProfile").onclick = () => {
-    if (profileBusy) return;
-    const profile = selectedProfile();
-    if (!profile.known) return;
-    if (!confirmRemove) {
-      confirmRemove = true;
-      byId("removeProfile").textContent = t("connect.unlinkConfirm");
-      setFeedback(t("connect.unlinkWarn"), true);
-      return;
-    }
-    profileOperation("unlink", profile);
-  };
+  for (const [id, mode] of [["discard", "discard"], ["removeProfile", "unlink"]]) {
+    byId(id).onclick = async () => {
+      const profile = selectedProfile();
+      const unlink = mode === "unlink";
+      if (profileBusy || !(unlink ? profile.known : profile.pending)) return;
+      const title = tools[profile.provider].name + " · " + profile.alias;
+      if (await confirmAction(unlink ? "connect.unlink" : "connect.discard",
+        unlink ? "connect.unlinkWarn" : "ui.confirmDiscard", title)) profileOperation(mode, profile);
+    };
+  }
   byId("copy").onclick = async () => {
     try {
       await navigator.clipboard.writeText(byId("command").textContent);

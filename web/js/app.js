@@ -1,5 +1,6 @@
 // Punto de entrada del panel modular de ChosToken.
-import { t, getLocale, applyI18n } from "./i18n.js";
+import { notify } from "./feedback.js";
+import { t, applyI18n, formatTime, formatDateTime, getLang } from "./i18n.js";
 import { localCapability, apiRequest, getPrefs, savePref, pingKeepAlive } from "./api.js";
 import {
   state,
@@ -14,6 +15,8 @@ import {
   showChosDialog,
   hydrateIcons,
   dateKey,
+  localizeServerName,
+  localizeServerWarning,
 } from "./state.js";
 import { renderTiles, updateTileClock, initTiles } from "./tiles.js";
 import {
@@ -69,7 +72,8 @@ applyI18n(document);
 function renderDataWarnings() {
   const warnings = Array.isArray(state.data.dataWarnings) ? state.data.dataWarnings : [];
   byId("dataWarnings").hidden = !warnings.length;
-  byId("dataWarnings").innerHTML = warnings.map(w => `<li>${esc(w.source)}: ${esc(w.message)}</li>`).join("");
+  byId("dataWarnings").innerHTML = warnings.map(w =>
+    `<li>${esc(localizeServerName(w.source))}: ${esc(localizeServerWarning(w.message))}</li>`).join("");
 }
 
 // El resumen nunca necesita los módulos de Perfil ni su historial. Se conserva solo la
@@ -79,7 +83,10 @@ let needPanelBody = false;
 const viewingProfile = () => state.panelActive && !document.hidden && state.view === "perfil";
 function profileStatus(key = null) {
   const el = byId("pfLoadStatus");
-  if (key) updateText(el, t(key));
+  const loading = key === "common.loading";
+  el.classList.toggle("is-loading", loading);
+  byId("pfRetry").hidden = !key || loading;
+  if (key) updateText(el, t(loading ? key : "ui.profileError"));
   el.hidden = !key;
 }
 function stopProfileJob() {
@@ -148,21 +155,25 @@ function renderView() {
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (state.view === "resumen") {
-    changed(renderTiles, providers, data.hiddenTiles);
+    changed(renderTiles, stableKey("providers", providers), data.hiddenTiles, data.tileOrder, data.pinnedTiles, state.tileView,
+      state.notifyLowPercent);
     updateTileClock();
-    const series = [stableKey("spend", spend), state.period, dateKey(new Date(data.refreshedAt))];
+    const series = [stableKey("spend", spend), state.period, state.customRange, state.compareRange, dateKey(new Date(data.refreshedAt))];
     const footprint = stableKey("impact", impact);
-    const values = [...series, stableKey("cost", cost), footprint, state.currency, state.waterScope];
+    const values = [...series, stableKey("cost", cost), footprint, state.currency, state.waterScope, state.timeFormat, state.dateFormat];
     changed(renderChart, ...series);
     changed(renderChartValues, ...values);
     if (state.chart?.peak && byId("graphDetails").open) changed(renderChartTable, ...values);
     changed(renderImpact, ...series, footprint, state.waterScope);
     changed(renderStreak, streak);
   } else if (state.view === "proyectos") {
-    changed(renderProjects, data.projectsByTool?.[state.projectTool] ?? projects, accounts, state.currency, rate,
-      state.projectTool, byId("query").value, byId("sort").value);
+    changed(renderProjects, stableKey("projectsIndex", data.projectsIndex),
+      stableKey("projects:" + (state.projectTool || "all"), data.projectsByTool?.[state.projectTool] ?? projects),
+      accounts, state.currency, rate,
+      state.projectTool, state.projectPeriod, state.projectShowAll, byId("query").value, byId("sort").value, byId("activeToday").checked);
   } else if (state.view === "cuentas") {
-    changed(renderAccounts, claudeAccounts, codexAccounts, state.currency, rate, data.profiles, data.pendingProfiles);
+    changed(renderAccounts, stableKey("claudeAccounts", claudeAccounts), stableKey("codexAccounts", codexAccounts),
+      state.currency, rate, stableKey("profiles", data.profiles), stableKey("pendingProfiles", data.pendingProfiles), state.dateFormat);
   } else if (state.view === "perfil") {
     if (!profileUi || !data.profile) { ensureProfile(); return; }
     profileStatus();
@@ -174,12 +185,14 @@ function renderView() {
       changed(renderProfilePeriods, profile);
       changed(renderProfileFilters, profile, state.pfState.services, state.pfState.off);
     }
-    const base = [profile, state.pfState.services, state.pfState.off, state.pfState.period];
-    changed(renderProfile, ...base, stableKey("pfInfo", state.pfInfo), state.currency, rate);
+    const base = [profile, state.pfState.services, state.pfState.off, state.pfState.period, state.pfCustomRange, state.pfCompareMonths, state.weekStart, state.timeFormat, state.dateFormat];
+    const pfAvatarKey = state.pfInfo.avatar ? state.pfInfo.avatar.length + ":" + state.pfInfo.avatar.slice(-24) : "";
+    const pfInfoKey = [state.pfInfo.name, state.pfInfo.handle, pfAvatarKey, stableKey("pfPlans", state.pfInfo.plans)];
+    changed(renderProfile, ...base, pfInfoKey, state.currency, rate);
     profileUi.syncProfileMotion();
     if (!state.pfLast) return;
     if (!byId("pfUsagePanel").hidden) {
-      changed(renderProfileUsage, ...base);
+      changed(renderProfileUsage, ...base, stableKey("pfPlans", state.pfInfo.plans), state.currency, rate);
       changed(renderProfileMix, ...base, state.pfState.mix);
       if (byId("pfDaily").open) changed(renderProfileRows, ...base, state.currency, rate);
       changed(renderProfilePlotView, ...base, state.pfState.mode);
@@ -191,7 +204,7 @@ function renderView() {
       changed(renderProfileModels, ...base, state.currency, rate, state.waterScope, state.pfModelSort, pfExpanded("Models"));
     }
   } else {
-    changed(renderAntigravity, antigravity, state.currency, rate);
+    changed(renderAntigravity, stableKey("antigravity", antigravity), state.currency, rate);
   }
 }
 
@@ -200,16 +213,16 @@ function render() {
   if (!data) return;
   byId("geminiAppHelp").hidden = data.platform !== "Darwin";
   renderPrices(data.cost || {});
-  changed(renderDataWarnings, data.dataWarnings);
+  changed(renderDataWarnings, data.dataWarnings, getLang());
   renderView();
-  const locale = getLocale();
   const time = new Date(data.refreshedAt);
   const stamp = byId("stamp");
-  const full = time.toLocaleString(locale);
-  updateText(stamp, time.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" }));
+  const full = formatDateTime(time);
+  updateText(stamp, formatTime(time));
   stamp.dateTime = data.refreshedAt;
   const fromLabel = t("status.dataFrom", { time: full });
   stamp.setAttribute("aria-label", fromLabel);
+  stamp.title = fromLabel;
   byId("status").title = fromLabel;
 }
 
@@ -219,6 +232,7 @@ const SNAPSHOT_MAX_AGE_MS = 60000;
 let currentLoad = null;
 let queuedForce = null;
 let lastStatusState = null;
+let lastErrorKey = "";
 
 function beginLoad(force, wait) {
   const job = { force, controller: new AbortController(), paused: false };
@@ -243,13 +257,22 @@ function load(force = false, wait = false) {
 }
 window.load = load;
 
-function refreshState(statusKind, message = "") {
+function refreshState(statusKind, errorKey = "") {
+  lastErrorKey = errorKey;
   lastStatusState = statusKind;
   const status = byId("status");
   const error = byId("error");
   status.classList.toggle("problem", statusKind === "failed" || statusKind === "old");
   status.classList.toggle("updating", statusKind === "updating");
   status.dataset.state = statusKind;
+  // Conservar la última lectura sin dar a entender que se ha actualizado.
+  if (state.data && statusKind !== "updating") {
+    const old = statusKind === "failed" || statusKind === "old";
+    for (const badge of byId("tiles").querySelectorAll(".reading.live")) {
+      badge.classList.toggle("previous", old);
+      updateText(badge, t(old ? "ui.cached" : "ui.available"));
+    }
+  }
   const labelKey = {
     fresh: "status.fresh",
     updating: "status.updating",
@@ -257,8 +280,9 @@ function refreshState(statusKind, message = "") {
     failed: "status.failed",
   }[statusKind] || "status.noData";
   updateText(byId("stampLabel"), t(labelKey));
-  if (message) updateText(error, message);
-  error.hidden = !message;
+  if (errorKey) updateText(error, t(errorKey));
+  byId("errorBox").hidden = error.hidden = !errorKey;
+  byId("retry").hidden = errorKey === "common.sessionExpired" || errorKey === "common.openFromApp";
 }
 
 function applySnapshot(snapshot) {
@@ -285,7 +309,8 @@ async function readUsage(job, wait) {
   try {
     for (;;) {
       const url = "/api/usage?view=panel" + (query ? "&" + query.slice(1) : "");
-      const since = !needPanelBody && state.data?.refreshedAt;
+      const since = !needPanelBody && state.data?.refreshedAt &&
+        state.data.refreshedAt + (state.data.metaRevision ? "#" + state.data.metaRevision : "");
       needPanelBody = false;
       const res = await apiRequest(url, {
         cache: "no-store",
@@ -295,7 +320,7 @@ async function readUsage(job, wait) {
       if (job.paused) return false;
       const updating = res.status === 202 || res.headers.get("X-ChosToken-Updating") === "1";
       if (res.status === 403) {
-        refreshState("failed", t("common.sessionExpired"));
+        refreshState("failed", "common.sessionExpired");
         return false;
       }
       if (!res.ok) throw new Error(t("common.readFailed"));
@@ -312,12 +337,13 @@ async function readUsage(job, wait) {
         continue;
       }
       if (res.headers.get("X-ChosToken-Refresh-Failed") === "1") {
-        refreshState("failed", t("common.refreshFailed"));
+        refreshState("failed", "common.refreshFailed");
         return false;
       }
       if (Date.now() - Date.parse(state.data.refreshedAt) > SNAPSHOT_MAX_AGE_MS) {
-        refreshState("old");
+        refreshState("old", "ui.older");
         if (query === "") { query = "?wait=1"; continue; }
+        if (!job.force && query !== "?refresh=1") { query = "?refresh=1"; continue; }
         return false;
       }
       if (res.status === 204 && viewingProfile() && (!state.data.profile || !profileUi)) ensureProfile();
@@ -326,7 +352,7 @@ async function readUsage(job, wait) {
     }
   } catch {
     if (job.paused) return false;
-    refreshState("failed", state.data ? t("common.updateError") : t("common.loadError"));
+    refreshState("failed", job.controller.signal.aborted ? "ui.timeout" : state.data ? "common.updateError" : "common.loadError");
     return false;
   } finally {
     clearTimeout(deadline);
@@ -370,10 +396,11 @@ hooks.render = render;
 hooks.renderView = renderView;
 hooks.load = load;
 hooks.showPendingUpdate = showPendingUpdate;
+hooks.rescheduleTimers = rescheduleTimers;
 
 function onLanguageChanged() {
   updateDocumentTitle();
-  if (lastStatusState) refreshState(lastStatusState);
+  if (lastStatusState) refreshState(lastStatusState, lastErrorKey);
   if (byId("connect").open) profilePreview();
   renderUpdate();
 }
@@ -393,34 +420,113 @@ byId("skipLink").addEventListener("click", event => {
   focusSection();
   byId("contenido").scrollIntoView();
 });
-byId("refresh").addEventListener("click", () => {
-  if (byId("refresh").getAttribute("aria-disabled") !== "true") load(true);
+async function manualRefresh() {
+  if (byId("refresh").getAttribute("aria-disabled") === "true") return;
+  if (document.activeElement === byId("retry")) byId("refresh").focus();
+  if (await load(true)) notify("ui.updated");
+}
+for (const id of ["refresh", "firstRefresh", "retry"]) byId(id).addEventListener("click", manualRefresh);
+byId("pfRetry").addEventListener("click", () => {
+  byId("pfLoadStatus").tabIndex = -1;
+  byId("pfLoadStatus").focus();
+  ensureProfile();
 });
+
+const mac = document.documentElement.classList.contains("mac-window") || /Mac/.test(navigator.platform);
+if (mac) byId("prefShortcut").textContent = "⌘ + ,";
+document.addEventListener("keydown", event => {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  const { key, altKey, ctrlKey, metaKey, shiftKey } = event;
+  const plain = !altKey && !ctrlKey && !metaKey && !shiftKey;
+  if (plain && key === "Escape" && event.target.matches("input[type=search]") && event.target.value) {
+    event.preventDefault();
+    event.target.value = "";
+    event.target.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+  if (document.querySelector("dialog[open]")) return;
+  if (event.target.closest("input,textarea,select,[contenteditable=true]")) return;
+  if (altKey && !ctrlKey && !metaKey && !shiftKey && /^Digit[1-4]$/.test(event.code)) {
+    event.preventDefault();
+    const link = document.querySelectorAll("nav a")[Number(event.code.at(-1)) - 1];
+    if (link) {
+      if (document.activeElement?.closest?.("nav")) document.activeElement.blur();
+      if (location.hash === link.hash) navigate(true);
+      else location.hash = link.hash;
+    }
+  } else if ((mac ? metaKey : ctrlKey) && !altKey && !shiftKey && key === "," && localCapability) {
+    event.preventDefault();
+    byId("prefsOpen").click();
+  } else if (plain && key === "/" && state.data) {
+    event.preventDefault();
+    const search = () => { byId("query").focus(); byId("query").select(); };
+    if (state.view === "proyectos") search();
+    else {
+      window.addEventListener("hashchange", search, { once: true });
+      location.hash = "proyectos";
+    }
+  }
+});
+const shareBtn = byId("shareModeBtn");
+if (shareBtn) {
+  shareBtn.addEventListener("click", () => {
+    state.shareMode = !state.shareMode;
+    document.documentElement.classList.toggle("share-mode", state.shareMode);
+    shareBtn.setAttribute("aria-pressed", String(state.shareMode));
+    notify(state.shareMode ? "header.shareModeOn" : "header.shareModeOff");
+  });
+}
+
 document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
   state.currencyChosen = true;
   state.currency = b.dataset.currency;
-  savePref("currency", state.currency).catch(() => {});
+  savePref("currency", state.currency);
   try { localStorage.setItem("aiusage.currency", state.currency); } catch { /* Preferencia solo para esta ventana. */ }
   markButtons("currency", state.currency);
+  const prefCur = byId("prefCurrency");
+  if (prefCur) prefCur.value = state.currency;
   render();
 }));
 document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
   if (b.dataset.dialog === "connect") openProfile(undefined, "", b);
   else showChosDialog(byId(b.dataset.dialog), b);
 }));
-document.querySelectorAll("dialog").forEach(d => {
+document.querySelectorAll("dialog:not(#confirmation)").forEach(d => {
   d.querySelector("button")?.addEventListener("click", () => d.close());
-  d.addEventListener("click", e => { if (e.target === d) d.close(); });
+  d.addEventListener("click", e => {
+    // Solo el fondo exterior debe cerrar el diálogo, no el espacio entre campos.
+    if (e.target !== d) return;
+    const rect = d.getBoundingClientRect();
+    if (e.clientX < rect.left || e.clientX > rect.right || e.clientY < rect.top || e.clientY > rect.bottom) d.close();
+  });
   d.addEventListener("close", () => {
+    d.querySelector(".action-notice")?.remove();
     if (document.querySelector("dialog[open]")) return;
     const { opener, key } = modalOpeners.get(d) || {};
     const replacement = key && [...byId("profiles").querySelectorAll("[data-select-profile]")]
       .find(el => el.dataset.selectProfile === key);
     const target = replacement || (opener?.isConnected && !opener.closest("[hidden]") ? opener : null);
-    (target || (state.view === "cuentas" ? byId("addAccounts") : byId("addFirst"))).focus({ preventScroll: true });
+    const viewFallback = {
+      cuentas: byId("addAccounts"),
+      proyectos: byId("query"),
+      perfil: byId("pfEditBtn"),
+    }[state.view] || byId("addFirst");
+    const fallback = (viewFallback?.isConnected && !viewFallback.closest("[hidden]") ? viewFallback : null)
+      || document.querySelector("nav a[aria-current=page]") || byId("prefsOpen");
+    (target || fallback)?.focus({ preventScroll: true });
     showPendingUpdate();
   });
 });
+
+// Mantener las pestañas y el foco de teclado por debajo de la cabecera, incluso si ocupa dos filas.
+const panelHeader = document.querySelector("header");
+function syncHeaderHeight() {
+  const height = getComputedStyle(panelHeader).position === "sticky" ? panelHeader.offsetHeight : 0;
+  document.documentElement.style.setProperty("--ventana-alto", height + "px");
+}
+syncHeaderHeight();
+new ResizeObserver(syncHeaderHeight).observe(panelHeader);
+matchMedia("(max-height: 480px)").addEventListener("change", syncHeaderHeight);
 
 // ---- Ventana propia de Windows (PR #4): botones minimizar/maximizar/cerrar en la cabecera
 if (window.chosTokenVentana === true && window.chrome?.webview &&
@@ -428,11 +534,7 @@ if (window.chosTokenVentana === true && window.chrome?.webview &&
   const ventana = byId("ventana");
   const maximize = ventana.querySelector('[data-ventana="maximizar"]');
   const root = document.documentElement;
-  const header = ventana.closest("header");
   root.classList.add("ventana-windows");
-  const setHeaderHeight = () => root.style.setProperty("--ventana-alto", Math.ceil(header.getBoundingClientRect().height) + "px");
-  setHeaderHeight();
-  new ResizeObserver(setHeaderHeight).observe(header);
   ventana.addEventListener("click", event => {
     const button = event.target.closest("[data-ventana]");
     if (button) window.chrome.webview.postMessage("ventana:" + button.dataset.ventana);
@@ -456,6 +558,27 @@ if (window.chosTokenVentana === true && window.chrome?.webview &&
 let pollTimer = null;
 let clockTimer = null;
 
+function effectivePollMs() {
+  if (state.refreshInterval === "manual") return 0;
+  const base = (Number(state.refreshInterval) || 60) * 1000;
+  return state.batterySaver ? Math.max(base * 2, 180000) : base;
+}
+
+function rescheduleTimers() {
+  document.documentElement.classList.toggle("battery-saver", Boolean(state.batterySaver));
+  clearInterval(pollTimer);
+  clearInterval(clockTimer);
+  pollTimer = clockTimer = null;
+  if (!localCapability || !state.panelActive) return;
+  const pollMs = effectivePollMs();
+  if (pollMs > 0) pollTimer = setInterval(() => load(false), pollMs);
+  const clockMs = state.batterySaver ? 60000 : 30000;
+  clockTimer = setInterval(() => {
+    state.now = Date.now();
+    if (state.data && state.view === "resumen") updateTileClock();
+  }, clockMs);
+}
+
 function setPanelOpen(open) {
   state.panelOpen = open;
   const active = open && !document.hidden;
@@ -472,7 +595,7 @@ function setPanelOpen(open) {
       currentLoad.controller.abort();
     }
     if (!document.documentElement.classList.contains("embed")) {
-      pollTimer = setInterval(() => pingKeepAlive(), 60000);
+      pollTimer = setInterval(() => pingKeepAlive(), state.batterySaver ? 120000 : 60000);
     }
     return;
   }
@@ -481,11 +604,7 @@ function setPanelOpen(open) {
   load(false);
   showPendingUpdate();
   scheduleUpdateCheck();
-  pollTimer = setInterval(() => load(false), 60000);
-  clockTimer = setInterval(() => {
-    state.now = Date.now();
-    if (state.data && state.view === "resumen") updateTileClock();
-  }, 30000);
+  rescheduleTimers();
 }
 window.setPanelOpen = setPanelOpen;
 
@@ -501,8 +620,7 @@ if (!localCapability) {
   byId("currency").hidden = byId("refresh").hidden = true;
   const prefsOpen = byId("prefsOpen");
   if (prefsOpen) prefsOpen.hidden = true;
-  byId("error").textContent = t("common.openFromApp");
-  byId("error").hidden = false;
+  refreshState("failed", "common.openFromApp");
 } else {
   setPanelOpen(true);
   getPrefs().then(saved => {

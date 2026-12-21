@@ -17,6 +17,44 @@ export const STRINGS = {
     "header.refresh": "Actualizar",
     "header.refreshData": "Actualizar datos",
     "status.noData": "Sin datos",
+    "ui.retry": "Reintentar",
+    "ui.updated": "Datos actualizados",
+    "ui.saved": "Cambios guardados",
+    "ui.saving": "Guardando…",
+    "ui.saveFailed": "El motor no guardó el cambio. Comprueba la conexión local y vuelve a elegir la opción.",
+    "ui.older": "La lectura tiene más de un minuto. Actualiza para comprobar los límites.",
+    "ui.available": "Disponible",
+    "ui.unavailable": "No disponible",
+    "ui.cached": "Lectura anterior",
+    "ui.hidden": "Tarjeta oculta. Puedes recuperarla en Ocultas.",
+    "ui.shown": "Visibilidad actualizada",
+    "ui.start": "Inicia sesión en Claude Code, Codex o Gemini CLI en este equipo. Después, pulsa Actualizar.",
+    "ui.extra": "Para usar otra cuenta sin cerrar la actual, crea un perfil independiente.",
+    "ui.guide": "Guía rápida",
+    "ui.shortcuts": "Atajos de teclado",
+    "ui.sections": "Cambiar de sección",
+    "ui.search": "Buscar en proyectos",
+    "ui.configure": "Ir a preferencias",
+    "ui.esc": "Cerrar un diálogo o borrar la búsqueda",
+    "ui.confirmRotate": "Los enlaces de todas las fuentes de OBS dejarán de funcionar. Tendrás que copiar los nuevos en OBS.",
+    "ui.confirmDiscard": "Se quitará el perfil pendiente de la lista. Sus archivos seguirán en el equipo.",
+    "ui.confirmPhoto": "Se eliminará la foto guardada en ChosToken de inmediato. El archivo original no cambia.",
+    "ui.confirmReset": "Se volverá a mostrar el nombre predeterminado de la cuenta.",
+    "ui.confirmInstall": "ChosToken se cerrará para instalar la actualización. Guarda los cambios pendientes antes de continuar.",
+    "ui.filters": "Filtros de proyectos",
+    "ui.today": "Con actividad hoy",
+    "ui.searchTip": "Combina palabras del proyecto, modelo o herramienta.",
+    "ui.preferences": "Secciones de preferencias",
+    "ui.general": "General",
+    "ui.alerts": "Avisos",
+    "ui.aliases": "Cuentas",
+    "ui.aliasSearch": "Buscar por cuenta, alias o servicio",
+    "ui.aliasNone": "Ninguna cuenta coincide con la búsqueda.",
+    "ui.profileError": "No se pudo leer el detalle del perfil. Vuelve a intentarlo sin cerrar el panel.",
+    "ui.missing": "No hay registros de uso en este equipo. Usa una herramienta compatible y pulsa Actualizar.",
+    "ui.timeout": "El motor local tardó demasiado en responder. Comprueba que ChosToken siga abierto y vuelve a intentarlo.",
+    "ui.filtered": "Se muestran {shown} de {total} proyectos · Últimos 30 días",
+
     "status.fresh": "Actualizado",
     "status.updating": "Actualizando…",
     "status.old": "Datos anteriores",
@@ -122,6 +160,33 @@ export const STRINGS = {
     "tiles.noQuotaAvailable": "Sin cuota disponible",
     "tiles.paused": "En pausa",
     "tiles.noLimits": "No hay límites disponibles.",
+    "srvErr.claudeFree": "El plan gratuito no incluye cuotas de Claude Code.",
+    "srvErr.tooMany": "Demasiadas consultas, reintento en breve",
+    "srvErr.claudeLogin": "Inicia sesión en Claude Code",
+    "srvErr.claudeExpired": "Sesión caducada: abre Claude Code",
+    "srvErr.claudeExpiredProfile": "Sesión caducada. Abre Claude Code con este perfil.",
+    "srvErr.claudeNotAllowed": "Tu cuenta no permite consultar límites",
+    "srvErr.unexpected": "Respuesta inesperada",
+    "srvErr.offline": "Sin conexión",
+    "srvErr.updating": "Actualizando…",
+    "srvErr.http": "HTTP {code}",
+    "srvErr.codexUse": "Usa Codex con esta cuenta para ver sus límites",
+    "srvErr.geminiLogin": "Abre «gemini» en la terminal e inicia sesión con Google",
+    "srvErr.geminiInstall": "Instala o actualiza Gemini CLI e inicia sesión",
+    "srvErr.geminiNoQuota": "Esta cuenta no informa de cuotas de Gemini CLI",
+    "srvErr.geminiLicense": "Esta cuenta no tiene licencia de Gemini Code Assist",
+    "srvErr.agyInstall": "Instala Antigravity CLI para ver límites",
+    "srvErr.agyBusy": "Antigravity CLI no responde. Reintento en breve",
+    "srvErr.agyUpdate": "Actualiza Antigravity CLI: agy update",
+    "srvErr.agyLogin": "Inicia sesión en Antigravity CLI",
+    "srvErr.agyNoQuota": "Esta cuenta no informa de cuotas de Gemini en Antigravity",
+    "warn.partial": "Lectura incompleta. Se conservan los datos disponibles.",
+    "warn.someFiles": "Algunos archivos no se pudieron leer. Se conserva la última lectura disponible.",
+    "warn.folderUnavailable": "Lectura incompleta. Se conserva lo ya conocido del directorio no disponible.",
+    "warn.agyUndated": "El consumo sin fecha se conserva en el histórico, fuera de Hoy y 30 días.",
+    "warn.agyOtherFamilies": "El uso de Claude y GPT en Antigravity se indica aparte para no sumar duplicados sin verificar.",
+    "srvPlan.free": "gratis",
+    "srvPlan.paid": "de pago",
     "tiles.left": "restante",
     "tiles.allHidden": "Has ocultado todas las tarjetas. Pulsa «Ocultas» arriba para mostrarlas.",
     "tiles.noneFound": "No se han encontrado cuotas en este equipo.",
@@ -139,6 +204,10 @@ export const STRINGS = {
 
     // Gráfico de consumo y actividad de hoy
     "chart.title": "Consumo de tokens",
+    "chart.mode": "Tipo de gráfico",
+    "chart.area": "Áreas apiladas",
+    "chart.bars": "Barras apiladas",
+    "projects.clear": "Limpiar filtros",
     "chart.periodAria": "Periodo del gráfico",
     "chart.days7": "7 días",
     "chart.days30": "30 días",
@@ -528,6 +597,42 @@ export const STRINGS = {
     "pf.planPriceAria": "Precio al mes de {name}",
     "pf.planCurrencyAria": "Moneda de {name}",
     "pf.planPriceError": "Revisa el precio de {name}.",
+    "pf.advisorTitle": "¿Te compensa tu plan?",
+    "pf.advisorNote": "· {period}",
+    "pf.advisorHint": "Se calcula solo con tus datos reales: picos diarios de cuota guardados por ChosToken, episodios de límite y tu valor equivalente en API.",
+    "pf.advisorBadge.downgrade": "Bajar y ahorrar",
+    "pf.advisorBadge.downgrade_api": "Pago por uso",
+    "pf.advisorBadge.unused": "Sin uso",
+    "pf.advisorBadge.upgrade": "Subir compensa",
+    "pf.advisorBadge.fit": "Encaja bien",
+    "pf.advisorBadge.collecting": "Recopilando",
+    "pf.advisorBadge.no_plan": "Sin plan",
+    "pf.advisorSave": "Ahorro ~{amount}/mes",
+    "pf.advisorExtra": "+{amount}/mes",
+    "pf.advisorMonth": "{amount}/mes",
+    "pf.advisorMsg.downgrade": "En {days} no pasaste del {peak} % en {current} (0 límites); con {target} ahorrarías {saving}/mes.",
+    "pf.advisorMsg.downgradeMeasured": "En {measured} días medidos no pasaste del {peak} % en {current} (0 límites); con {target} ahorrarías {saving}/mes.",
+    "pf.advisorMsg.downgradeApi": "Tu uso equivale a {api}/mes en API frente a {plan}/mes de {current} (0 límites); pagar por uso te ahorraría ~{saving}/mes.",
+    "pf.advisorMsg.unused": "No registraste actividad en {days} y pagas {plan}/mes por {current}; pausarlo o bajar te ahorraría {saving}/mes.",
+    "pf.advisorMsg.upgrade": "Chocaste con el límite {limits} veces en {days}; subir a {target} (+{extra}/mes) te compensa.",
+    "pf.advisorMsg.upgradeCovered": "Chocaste con el límite {limits} veces en {days} y tu consumo API ({api}/mes) ya cubre {target} (+{extra}/mes).",
+    "pf.advisorMsg.fitFree": "El plan gratuito cubre tu uso actual en {days} ({limits} límites).",
+    "pf.advisorMsg.fitPeak": "Pico de cuota del {peak} % y {limits} límites en {days}; {current} se ajusta bien a tu ritmo.",
+    "pf.advisorMsg.fitRoi": "Obtienes {multiple} en valor API frente a lo que pagas por {current}, con {limits} límites en {days}.",
+    "pf.advisorMsg.fitBase": "Uso estable en {current} ({limits} límites en {days}).",
+    "pf.advisorMsg.collecting": "Llevas {measured} de {needed} días de historial de cuota en {current}; con unos días más verás si te conviene bajar.",
+    "pf.advisorMsg.noPlan": "Indica qué plan pagas en esta cuenta para calcular si te compensa o puedes ahorrar.",
+    "pf.advisorPeak": "Pico {peak} %",
+    "pf.advisorPeakDays": "({days} d)",
+    "pf.advisorNoPeak": "Sin picos de cuota",
+    "pf.advisorLimitsOne": "1 límite",
+    "pf.advisorLimitsMany": "{count} límites",
+    "pf.advisorApiPace": "{amount}/mes API",
+    "pf.verdictSave": "Ahorra ~{amount}/mes · Ver",
+    "pf.verdictUpgrade": "{count} límites: subir compensa · Ver",
+    "pf.verdictFit": "Tu plan encaja · Ver análisis",
+    "pf.verdictCollecting": "Recopilando cuota · Ver análisis",
+    "pf.daysSpan": "{days} días",
     "pf.saveChanges": "Guardar cambios",
     "pf.noEmailError": "No uses correos: elige un nombre o un alias.",
     "pf.handleInvalid": "El alias admite letras, números, puntos, guiones y guiones bajos.",
@@ -984,6 +1089,183 @@ export const STRINGS = {
     "prefs.aliasesReset": "Nombre restablecido para {name}.",
     "prefs.aliasesSaveError": "No se pudo guardar el nombre.",
     "prefs.saveError": "No se pudo guardar la preferencia.",
+
+    // Plurales (.one con Intl.PluralRules)
+    "ui.filtered.one": "Se muestra {shown} de {total} proyecto · Últimos 30 días",
+    "projects.count.one": "{shown} de {total} proyecto con más uso",
+    "pf.kpiSessionAvg.one": "{msgs} mensaje de media · {kind}",
+    "pf.recSessionLine1.one": "{tokens} tokens · {msgs} mensaje",
+    "pf.recDayLine3.one": "{msgs} mensaje · {cost}",
+    "pf.clockWedgeTitle.one": "{h}:00–{hNext}:00 · {tokens} tokens · {msgs} mensaje",
+    "pf.excludingAccounts.one": "{count} cuenta",
+    "pf.showAllProjects.one": "Ver {count} proyecto",
+    "pf.cardProjectsCount.one": "{n} proyecto",
+    "pf.workHoursSessions.one": "en {n} sesión",
+    "pf.advisorMsg.upgrade.one": "Chocaste con el límite {limits} vez en {days}; subir a {target} (+{extra}/mes) te compensa.",
+    "pf.advisorMsg.upgradeCovered.one": "Chocaste con el límite {limits} vez en {days} y tu consumo API ({api}/mes) ya cubre {target} (+{extra}/mes).",
+    "pf.advisorMsg.downgradeMeasured.one": "En {measured} día medido no pasaste del {peak} % en {current} (0 límites); con {target} ahorrarías {saving}/mes.",
+    "pf.daysSpan.one": "{days} día",
+    "pf.cardStreakRecord.one": "Récord: {record} día",
+    "pf.cardConsistencySub.one": "{active} de {span} día",
+    "pf.recUnusedMany.one": "{n} día sin uso",
+    "pf.recStreakManyToGo.one": "Te falta {n} día para batir tu récord",
+    "hidden.btn.one": "{count} oculta",
+
+    // Cabecera, modo pantalla compartida y tarjetas avanzadas
+    "header.shareMode": "Modo pantalla compartida",
+    "header.shareModeOn": "Pantalla compartida activada: nombres e importes ocultos",
+    "header.shareModeOff": "Pantalla compartida desactivada",
+    "status.updatedAt": "Actualizado · {time}",
+    "tiles.viewDetailed": "Detallada",
+    "tiles.viewCompact": "Compacta",
+    "tiles.viewAria": "Densidad de tarjetas",
+    "tiles.pin": "Fijar primero",
+    "tiles.unpin": "Quitar fijación",
+    "tiles.moveLeft": "Mover antes",
+    "tiles.moveRight": "Mover después",
+    "tiles.pinnedBadge": "Fijada",
+    "tiles.recentLog": "Último registro",
+    "tiles.justNow": "hace un momento",
+    "tiles.orderSaved": "Orden de tarjetas guardado",
+    "tiles.pinSaved": "Fijación actualizada",
+    "chart.streakStart": "Empieza tu racha hoy",
+    "chart.customRange": "Fechas",
+    "chart.from": "Desde",
+    "chart.to": "Hasta",
+    "chart.applyRange": "Aplicar",
+    "chart.compare": "Comparar",
+    "chart.compareOff": "Sin comparar",
+    "chart.compareA": "Periodo A",
+    "chart.compareB": "Periodo B",
+    "chart.compareDelta": "Periodo A ({a}) vs B ({b}): {arrow} {pct}",
+    "chart.customLabel": "{from} – {to}",
+    "impact.elecShort": "Electricidad",
+    "impact.waterTotalShort": "Agua total",
+    "impact.waterDirectShort": "Solo refrigeración",
+
+    // Proyectos: periodos, Gemini CLI, ver todos y detalle (drill-down)
+    "projects.period7": "7 d",
+    "projects.period30": "30 d",
+    "projects.period90": "90 d",
+    "projects.periodAll": "Todo",
+    "projects.periodAria": "Periodo de proyectos",
+    "projects.showAll": "Ver todos ({count})",
+    "projects.showAll.one": "Ver {count} proyecto",
+    "projects.showLess": "Mostrar solo 12",
+    "projects.geminiCli": "Gemini CLI",
+    "projects.sortTokensPeriod": "Más tokens en el periodo",
+    "projects.countPeriod": "Se muestran {shown} de {total} proyectos · {period}",
+    "projects.countPeriod.one": "Se muestra {shown} de {total} proyecto · {period}",
+    "projects.detailTitle": "Detalle de {name}",
+    "projects.detailHint": "Pulsa un proyecto para ver su consumo diario, caché, modelos y sesiones.",
+    "projects.detailDaily": "Consumo diario",
+    "projects.detailCacheRate": "Tasa de caché",
+    "projects.detailCacheSub": "{read} leídos de {total} entrada total",
+    "projects.detailModels": "Reparto de modelos",
+    "projects.detailTools": "Herramientas y MCP",
+    "projects.detailMcp": "Servidores MCP activos en el periodo",
+    "projects.detailNoMcp": "Sin llamadas MCP registradas en este periodo.",
+    "projects.detailSessions": "Sesiones más largas",
+    "projects.detailNoSessions": "Sin sesiones con marca horaria para este proyecto.",
+    "projects.detailOpenAria": "Abrir detalle de {name}",
+
+    // Perfil: fechas exactas, comparación, cuota desperdiciada y calendario de límites
+    "pf.periodCustom": "Fechas exactas…",
+    "pf.customFrom": "Desde",
+    "pf.customTo": "Hasta",
+    "pf.customApply": "Aplicar",
+    "pf.compareToggle": "Comparar meses",
+    "pf.compareMonthA": "Mes A",
+    "pf.compareMonthB": "Mes B",
+    "pf.compareSummary": "{a}: {tokA} ({costA}) · {b}: {tokB} ({costB}) · {delta}",
+    "pf.wasteTitle": "Límites alcanzados y ventanas perdidas",
+    "pf.wasteSub": "Cuota no aprovechada al reiniciarse y días en los que tocaste el 100 %",
+    "pf.wasteEmpty": "Todavía no hay suficientes reinicios registrados. ChosToken anota automáticamente cuánto sobra cada vez que se reinicia una ventana.",
+    "pf.wasteAvgUnused": "{pct} % sobrante de media al reiniciarse",
+    "pf.wasteResetsCount": "{count} reinicios registrados",
+    "pf.wasteResetsCount.one": "{count} reinicio registrado",
+    "pf.wasteLimitHits": "{count} días al 100 %",
+    "pf.wasteLimitHits.one": "{count} día al 100 %",
+    "pf.wasteCalendarTitle": "Calendario de límites al 100 %",
+    "pf.wasteCalendarEmpty": "Sin episodios al 100 % en este periodo.",
+    "pf.wasteDayHit": "{day}: {count} episodios de límite",
+    "pf.wasteDayHit.one": "{day}: {count} episodio de límite",
+    "pf.wasteAdvisorNote": "Media de {pct} % de cuota sin usar al reiniciarse ({count} ventanas).",
+    "pf.wasteAdvisorNote.one": "Media de {pct} % de cuota sin usar al reiniciarse ({count} ventana).",
+
+    // Preferencias ampliadas: moneda, formatos, refresco, silencio, barra, autostart, export, backup, Stream Deck
+    "ui.data": "Datos",
+    "ui.integrations": "Directo",
+    "prefs.currencyTitle": "Moneda",
+    "prefs.currencyHint": "Usa el tipo de cambio diario de open.er-api.com.",
+    "prefs.currencyAria": "Seleccionar moneda",
+    "prefs.formatsTitle": "Fecha y hora",
+    "prefs.timeFormat": "Formato de hora",
+    "prefs.timeAuto": "Según idioma",
+    "prefs.time24": "24 h",
+    "prefs.time12": "12 h (AM/PM)",
+    "prefs.weekStart": "Inicio de la semana",
+    "prefs.weekAuto": "Según idioma",
+    "prefs.weekMon": "Lunes",
+    "prefs.weekSun": "Domingo",
+    "prefs.dateFormat": "Formato de fecha",
+    "prefs.dateAuto": "Automático",
+    "prefs.dateDmy": "15 dic 2026",
+    "prefs.dateMdy": "Dec 15, 2026",
+    "prefs.dateIso": "2026-12-15",
+    "prefs.refreshTitle": "Actualización y energía",
+    "prefs.refreshInterval": "Intervalo de actualización",
+    "prefs.refreshIntervalHint": "Con qué frecuencia consulta el panel al motor local.",
+    "prefs.refresh30": "30 segundos",
+    "prefs.refresh60": "1 minuto",
+    "prefs.refresh120": "2 minutos",
+    "prefs.refresh300": "5 minutos",
+    "prefs.refreshManual": "Solo manual",
+    "prefs.batterySaver": "Modo ahorro de batería",
+    "prefs.batterySaverHint": "Reduce refrescos en segundo plano, pausas del reloj y animaciones.",
+    "prefs.barDisplayTitle": "Barra de menús e inicio",
+    "prefs.barDisplay": "Texto junto al icono",
+    "prefs.barDisplayHint": "Qué muestra el icono en la barra de macOS o la bandeja de Windows.",
+    "prefs.barMin": "Cuota mínima global",
+    "prefs.barTokens": "Tokens de hoy",
+    "prefs.barCost": "Valor API de hoy",
+    "prefs.barAccount": "Cuenta fija: {name}",
+    "prefs.autostart": "Abrir al iniciar sesión",
+    "prefs.autostartHint": "Arranca ChosToken automáticamente al encender el equipo.",
+    "prefs.autostartSaved": "Inicio automático actualizado.",
+    "prefs.autostartError": "No se pudo cambiar el inicio automático.",
+    "prefs.quietHours": "Horas de silencio (No molestar)",
+    "prefs.quietHoursHint": "Silencia avisos proactivos durante la franja nocturna elegida.",
+    "prefs.quietFrom": "Desde",
+    "prefs.quietTo": "Hasta",
+    "prefs.exportTitle": "Exportación de datos",
+    "prefs.exportHint": "Descarga tus datos crudos en CSV (hojas de cálculo / clientes) o JSON sin credenciales ni correos. Se exporta el periodo elegido en el gráfico de Resumen.",
+    "prefs.exportDailyCsv": "Consumo diario (CSV)",
+    "prefs.exportProjectsCsv": "Proyectos (CSV)",
+    "prefs.exportModelsCsv": "Modelos (CSV)",
+    "prefs.exportAllJson": "Todo (JSON)",
+    "prefs.exportDone": "Archivo exportado.",
+    "prefs.exportError": "No se pudo exportar el archivo.",
+    "prefs.backupTitle": "Copia de seguridad",
+    "prefs.backupHint": "Guarda o restaura preferencias, alias, perfil, orden de tarjetas e historial de cuotas (sin credenciales ni correos).",
+    "prefs.backupExport": "Exportar copia",
+    "prefs.backupImport": "Importar copia",
+    "prefs.backupExported": "Copia de seguridad descargada.",
+    "prefs.backupImported": "Copia importada ({prefs} preferencias, {aliases} alias).",
+    "prefs.backupImportError": "El archivo no es una copia válida de ChosToken.",
+    "prefs.backupConfirm": "Se aplicarán las preferencias, alias y datos de perfil de esta copia de seguridad.",
+    "prefs.streamdeckTitle": "Stream Deck",
+    "prefs.streamdeckHint": "Reutiliza la clave segura de solo lectura de OBS para mostrar el % libre en una tecla de Stream Deck.",
+    "prefs.streamdeckTool": "Herramienta",
+    "prefs.streamdeckAll": "Mínimo global",
+    "prefs.streamdeckWindow": "Ventana",
+    "prefs.streamdeckShort": "5 horas",
+    "prefs.streamdeckWeekly": "Semanal",
+    "prefs.streamdeckCopyJson": "Copiar URL JSON",
+    "prefs.streamdeckCopySvg": "Copiar URL icono SVG",
+    "prefs.streamdeckOpenSvg": "Ver tecla",
+    "prefs.streamdeckCopied": "Enlace de Stream Deck copiado (solo local y de solo lectura).",
+    "prefs.streamdeckNote": "Compatible con plugins API/URL Image de Stream Deck y Bitfocus Companion. Rotar el enlace OBS también revoca este enlace.",
   },
   en: {
     // Accessibility & header
@@ -1000,6 +1282,44 @@ export const STRINGS = {
     "header.refresh": "Refresh",
     "header.refreshData": "Refresh data",
     "status.noData": "No data",
+    "ui.retry": "Retry",
+    "ui.updated": "Data refreshed",
+    "ui.saved": "Changes saved",
+    "ui.saving": "Saving…",
+    "ui.saveFailed": "The engine did not save this change. Check the local connection and choose the option again.",
+    "ui.older": "This reading is over a minute old. Refresh to check your limits.",
+    "ui.available": "Available",
+    "ui.unavailable": "Unavailable",
+    "ui.cached": "Previous reading",
+    "ui.hidden": "Card hidden. Restore it from Hidden cards.",
+    "ui.shown": "Visibility updated",
+    "ui.start": "Sign in to Claude Code, Codex or Gemini CLI on this computer. Then press Refresh.",
+    "ui.extra": "To use another account without signing out, create a separate profile.",
+    "ui.guide": "Quick guide",
+    "ui.shortcuts": "Keyboard shortcuts",
+    "ui.sections": "Switch section",
+    "ui.search": "Search projects",
+    "ui.configure": "Open preferences",
+    "ui.esc": "Close a dialog or clear search",
+    "ui.confirmRotate": "All OBS source links will stop working. You will need to copy the new ones into OBS.",
+    "ui.confirmDiscard": "The pending profile will be removed from the list. Its files will stay on this computer.",
+    "ui.confirmPhoto": "The saved photo will be removed from ChosToken immediately. The original file stays unchanged.",
+    "ui.confirmReset": "The default account name will be shown again.",
+    "ui.confirmInstall": "ChosToken will close to install the update. Save pending changes before continuing.",
+    "ui.filters": "Project filters",
+    "ui.today": "Active today",
+    "ui.searchTip": "Combine words from a project, model or tool.",
+    "ui.preferences": "Preference sections",
+    "ui.general": "General",
+    "ui.alerts": "Alerts",
+    "ui.aliases": "Accounts",
+    "ui.aliasSearch": "Search by account, alias or service",
+    "ui.aliasNone": "No accounts match your search.",
+    "ui.profileError": "Could not load profile details. Retry without closing the dashboard.",
+    "ui.missing": "No usage records on this computer. Use a supported tool, then press Refresh.",
+    "ui.timeout": "The local engine took too long to respond. Make sure ChosToken is still running and try again.",
+    "ui.filtered": "Showing {shown} of {total} projects · Last 30 days",
+
     "status.fresh": "Updated",
     "status.updating": "Updating…",
     "status.old": "Older data",
@@ -1105,6 +1425,33 @@ export const STRINGS = {
     "tiles.noQuotaAvailable": "No quota available",
     "tiles.paused": "Paused",
     "tiles.noLimits": "No limits available.",
+    "srvErr.claudeFree": "The free plan doesn't include Claude Code quotas.",
+    "srvErr.tooMany": "Too many requests, retrying shortly",
+    "srvErr.claudeLogin": "Sign in to Claude Code",
+    "srvErr.claudeExpired": "Session expired: open Claude Code",
+    "srvErr.claudeExpiredProfile": "Session expired. Open Claude Code with this profile.",
+    "srvErr.claudeNotAllowed": "Your account can't check its limits",
+    "srvErr.unexpected": "Unexpected response",
+    "srvErr.offline": "Offline",
+    "srvErr.updating": "Updating…",
+    "srvErr.http": "HTTP {code}",
+    "srvErr.codexUse": "Use Codex with this account to see its limits",
+    "srvErr.geminiLogin": "Run “gemini” in the terminal and sign in with Google",
+    "srvErr.geminiInstall": "Install or update Gemini CLI and sign in",
+    "srvErr.geminiNoQuota": "This account doesn't report Gemini CLI quotas",
+    "srvErr.geminiLicense": "This account has no Gemini Code Assist license",
+    "srvErr.agyInstall": "Install Antigravity CLI to see limits",
+    "srvErr.agyBusy": "Antigravity CLI isn't responding. Retrying shortly",
+    "srvErr.agyUpdate": "Update Antigravity CLI: agy update",
+    "srvErr.agyLogin": "Sign in to Antigravity CLI",
+    "srvErr.agyNoQuota": "This account doesn't report Gemini quotas in Antigravity",
+    "warn.partial": "Incomplete read. The available data is kept.",
+    "warn.someFiles": "Some files couldn't be read. The last available reading is kept.",
+    "warn.folderUnavailable": "Incomplete read. What was already known from the unavailable folder is kept.",
+    "warn.agyUndated": "Undated usage is kept in the history, outside Today and 30 days.",
+    "warn.agyOtherFamilies": "Claude and GPT usage in Antigravity is shown separately so unverified duplicates aren't added.",
+    "srvPlan.free": "free",
+    "srvPlan.paid": "paid",
     "tiles.left": "left",
     "tiles.allHidden": "You hid all cards. Click “Hidden” above to show them again.",
     "tiles.noneFound": "No quotas were found on this computer.",
@@ -1122,6 +1469,10 @@ export const STRINGS = {
 
     // Token usage chart & today
     "chart.title": "Token usage",
+    "chart.mode": "Chart type",
+    "chart.area": "Stacked areas",
+    "chart.bars": "Stacked bars",
+    "projects.clear": "Clear filters",
     "chart.periodAria": "Chart period",
     "chart.days7": "7 days",
     "chart.days30": "30 days",
@@ -1511,6 +1862,42 @@ export const STRINGS = {
     "pf.planPriceAria": "Monthly price for {name}",
     "pf.planCurrencyAria": "Currency for {name}",
     "pf.planPriceError": "Check the price for {name}.",
+    "pf.advisorTitle": "Is your plan worth it?",
+    "pf.advisorNote": "· {period}",
+    "pf.advisorHint": "Calculated strictly from your real data: daily quota peaks saved by ChosToken, limit hits and your API-equivalent value.",
+    "pf.advisorBadge.downgrade": "Downgrade & save",
+    "pf.advisorBadge.downgrade_api": "Pay-as-you-go",
+    "pf.advisorBadge.unused": "Unused",
+    "pf.advisorBadge.upgrade": "Upgrade worth it",
+    "pf.advisorBadge.fit": "Good fit",
+    "pf.advisorBadge.collecting": "Collecting",
+    "pf.advisorBadge.no_plan": "No plan",
+    "pf.advisorSave": "Save ~{amount}/mo",
+    "pf.advisorExtra": "+{amount}/mo",
+    "pf.advisorMonth": "{amount}/mo",
+    "pf.advisorMsg.downgrade": "Over {days} you never passed {peak}% on {current} (0 limits); with {target} you'd save {saving}/mo.",
+    "pf.advisorMsg.downgradeMeasured": "Across {measured} measured days you never passed {peak}% on {current} (0 limits); with {target} you'd save {saving}/mo.",
+    "pf.advisorMsg.downgradeApi": "Your usage equals {api}/mo at API rates vs. {plan}/mo on {current} (0 limits); pay-as-you-go would save ~{saving}/mo.",
+    "pf.advisorMsg.unused": "No activity recorded in {days} while paying {plan}/mo for {current}; pausing or downgrading would save {saving}/mo.",
+    "pf.advisorMsg.upgrade": "You hit the limit {limits} times in {days}; upgrading to {target} (+{extra}/mo) pays off.",
+    "pf.advisorMsg.upgradeCovered": "You hit the limit {limits} times in {days} and your API-equivalent usage ({api}/mo) already covers {target} (+{extra}/mo).",
+    "pf.advisorMsg.fitFree": "The free plan covers your current usage in {days} ({limits} limits).",
+    "pf.advisorMsg.fitPeak": "Quota peak of {peak}% and {limits} limits in {days}; {current} fits your pace well.",
+    "pf.advisorMsg.fitRoi": "You get {multiple} in API value vs. what you pay for {current}, with {limits} limits in {days}.",
+    "pf.advisorMsg.fitBase": "Steady usage on {current} ({limits} limits in {days}).",
+    "pf.advisorMsg.collecting": "You have {measured} of {needed} days of quota history on {current}; after a few more days you'll see if downgrading makes sense.",
+    "pf.advisorMsg.noPlan": "Set which plan you pay for this account to see if it pays off or if you can save.",
+    "pf.advisorPeak": "Peak {peak}%",
+    "pf.advisorPeakDays": "({days}d)",
+    "pf.advisorNoPeak": "No quota peaks yet",
+    "pf.advisorLimitsOne": "1 limit",
+    "pf.advisorLimitsMany": "{count} limits",
+    "pf.advisorApiPace": "{amount}/mo API",
+    "pf.verdictSave": "Save ~{amount}/mo · View",
+    "pf.verdictUpgrade": "{count} limits: upgrade pays off · View",
+    "pf.verdictFit": "Your plan fits · View analysis",
+    "pf.verdictCollecting": "Collecting quota · View analysis",
+    "pf.daysSpan": "{days} days",
     "pf.saveChanges": "Save changes",
     "pf.noEmailError": "Don't use emails: choose a name or alias.",
     "pf.handleInvalid": "Alias allows letters, numbers, dots, hyphens and underscores.",
@@ -1603,53 +1990,53 @@ export const STRINGS = {
     "pf.dist.9": "a trip around the world",
     "pf.dist.10": "the distance to the Moon",
 
-    // Breakdown fun lines
-    "pf.fun.nc.hide1": "Hide the {read} cache-read tokens and you're left with {shown} fresh ones. It's like weighing yourself without your clothes or phone: comforting, but you're not fooling anyone.",
-    "pf.fun.nc.hide2": "You've swept {read} cache-read tokens under the rug to get down to {shown}. Everything looks squeaky clean when you hide the trash.",
-    "pf.fun.nc.hide3": "Without cache reads you go from {total} to {shown}. That's some campaign-trail accounting.",
+    // Breakdown fun lines (South Park-style roast humor)
+    "pf.fun.nc.hide1": "Hide {read} cache-read tokens and you're left with {shown} “fresh” ones. That's like weighing yourself naked after a haircut—feels great, fools nobody, mkay?",
+    "pf.fun.nc.hide2": "You swept {read} cache-read tokens under the rug to flex {shown}. Respect my authoritah—hiding the trash doesn't mean the garage is clean.",
+    "pf.fun.nc.hide3": "Stripping cache reads drops you from {total} to {shown}: creative accounting shady enough to run an Aspen timeshare.",
     "pf.fun.nc.hide4": "Without cache reads, that's {shown} fresh tokens: {inpPct} input, {outPct} output{wrTail}.",
     "pf.fun.nc.wrTail": " and {wrPct} cache writes",
     "pf.fun.nc.hide5": "With cache reads hidden ({shown}), input leads at {inpPct} of the bar.",
-    "pf.fun.nc.noRead1": "There are no cache reads to hide: all {shown} tokens here are raw, no anesthetic.",
-    "pf.fun.nc.noRead2": "Take out cache reads and nothing changes ({shown}). You don't even recycle the air you breathe.",
-    "pf.fun.nc.wrHigh1": "Cache writes make up {wrPct} of the bar without cache reads ({write}). You're hoarding context like someone whose garage has its own ZIP code.",
-    "pf.fun.nc.wrHigh2": "At {write} cache-write tokens ({wrPct} of this bar), you're keeping more stuff “just in case” than in your Downloads folder.",
+    "pf.fun.nc.noRead1": "No cache reads to hide here: all {shown} tokens are raw, unbuffered, and going straight in with zero anesthesia.",
+    "pf.fun.nc.noRead2": "Take out cache reads and nothing changes ({shown}). You don't recycle context or oxygen.",
+    "pf.fun.nc.wrHigh1": "Cache writes make up {wrPct} of this bar ({write}): hoarding context like a guy with 400 boxes of expired Cheesy Poofs in the basement.",
+    "pf.fun.nc.wrHigh2": "At {write} cache-write tokens ({wrPct} of this bar), you're keeping more “just in case” junk than sits in your Downloads folder.",
     "pf.fun.nc.wrMid": "Cache writes account for {wrPct} of the bar without cache reads ({write} tokens).",
-    "pf.fun.nc.inHuge1": "Without cache reads, your input ({inp}) is {ratio} times your output ({out}). You throw the entire encyclopedia at it just to get a “yeah, bro.”",
-    "pf.fun.nc.inHuge2": "In this view: {inpPct} input against a measly {outPct} output. You talk its ear off like a brother-in-law at Christmas dinner.",
-    "pf.fun.nc.inHuge3": "A {ratio}:1 ratio without cache reads. You dump context by the bucket and the poor AI just nods and sends an invoice.",
-    "pf.fun.nc.inHigh1": "Without cache reads, input ({inp}, {inpPct}) dwarfs output ({out}, {outPct}). You unload a wall of text and let it summarize because reading gives you hives.",
-    "pf.fun.nc.inHigh2": "You've got {ratio}× as much input as output here. You're paying someone to sit through your monologues without muting the chat.",
+    "pf.fun.nc.inHuge1": "Without cache reads, your input ({inp}) crushes output ({out}) by {ratio}×: you dump an entire encyclopedia just to get a “k, bro.”",
+    "pf.fun.nc.inHuge2": "{inpPct} input vs. a pathetic {outPct} output. You ramble harder than an uncle four beers deep at Thanksgiving.",
+    "pf.fun.nc.inHuge3": "A {ratio}:1 ratio with no cache: you barf context by the bucket and the poor model just nods and bills you.",
+    "pf.fun.nc.inHigh1": "Without cache reads, input ({inp}, {inpPct}) steamrolls output ({out}, {outPct}): you drop a brick of text and let the bot summarize because reading hurts.",
+    "pf.fun.nc.inHigh2": "You've got {ratio}× as much input as output here: paying monthly just to have someone sit through your monologues without muting you.",
     "pf.fun.nc.inHigh3": "For every output token ({out}) in this bar, you supplied {ratio} input tokens ({inp}).",
-    "pf.fun.nc.outHigh1": "Without cache reads, output ({out}, {outPct}) blows past your input ({inp}). You type two lousy words and it does your whole degree for you.",
-    "pf.fun.nc.outHigh2": "A 1:{ratio} ratio without cache reads. You type “fix it,” it hands you a thesis, and you tell the office how hard you're working.",
-    "pf.fun.nc.outHigh3": "The AI spits out {ratio}× what you type ({out} vs. {inp}). No paycheck, no union.",
+    "pf.fun.nc.outHigh1": "Without cache reads, output ({out}, {outPct}) obliterates your input ({inp}). You type two half-assed words and it does your entire job. Screw you guys, I'm going home.",
+    "pf.fun.nc.outHigh2": "A 1:{ratio} ratio without cache reads: you type “fix it,” it hands you a PhD thesis, and you tell standup you've been grinding all day.",
+    "pf.fun.nc.outHigh3": "The AI cranks out {ratio}× what you type ({out} vs. {inp}): pure unpaid sweatshop labor with no union and no dental.",
     "pf.fun.nc.outMid1": "Without cache reads, the AI does {ratio}× the work you do ({out} output for {inp} input).",
     "pf.fun.nc.outMid2": "Output ({out}) is {ratio}× input ({inp}) in this bar.",
-    "pf.fun.nc.even1": "Without cache reads, input ({inpPct}) and output ({outPct}) are almost even. You have better conversations with a server than with half your family.",
+    "pf.fun.nc.even1": "Without cache reads, input ({inpPct}) and output ({outPct}) are neck and neck. You have better conversations with a server rack than with half your family.",
     "pf.fun.nc.even2": "With cache reads hidden, input ({inp}) and output ({out}) are fairly balanced.",
-    "pf.fun.nc.wrTragedy": "The tragedy is right there: {write} cache-write tokens and barely any reads. You're renting a storage unit for empty boxes.",
-    "pf.fun.nc.rawHigh": "Even with cache reads hidden, {rawPct} ({raw}) still has no breakdown. More opaque than a contractor's quote.",
-    "pf.fun.nc.vol1a": "Only {v} tokens without cache reads. That won't even wake the server from sleep mode. Your microwave worked harder today.",
-    "pf.fun.nc.vol1b": "{v} fresh tokens. You're tiptoeing around like every word costs a kidney.",
-    "pf.fun.nc.vol1c": "At {v} tokens without cache reads, you're still using your own brain. Enjoy it while it lasts.",
+    "pf.fun.nc.wrTragedy": "Look at that tragedy: {write} cache-write tokens and barely any reads. You're renting a storage unit for empty cardboard boxes.",
+    "pf.fun.nc.rawHigh": "Even with cache reads hidden, {rawPct} ({raw}) still has no breakdown. Shadier than a contractor's “estimate.”",
+    "pf.fun.nc.vol1a": "Only {v} tokens without cache reads. That won't even wake the GPU from its nap. Your microwave worked harder today.",
+    "pf.fun.nc.vol1b": "{v} fresh tokens. Tiptoeing around like every single word costs a kidney.",
+    "pf.fun.nc.vol1c": "At {v} tokens without cache reads, you're still using your own human brain. Enjoy it while it lasts.",
     "pf.fun.nc.vol1d": "Light usage without cache reads: {v} tokens in this period.",
-    "pf.fun.nc.vol2a": "{v} tokens without cache reads. You're in the “I've got it under control, I only use it for little things” phase. What a lie.",
-    "pf.fun.nc.vol2b": "You've used {v} fresh tokens. Just enough to look busy when someone walks behind you.",
-    "pf.fun.nc.vol2c": "{v} fresh tokens. Not low, not outrageous, just the point where you forget how to write an email by yourself.",
-    "pf.fun.nc.vol3a": "{v} tokens without cache reads. Your Enter finger has a permanent dent and you can't think without a prompt.",
-    "pf.fun.nc.vol3b": "Even without cache reads, you're at {v} tokens. If the service goes down, you'll be staring at the wall like a houseplant.",
-    "pf.fun.nc.vol3c": "{v} fresh tokens this period. If AI disappears tomorrow, it's back to rubbing sticks together for fire.",
-    "pf.fun.nc.vol4a": "{v} tokens without cache reads. That's not help anymore; that's an intern locked in a basement coding 24/7.",
-    "pf.fun.nc.vol4b": "You've gone through {v} fresh tokens. Your brain is down to copy, paste, and saying “that's not what I meant.”",
-    "pf.fun.nc.vol4c": "{v} fresh tokens, no cache tricks. Your chats have more plot than your real life.",
-    "pf.fun.nc.vol5a": "{v} actual tokens without cache reads. Even with cache hidden, you're melting silicon like someone paid you to thaw the poles.",
-    "pf.fun.nc.vol5b": "You can't hide it by taking out the cache: {v} fresh tokens. The data center has a fire extinguisher with your name on it.",
-    "pf.fun.nc.vol5c": "{v} tokens without cache reads. The AI knows your baggage, your code, and your excuses better than your partner and therapist combined.",
-    "pf.fun.nc.vol5d": "You've got {v} fresh tokens in that bar. That's not productivity anymore; that's a serious dependency.",
-    "pf.fun.nc.vol6a": "{v} tokens WITHOUT cache reads. What the hell are you building, an app or a replacement for humanity?",
-    "pf.fun.nc.vol6b": "Even taking out cache reads won't get you below {v} tokens. You're officially the reason they raise our rates every year.",
-    "pf.fun.nc.vol6c": "{v} fresh tokens. If GPUs unionized, they'd be burning your picture outside.",
+    "pf.fun.nc.vol2a": "{v} tokens without cache reads. Still in the “I can quit anytime, I only use it for little stuff” denial stage. Sure, buddy.",
+    "pf.fun.nc.vol2b": "You've used {v} fresh tokens. Just enough to look busy when someone walks behind your monitor.",
+    "pf.fun.nc.vol2c": "{v} fresh tokens. Right in the sweet spot where you forget how to write a normal email by yourself.",
+    "pf.fun.nc.vol3a": "{v} tokens without cache reads. Your Enter key has a crater in it and you literally can't think without a prompt box.",
+    "pf.fun.nc.vol3b": "Even without cache reads, you're at {v} tokens. If the cloud goes down, you'll be staring at the drywall like a houseplant.",
+    "pf.fun.nc.vol3c": "{v} fresh tokens this period. If AI disappears tomorrow, it's back to rubbing two sticks together for fire.",
+    "pf.fun.nc.vol4a": "{v} tokens without cache reads. That's not help anymore—that's an intern locked in a basement coding 24/7.",
+    "pf.fun.nc.vol4b": "You've blasted through {v} fresh tokens. Your brain is now strictly copy, paste, and yelling “no, that's not what I meant!”",
+    "pf.fun.nc.vol4c": "{v} fresh tokens, zero cache tricks. Your chats have more unhinged plot than a quiet mountain town in Colorado.",
+    "pf.fun.nc.vol5a": "{v} actual tokens without cache reads. Even hiding cache, you're melting silicon like someone paid you to thaw the ice caps by Friday.",
+    "pf.fun.nc.vol5b": "Hiding cache can't save you: {v} fresh tokens. Oh my God, you killed the cooling loop! You bastard!",
+    "pf.fun.nc.vol5c": "{v} tokens without cache reads. The AI knows your baggage, your bugs, and your excuses better than your therapist.",
+    "pf.fun.nc.vol5d": "You've got {v} fresh tokens in that bar. That's not productivity anymore, mkay—that's a full-blown dependency.",
+    "pf.fun.nc.vol6a": "{v} tokens WITHOUT cache reads. What the hell are you building—an app, or Skynet's angry cousin?",
+    "pf.fun.nc.vol6b": "Even deleting cache reads won't get you below {v} tokens. You're single-handedly why everyone's subscription jumps next year.",
+    "pf.fun.nc.vol6c": "{v} fresh tokens. If GPUs ever unionize, your mugshot is going straight onto the picket signs.",
     "pf.fun.nc.book1": "Without cache reads, your input and output ({io}) come out to ~{x}× {name}. And I bet you haven't even read the table of contents.",
     "pf.fun.nc.book2": "Input and output alone ({io}) come out to ~{x}× {name}. Then you say you don't have time to read.",
     "pf.fun.nc.book3": "Without cache reads, your {io} text tokens are roughly equivalent to ~{x}× {name}.",
@@ -1967,6 +2354,183 @@ export const STRINGS = {
     "prefs.aliasesReset": "Reset name for {name}.",
     "prefs.aliasesSaveError": "Couldn't save the name.",
     "prefs.saveError": "Couldn't save the preference.",
+
+    // Plurals (.one via Intl.PluralRules)
+    "ui.filtered.one": "Showing {shown} of {total} project · Last 30 days",
+    "projects.count.one": "{shown} of {total} top project",
+    "pf.kpiSessionAvg.one": "{msgs} message avg · {kind}",
+    "pf.recSessionLine1.one": "{tokens} tokens · {msgs} message",
+    "pf.recDayLine3.one": "{msgs} message · {cost}",
+    "pf.clockWedgeTitle.one": "{h}:00–{hNext}:00 · {tokens} tokens · {msgs} message",
+    "pf.excludingAccounts.one": "{count} account",
+    "pf.showAllProjects.one": "View {count} project",
+    "pf.cardProjectsCount.one": "{n} project",
+    "pf.workHoursSessions.one": "across {n} session",
+    "pf.advisorMsg.upgrade.one": "You hit the limit {limits} time in {days}; upgrading to {target} (+{extra}/mo) pays off.",
+    "pf.advisorMsg.upgradeCovered.one": "You hit the limit {limits} time in {days} and your API value ({api}/mo) already covers {target} (+{extra}/mo).",
+    "pf.advisorMsg.downgradeMeasured.one": "Across {measured} measured day you stayed under {peak}% on {current} (0 limits); {target} would save {saving}/mo.",
+    "pf.daysSpan.one": "{days} day",
+    "pf.cardStreakRecord.one": "Best: {record} day",
+    "pf.cardConsistencySub.one": "{active} of {span} day",
+    "pf.recUnusedMany.one": "{n} unused day",
+    "pf.recStreakManyToGo.one": "{n} day away from beating your record",
+    "hidden.btn.one": "{count} hidden",
+
+    // Header, screen-share mode & enhanced tiles
+    "header.shareMode": "Screen-share privacy mode",
+    "header.shareModeOn": "Screen-share mode enabled: names and amounts masked",
+    "header.shareModeOff": "Screen-share mode disabled",
+    "status.updatedAt": "Updated · {time}",
+    "tiles.viewDetailed": "Detailed",
+    "tiles.viewCompact": "Compact",
+    "tiles.viewAria": "Card density",
+    "tiles.pin": "Pin first",
+    "tiles.unpin": "Unpin",
+    "tiles.moveLeft": "Move earlier",
+    "tiles.moveRight": "Move later",
+    "tiles.pinnedBadge": "Pinned",
+    "tiles.recentLog": "Latest session log",
+    "tiles.justNow": "just now",
+    "tiles.orderSaved": "Card order saved",
+    "tiles.pinSaved": "Pin updated",
+    "chart.streakStart": "Start your streak today",
+    "chart.customRange": "Dates",
+    "chart.from": "From",
+    "chart.to": "To",
+    "chart.applyRange": "Apply",
+    "chart.compare": "Compare",
+    "chart.compareOff": "No comparison",
+    "chart.compareA": "Range A",
+    "chart.compareB": "Range B",
+    "chart.compareDelta": "Range A ({a}) vs B ({b}): {arrow} {pct}",
+    "chart.customLabel": "{from} – {to}",
+    "impact.elecShort": "Electricity",
+    "impact.waterTotalShort": "Total water",
+    "impact.waterDirectShort": "Cooling only",
+
+    // Projects: periods, Gemini CLI, show all & drill-down
+    "projects.period7": "7d",
+    "projects.period30": "30d",
+    "projects.period90": "90d",
+    "projects.periodAll": "All",
+    "projects.periodAria": "Projects period",
+    "projects.showAll": "View all ({count})",
+    "projects.showAll.one": "View {count} project",
+    "projects.showLess": "Show top 12",
+    "projects.geminiCli": "Gemini CLI",
+    "projects.sortTokensPeriod": "Most tokens in period",
+    "projects.countPeriod": "Showing {shown} of {total} projects · {period}",
+    "projects.countPeriod.one": "Showing {shown} of {total} project · {period}",
+    "projects.detailTitle": "{name} breakdown",
+    "projects.detailHint": "Click a project to inspect daily usage, cache rate, models, and sessions.",
+    "projects.detailDaily": "Daily usage",
+    "projects.detailCacheRate": "Cache hit rate",
+    "projects.detailCacheSub": "{read} read of {total} total input",
+    "projects.detailModels": "Model share",
+    "projects.detailTools": "Tools & MCP",
+    "projects.detailMcp": "Active MCP servers in this period",
+    "projects.detailNoMcp": "No MCP calls recorded in this period.",
+    "projects.detailSessions": "Longest sessions",
+    "projects.detailNoSessions": "No timestamped sessions recorded for this project.",
+    "projects.detailOpenAria": "Open breakdown for {name}",
+
+    // Profile: custom dates, comparison, wasted quota & limit calendar
+    "pf.periodCustom": "Exact dates…",
+    "pf.customFrom": "From",
+    "pf.customTo": "To",
+    "pf.customApply": "Apply",
+    "pf.compareToggle": "Compare months",
+    "pf.compareMonthA": "Month A",
+    "pf.compareMonthB": "Month B",
+    "pf.compareSummary": "{a}: {tokA} ({costA}) · {b}: {tokB} ({costB}) · {delta}",
+    "pf.wasteTitle": "Limits hit & unused windows",
+    "pf.wasteSub": "Quota left unused at reset and days you hit 100%",
+    "pf.wasteEmpty": "Not enough quota resets recorded yet. ChosToken automatically tracks leftover quota each time a window resets.",
+    "pf.wasteAvgUnused": "{pct}% unused on average at reset",
+    "pf.wasteResetsCount": "{count} resets tracked",
+    "pf.wasteResetsCount.one": "{count} reset tracked",
+    "pf.wasteLimitHits": "{count} days at 100%",
+    "pf.wasteLimitHits.one": "{count} day at 100%",
+    "pf.wasteCalendarTitle": "100% limit hit calendar",
+    "pf.wasteCalendarEmpty": "No 100% limit hits in this period.",
+    "pf.wasteDayHit": "{day}: {count} limit hits",
+    "pf.wasteDayHit.one": "{day}: {count} limit hit",
+    "pf.wasteAdvisorNote": "Avg {pct}% quota left unused at reset ({count} windows).",
+    "pf.wasteAdvisorNote.one": "Avg {pct}% quota left unused at reset ({count} window).",
+
+    // Expanded Preferences: currency, formats, refresh, quiet hours, bar, autostart, export, backup, Stream Deck
+    "ui.data": "Data",
+    "ui.integrations": "Stream",
+    "prefs.currencyTitle": "Currency",
+    "prefs.currencyHint": "Uses daily exchange rates from open.er-api.com.",
+    "prefs.currencyAria": "Select currency",
+    "prefs.formatsTitle": "Date & time",
+    "prefs.timeFormat": "Time format",
+    "prefs.timeAuto": "Follow language",
+    "prefs.time24": "24-hour",
+    "prefs.time12": "12-hour (AM/PM)",
+    "prefs.weekStart": "First day of week",
+    "prefs.weekAuto": "Follow language",
+    "prefs.weekMon": "Monday",
+    "prefs.weekSun": "Sunday",
+    "prefs.dateFormat": "Date format",
+    "prefs.dateAuto": "Automatic",
+    "prefs.dateDmy": "15 Dec 2026",
+    "prefs.dateMdy": "Dec 15, 2026",
+    "prefs.dateIso": "2026-12-15",
+    "prefs.refreshTitle": "Refresh & power",
+    "prefs.refreshInterval": "Refresh interval",
+    "prefs.refreshIntervalHint": "How often the panel polls the local engine.",
+    "prefs.refresh30": "30 seconds",
+    "prefs.refresh60": "1 minute",
+    "prefs.refresh120": "2 minutes",
+    "prefs.refresh300": "5 minutes",
+    "prefs.refreshManual": "Manual only",
+    "prefs.batterySaver": "Battery saver mode",
+    "prefs.batterySaverHint": "Reduces background refreshes, clock ticks, and animations.",
+    "prefs.barDisplayTitle": "Menu bar & startup",
+    "prefs.barDisplay": "Text next to icon",
+    "prefs.barDisplayHint": "What the macOS menu bar or Windows tray icon displays.",
+    "prefs.barMin": "Global lowest quota",
+    "prefs.barTokens": "Today's tokens",
+    "prefs.barCost": "Today's API value",
+    "prefs.barAccount": "Pinned account: {name}",
+    "prefs.autostart": "Open at login",
+    "prefs.autostartHint": "Start ChosToken automatically when you log in.",
+    "prefs.autostartSaved": "Launch at login updated.",
+    "prefs.autostartError": "Couldn't change launch at login.",
+    "prefs.quietHours": "Quiet hours (Do Not Disturb)",
+    "prefs.quietHoursHint": "Silence proactive quota alerts during your overnight window.",
+    "prefs.quietFrom": "From",
+    "prefs.quietTo": "To",
+    "prefs.exportTitle": "Data export",
+    "prefs.exportHint": "Download raw usage as CSV (spreadsheets / client billing) or JSON with no credentials or emails. The period chosen in the Overview chart is exported.",
+    "prefs.exportDailyCsv": "Daily usage (CSV)",
+    "prefs.exportProjectsCsv": "Projects (CSV)",
+    "prefs.exportModelsCsv": "Models (CSV)",
+    "prefs.exportAllJson": "Full export (JSON)",
+    "prefs.exportDone": "File exported.",
+    "prefs.exportError": "Couldn't export the file.",
+    "prefs.backupTitle": "Backup & restore",
+    "prefs.backupHint": "Save or restore preferences, aliases, profile, card order, and quota history (no credentials or emails).",
+    "prefs.backupExport": "Export backup",
+    "prefs.backupImport": "Import backup",
+    "prefs.backupExported": "Backup downloaded.",
+    "prefs.backupImported": "Backup restored ({prefs} prefs, {aliases} aliases).",
+    "prefs.backupImportError": "This file isn't a valid ChosToken backup.",
+    "prefs.backupConfirm": "Preferences, aliases, and profile settings from this backup will be applied.",
+    "prefs.streamdeckTitle": "Stream Deck",
+    "prefs.streamdeckHint": "Reuses your read-only OBS key to show remaining quota % on a Stream Deck key.",
+    "prefs.streamdeckTool": "Tool",
+    "prefs.streamdeckAll": "Global lowest",
+    "prefs.streamdeckWindow": "Window",
+    "prefs.streamdeckShort": "5 hours",
+    "prefs.streamdeckWeekly": "Weekly",
+    "prefs.streamdeckCopyJson": "Copy JSON URL",
+    "prefs.streamdeckCopySvg": "Copy SVG key URL",
+    "prefs.streamdeckOpenSvg": "Preview key",
+    "prefs.streamdeckCopied": "Stream Deck URL copied (local & read-only).",
+    "prefs.streamdeckNote": "Works with Stream Deck API/URL Image plugins and Bitfocus Companion. Rotating your OBS link also revokes this link.",
   },
 };
 
@@ -1990,27 +2554,121 @@ if (hasQueryOverride) {
 let activeLang = langPref === "auto" ? detectBrowserLang() : langPref;
 document.documentElement.lang = activeLang;
 
-// Formateadores dependientes del idioma; se reconstruyen al cambiar de idioma en vivo.
+let timeFormatPref = "auto";
+let weekStartPref = "auto";
+let dateFormatPref = "auto";
+try {
+  const tf = localStorage.getItem("chostoken.timeFormat");
+  if (tf === "auto" || tf === "24h" || tf === "12h") timeFormatPref = tf;
+  const ws = localStorage.getItem("chostoken.weekStart");
+  if (ws === "auto" || ws === "mon" || ws === "sun") weekStartPref = ws;
+  const df = localStorage.getItem("chostoken.dateFormat");
+  if (df === "auto" || df === "dmy" || df === "mdy" || df === "iso") dateFormatPref = df;
+} catch { /* Sin almacenamiento local. */ }
+
+// Formateadores dependientes del idioma y preferencias de fecha/hora.
 export let integerFormat;
 export let decimalFormat;
 export let decimal2Format;
 export let shortDateFormat;
+export let shortDateNoYearFormat;
 export let chartDateFormat;
 export let chartTipFormat;
 export let pfDayFormat;
 export let pfMonthFormat;
+let pluralRules;
 const currencyFormats = new Map();
+
+export function getTimeFormat() { return timeFormatPref; }
+export function getWeekStart() { return weekStartPref; }
+export function getDateFormat() { return dateFormatPref; }
+export function is12Hour() {
+  if (timeFormatPref === "12h") return true;
+  if (timeFormatPref === "24h") return false;
+  return activeLang === "en";
+}
+export function weekStartsSunday() {
+  if (weekStartPref === "sun") return true;
+  if (weekStartPref === "mon") return false;
+  return activeLang === "en";
+}
+
+function dateLocaleForFormat() {
+  if (dateFormatPref === "dmy") return activeLang === "es" ? "es-ES" : "en-GB";
+  if (dateFormatPref === "mdy") return "en-US";
+  return getLocale();
+}
+
+export function setDisplayFormats({ timeFormat, weekStart, dateFormat } = {}, { persist = true } = {}) {
+  if (timeFormat === "auto" || timeFormat === "24h" || timeFormat === "12h") timeFormatPref = timeFormat;
+  if (weekStart === "auto" || weekStart === "mon" || weekStart === "sun") weekStartPref = weekStart;
+  if (dateFormat === "auto" || dateFormat === "dmy" || dateFormat === "mdy" || dateFormat === "iso") dateFormatPref = dateFormat;
+  if (persist) {
+    try {
+      localStorage.setItem("chostoken.timeFormat", timeFormatPref);
+      localStorage.setItem("chostoken.weekStart", weekStartPref);
+      localStorage.setItem("chostoken.dateFormat", dateFormatPref);
+    } catch { /* Sin almacenamiento local. */ }
+  }
+  rebuildFormatters();
+}
+
+export function formatTime(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(d.getTime())) return "—";
+  const opts = { hour: "2-digit", minute: "2-digit" };
+  if (timeFormatPref === "24h") opts.hour12 = false;
+  else if (timeFormatPref === "12h") opts.hour12 = true;
+  return d.toLocaleTimeString(getLocale(), opts);
+}
+
+export function formatHourLabel(hour) {
+  const h = ((Number(hour) % 24) + 24) % 24;
+  if (is12Hour()) {
+    const suffix = h < 12 ? "AM" : "PM";
+    const h12 = h % 12 || 12;
+    return `${h12} ${suffix}`;
+  }
+  return String(h).padStart(2, "0") + ":00";
+}
+
+export function formatDateTime(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (!Number.isFinite(d.getTime())) return "—";
+  const timePart = formatTime(d);
+  if (dateFormatPref === "iso") {
+    const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
+    return `${y}-${m}-${day} ${timePart}`;
+  }
+  const datePart = d.toLocaleDateString(dateLocaleForFormat(), { day: "numeric", month: "short", year: "numeric" });
+  return `${datePart}, ${timePart}`;
+}
+
+export function formatShortDate(isoDay) {
+  if (!isoDay) return "—";
+  if (dateFormatPref === "iso" && /^\d{4}-\d{2}-\d{2}/.test(String(isoDay))) return String(isoDay).slice(0, 10);
+  // Solo la parte de fecha: con «2026-01-01T…» añadir «T12:00:00» daba una fecha inválida («—»).
+  const date = new Date(String(isoDay).slice(0, 10) + "T12:00:00");
+  if (!Number.isFinite(date.getTime())) return "—";
+  const sameYear = date.getFullYear() === new Date().getFullYear();
+  return sameYear ? shortDateNoYearFormat.format(date) : shortDateFormat.format(date);
+}
 
 function rebuildFormatters() {
   const locale = getLocale();
+  const dLocale = dateLocaleForFormat();
   integerFormat = new Intl.NumberFormat(locale, { useGrouping: "always", maximumFractionDigits: 0 });
   decimalFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
   decimal2Format = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
-  shortDateFormat = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short", year: "2-digit" });
-  chartDateFormat = new Intl.DateTimeFormat(locale);
-  chartTipFormat = new Intl.DateTimeFormat(locale, { weekday: "long", day: "numeric", month: "short" });
-  pfDayFormat = new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" });
-  pfMonthFormat = new Intl.DateTimeFormat(locale, { month: "short" });
+  shortDateFormat = new Intl.DateTimeFormat(dLocale, { day: "numeric", month: "short", year: "numeric" });
+  shortDateNoYearFormat = new Intl.DateTimeFormat(dLocale, { day: "numeric", month: "short" });
+  chartDateFormat = dateFormatPref === "iso"
+    ? { format: d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` }
+    : new Intl.DateTimeFormat(dLocale, { day: "numeric", month: "short", year: "numeric" });
+  chartTipFormat = new Intl.DateTimeFormat(dLocale, { weekday: "long", day: "numeric", month: "short" });
+  pfDayFormat = new Intl.DateTimeFormat(dLocale, { day: "numeric", month: "short" });
+  pfMonthFormat = new Intl.DateTimeFormat(dLocale, { month: "short" });
+  pluralRules = new Intl.PluralRules(locale);
   currencyFormats.clear();
 }
 
@@ -2031,12 +2689,15 @@ export function getLocale() {
 }
 
 export function formatCurrencyValue(value, currency, digits) {
-  const key = `${activeLang}:${currency}:${digits}`;
+  const code = currency || "EUR";
+  const key = `${activeLang}:${code}:${digits}`;
   if (!currencyFormats.has(key)) {
-    const locale = activeLang === "es" && currency === "EUR" ? "es-ES" : "en-US";
+    const locale = activeLang === "es" && code === "EUR" ? "es-ES" : getLocale();
     currencyFormats.set(key, new Intl.NumberFormat(locale, {
       style: "currency",
-      currency,
+      currency: code,
+      // Igual que los tokens: «1.890 €», no «1890 €» junto a «10.234 €» en la misma vista.
+      useGrouping: "always",
       minimumFractionDigits: digits,
       maximumFractionDigits: digits,
     }));
@@ -2058,9 +2719,33 @@ export function setLang(pref, { persist = true } = {}) {
 
 rebuildFormatters();
 
+const PLURAL_PARAM_KEYS = ["count", "n", "msgs", "limits", "days", "total", "record", "measured", "span"];
+
 export function t(key, params) {
   const dict = STRINGS[activeLang] || STRINGS.es;
   let template = dict[key];
+  if (params && typeof params === "object") {
+    let num = typeof params.plural === "number" && Number.isFinite(params.plural) ? params.plural : null;
+    if (num === null) {
+      for (const k of PLURAL_PARAM_KEYS) {
+        const raw = params[k];
+        if (typeof raw === "number" && Number.isFinite(raw)) { num = raw; break; }
+        if (typeof raw === "string") {
+          const clean = raw.trim().replace(/[\s\u00a0]/g, "");
+          if (/^\d+(?:[.,]\d+)?$/.test(clean)) {
+            const parsed = Number(clean.replace(",", "."));
+            if (Number.isFinite(parsed)) { num = parsed; break; }
+          }
+        }
+      }
+    }
+    if (num !== null) {
+      const rule = pluralRules.select(num);
+      const pluralKey = `${key}.${rule}`;
+      if (dict[pluralKey] !== undefined) template = dict[pluralKey];
+      else if (STRINGS.es[pluralKey] !== undefined && template === undefined) template = STRINGS.es[pluralKey];
+    }
+  }
   if (template === undefined) template = STRINGS.es[key];
   if (template === undefined) return key;
   if (!params) return template;
