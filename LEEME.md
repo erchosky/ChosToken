@@ -111,4 +111,4 @@ El texto de la release es lo que la gente lee en el aviso de versión nueva. Par
 
     gh release create v1.2-abc1234 --target abc1234 --title "ChosToken 1.2" --notes "Novedades"
 
-El logo original está en assets/original.png. Consulta AGENTS.md y AUDITORIA.md para conocer la arquitectura y las comprobaciones.
+El logo original está en assets/original.png. Consulta AGENTS.md para conocer la arquitectura y las comprobaciones.
