@@ -3,8 +3,7 @@
 Verifica sin dependencias externas:
 1. Paridad exacta del 100 % de claves entre los diccionarios ``es`` y ``en`` en ``web/js/i18n.js``.
 2. Paridad exacta de variables ``{placeholder}`` entre ``es`` y ``en`` para cada clave.
-3. Todas las claves referenciadas mediante ``data-i18n*`` en ``dashboard.html`` y mediante
-   llamadas literales ``t("...")`` en ``web/js/*.js`` existen en ambos idiomas.
+3. Las claves referenciadas en el panel y el overlay existen en ambos idiomas.
 4. Ninguna clave contiene cadenas vacías accidentales ni sintaxis de plantilla rota.
 """
 from __future__ import annotations
@@ -168,7 +167,8 @@ class TestI18n(unittest.TestCase):
 
     def test_html_data_i18n_keys_exist(self) -> None:
         parser = _DataI18nParser()
-        parser.feed(HTML_FILE.read_text(encoding="utf-8"))
+        for html_file in (HTML_FILE, ROOT / "web" / "obs" / "index.html"):
+            parser.feed(html_file.read_text(encoding="utf-8"))
         self.assertGreater(len(parser.keys), 50, "Se esperaban atributos data-i18n* en dashboard.html")
         es_keys = self.strings["es"]
         en_keys = self.strings["en"]
@@ -181,7 +181,7 @@ class TestI18n(unittest.TestCase):
     def test_js_t_literals_exist(self) -> None:
         es_keys = self.strings["es"]
         en_keys = self.strings["en"]
-        js_files = sorted(JS_DIR.glob("*.js"))
+        js_files = sorted(JS_DIR.glob("*.js")) + sorted((ROOT / "web" / "obs").glob("*.js"))
         self.assertGreaterEqual(len(js_files), 8, "Se esperaban los módulos ES en web/js/")
         found_keys: set[str] = set()
         missing = []

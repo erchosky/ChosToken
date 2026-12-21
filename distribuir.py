@@ -125,10 +125,13 @@ def discover_tree(folder: str, extensions: tuple[str, ...], source: Path | None 
 
 def panel_files(source: Path | None = None) -> tuple[str, ...]:
     """Archivos necesarios para ejecutar el motor y servir el panel modular."""
+    root = ROOT if source is None else source
+    overlay = "web/obs/index.html"
     return (
         PANEL_BASE
         + discover_tree("chostoken", (".py",), source)
         + discover_tree("web", WEB_EXTENSIONS, source)
+        + ((overlay,) if (root / overlay).is_file() else ())
     )
 
 

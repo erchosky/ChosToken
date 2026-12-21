@@ -368,12 +368,29 @@
   </section>
 
   <section class="prefs-section">
+    <h3><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h3>
+    <div class="prefs-row">
+      <div class="prefs-row-label"><small data-i18n="prefs.overlayHint">Muestra tus cuotas y tokens en directo.</small></div>
+      <button id="prefOverlayOpen" type="button" aria-haspopup="dialog" aria-controls="prefsOverlayDialog" data-i18n="prefs.overlayConfigure">Configurar</button>
+    </div>
+  </section>
+
+  <section class="prefs-section">
     <h3><i data-icon="users"></i><span data-i18n="prefs.aliasesTitle">Nombres de cuentas</span></h3>
     <p class="muted" style="margin-top:0" data-i18n="prefs.aliasesIntro">Personaliza cómo aparece cada cuenta en el panel. No introduzcas correos ni símbolos @ (máx. 32 caracteres).</p>
     <p class="warning" id="prefAliasesError" role="alert" hidden></p>
     <p id="prefAliasesStatus" role="status" hidden></p>
     <div class="prefs-aliases-list" id="prefAliasesList"></div>
   </section>
+</dialog>
+
+<dialog id="prefsOverlayDialog" aria-labelledby="prefsOverlayTitle">
+  <div class="head">
+    <h2 id="prefsOverlayTitle"><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h2>
+    <button id="prefsOverlayClose" class="info" type="button" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button>
+  </div>
+  <button id="prefsOverlayBack" type="button" data-i18n="prefs.overlayBack" autofocus>Volver a Preferencias</button>
+  <iframe id="prefsOverlayFrame" aria-labelledby="prefsOverlayTitle" title="Overlay para OBS" data-i18n-title="prefs.overlayTitle"></iframe>
 </dialog>
 
 <dialog id="connect" aria-labelledby="connectTitle">

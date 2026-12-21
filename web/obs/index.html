@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="obs.pageTitle">Overlay para OBS · ChosToken</title>
+  <link rel="icon" href="/logo.png">
+  <link rel="stylesheet" href="/web/css/tokens.css">
+  <link rel="stylesheet" href="/web/obs/overlay.css">
+  <script type="module" src="/web/obs/overlay.js"></script>
+</head>
+<body>
+  <header class="topbar" id="studio-header">
+    <div class="shell topbar-inner">
+      <div class="brand"><img class="brand-logo" src="/logo.png" alt=""><span>Chos<b>Token</b></span></div>
+      <span class="topbar-label">OBS Studio</span>
+    </div>
+  </header>
+
+  <main class="shell studio" id="studio">
+    <div class="intro">
+      <div><h1 data-i18n="obs.title">Overlay para OBS</h1><p data-i18n="obs.intro">Elige qué cifras se ven en tu directo.</p></div>
+      <span class="demo-badge" data-i18n="obs.demo">Datos de ejemplo</span>
+    </div>
+
+    <div class="workspace">
+      <section class="preview-panel" aria-labelledby="preview-title">
+        <div class="panel-heading">
+          <div><h2 id="preview-title" data-i18n="obs.preview">Vista previa</h2><p data-i18n="obs.scene">Escena de OBS · 16:9</p></div>
+          <button type="button" class="preview-toggle" id="preview-toggle" data-i18n="obs.pause">Pausar</button>
+        </div>
+        <div class="scene">
+          <div class="safe-area" aria-hidden="true"></div>
+          <div id="preview-output" class="preview-slot"></div>
+        </div>
+        <footer class="preview-footer">
+          <div class="sequence" id="sequence" data-i18n-aria="obs.order" aria-label="Orden de las herramientas"></div>
+          <a class="text-link" id="open-overlay" target="_blank" rel="noopener"><span data-i18n="obs.openOutput">Ver overlay solo</span><span data-icon="external"></span></a>
+        </footer>
+      </section>
+
+      <form class="settings" id="settings" aria-labelledby="settings-title">
+        <div class="settings-heading"><h2 id="settings-title" data-i18n="obs.settings">Configurar overlay</h2></div>
+        <fieldset class="setting">
+          <legend data-i18n="obs.mode">Modo</legend>
+          <div class="mode-switch">
+            <label class="radio-option"><input name="mode" type="radio" value="rotation" checked><span><i data-icon="refresh"></i><span data-i18n="obs.rotation">Rotación</span></span></label>
+            <label class="radio-option"><input name="mode" type="radio" value="fixed"><span><i data-icon="pin"></i><span data-i18n="obs.fixed">Fijo</span></span></label>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend data-i18n="obs.tools">Herramientas</legend>
+          <div class="tool-options">
+            <label class="tool-option" data-tool="claude"><input name="tool" type="checkbox" value="claude" checked><i data-icon="claude"></i><span>Claude</span></label>
+            <label class="tool-option" data-tool="codex"><input name="tool" type="checkbox" value="codex" checked><i data-icon="codex"></i><span>Codex</span></label>
+            <label class="tool-option" data-tool="antigravity"><input name="tool" type="checkbox" value="antigravity" checked><i data-icon="antigravity"></i><span>Antigravity</span></label>
+          </div>
+        </fieldset>
+        <fieldset class="setting">
+          <legend data-i18n="obs.metrics">Qué mostrar</legend>
+          <div class="metric-options">
+            <label class="metric-toggle"><span data-i18n="obs.shortQuota">Cuota de 5 horas</span><input name="metric" type="checkbox" value="short" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.weeklyQuota">Cuota semanal</span><input name="metric" type="checkbox" value="weekly" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.tokensToday">Tokens de hoy</span><input name="metric" type="checkbox" value="tokens" checked><span class="switch-track" aria-hidden="true"></span></label>
+            <label class="metric-toggle"><span data-i18n="obs.apiEstimate">Valor API est.</span><input name="metric" type="checkbox" value="api" aria-describedby="api-rate"><span class="switch-track" aria-hidden="true"></span></label>
+            <p id="api-rate" class="metric-note" hidden></p>
+            <label class="metric-toggle"><span data-i18n="obs.resetTime">Tiempo hasta reinicio</span><input name="metric" type="checkbox" value="reset"><span class="switch-track" aria-hidden="true"></span></label>
+          </div>
+        </fieldset>
+        <label class="speed-row" id="speed-row"><span data-i18n="obs.every">Cambiar cada</span>
+          <select name="speed">
+            <option value="5">5 segundos</option>
+            <option value="8">8 segundos</option>
+            <option value="12" selected>12 segundos</option>
+            <option value="20">20 segundos</option>
+          </select>
+        </label>
+        <div class="output-actions">
+          <button type="button" class="copy-button" id="copy-overlay"><i data-icon="copy"></i><span data-i18n="obs.copy">Copiar enlace para OBS</span></button>
+          <input type="text" id="overlay-url" data-i18n-aria="obs.url" aria-label="Enlace del overlay para OBS" readonly hidden>
+          <p id="feedback" role="status" data-i18n="obs.sourceSize">Fuente de navegador · 380 × 180 px</p>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <main id="obs-output" data-i18n-aria="obs.output" aria-label="Overlay de ChosToken" hidden></main>
+</body>
+</html>

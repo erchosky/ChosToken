@@ -482,6 +482,18 @@ class ActivosEstaticosWeb(unittest.TestCase):
         status, _, _ = _request(server, "/web/js/app.js", host="evil.example:8787")
         self.assertEqual(status, 403)
 
+    def test_configurador_obs_se_carga_dentro_del_panel(self):
+        overlay = self.root / "web" / "obs"
+        overlay.mkdir()
+        (overlay / "index.html").write_text("<h1>Overlay para OBS</h1>", encoding="utf-8")
+        server = _start_server(self)
+        status, headers, body = _request(server, "/overlay-obs?integrado=1")
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Content-Type"], "text/html; charset=utf-8")
+        self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertIn(b"Overlay para OBS", body)
+        self.assertIn("web/obs/index.html", pack.panel_files(self.root))
+
 
 class EmpaquetadoYModularidad(unittest.TestCase):
     def test_distribuir_empaqueta_chostoken_y_web_y_tolera_web_ausente(self):

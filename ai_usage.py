@@ -37,7 +37,7 @@ import urllib.parse
 import urllib.request
 
 # `distribuir.py` lee esta línea sin importar el módulo; mantén sincronizado `chostoken/utils.py`.
-VERSION = "1.5"  # única fuente de la versión: la usan las peticiones y distribuir.py
+VERSION = "1.5.1"  # única fuente de la versión: la usan las peticiones y distribuir.py
 
 from chostoken import MODULES, server, utils  # noqa: E402
 

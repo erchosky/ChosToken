@@ -38,6 +38,7 @@ Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mi
 - **Mi perfil.** Filtra por herramienta, cuenta y periodo. Puedes ver tus rachas, sesiones activas, herramientas y servidores MCP más usados, compactaciones, caché y modelos, según lo que registre cada herramienta. Si metes lo que pagas al mes, puedes compararlo con el valor estimado de API. También puedes exportar tu tarjeta en PNG.
 - **Cuentas.** Vincula varias sesiones de Codex, Claude Code o Gemini CLI y ponles nombres como «Trabajo» o «Personal» desde el panel. Puedes volver a abrir un perfil desde ahí.
 - **Preferencias.** Ponlo en español o inglés y elige tema claro, oscuro o del sistema. En Mac y Windows puedes activar avisos cuando te queda poca cuota y al recuperarla tras el reinicio.
+- **Overlay para OBS (vista previa).** Ve a **Preferencias → Overlay para OBS → Configurar** para elegir herramientas, métricas y vista fija o en rotación. Puedes añadir el valor API estimado y el tiempo hasta el reinicio. **Copiar enlace para OBS** genera la vista del overlay para una fuente de navegador, con el idioma y la moneda conservados en la URL. Usa datos de ejemplo y la dirección local de la sesión de ChosToken en curso.
 
 Los euros y dólares son una estimación a precio de API. Si faltan tarifas, el panel marca el total como parcial. La electricidad y el agua también son estimaciones, con opción de ver solo refrigeración directa o el agua total.
 

@@ -1,6 +1,7 @@
 // Diálogo de Preferencias: tema (sistema/oscuro/claro), idioma en vivo, notificaciones y alias de cuentas.
 import {
   t,
+  getLang,
   getLangPref,
   hasLangQueryOverride,
   setLang,
@@ -246,6 +247,26 @@ export function initPrefs({ onLanguageChanged } = {}) {
   }
 
   byId("prefsOpen")?.addEventListener("click", e => openPrefsDialog(e.currentTarget));
+
+  const overlayOpen = byId("prefOverlayOpen");
+  const overlayDialog = byId("prefsOverlayDialog");
+  const overlayFrame = byId("prefsOverlayFrame");
+  overlayOpen.addEventListener("click", () => {
+    const loaded = overlayFrame.contentWindow?.location;
+    const url = new URL(loaded?.pathname === "/overlay-obs" ? loaded.href : "/overlay-obs?integrado=1", location.origin);
+    if (url.searchParams.get("lang") !== getLang() || url.searchParams.get("moneda") !== state.currency) {
+      url.searchParams.set("lang", getLang());
+      url.searchParams.set("moneda", state.currency);
+      overlayFrame.src = url.href;
+    }
+    byId("prefsDialog").close();
+    showChosDialog(overlayDialog, byId("prefsOpen"));
+  });
+  byId("prefsOverlayBack").addEventListener("click", () => {
+    overlayDialog.close();
+    openPrefsDialog(byId("prefsOpen"));
+    overlayOpen.focus();
+  });
 
   document.querySelectorAll("[data-pref-theme]").forEach(btn => {
     btn.addEventListener("click", () => {
