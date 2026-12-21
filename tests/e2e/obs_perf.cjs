@@ -184,4 +184,3 @@ async function runCase(browser, mode, n, check) {
   // Playwright incluye URL y fragmento en algunos errores de navegación.
   console.error(String(err.stack||err).replace(/(?:#[\w-]{20,}|[0-9a-f]{64})/gi,"[omitido]"));process.exitCode=1;
 });
-

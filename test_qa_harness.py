@@ -31,4 +31,3 @@ class ArranqueE2E(unittest.TestCase):
             module.await_server_url(proc, timeout=.5)
         self.assertIsNotNone(proc.poll())
         self.assertLess(time.monotonic() - start, 8)
-
