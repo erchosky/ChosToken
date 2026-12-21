@@ -22,6 +22,23 @@ class Distribucion(unittest.TestCase):
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
 
+    def test_motor_windows_incluye_la_raiz_de_la_app_en_las_rutas_aisladas(self):
+        motor = self.root / "motor"
+        motor.mkdir()
+        paths = motor / "python314._pth"
+        paths.write_bytes(b"python314.zip\r\n.\r\n\r\n# Uncomment to run site.main() automatically\r\n#import site\r\n")
+        with zipfile.ZipFile(motor / "python314.zip", "w") as archive:
+            archive.writestr("pathlib/__init__.pyc", b"biblioteca")
+            archive.writestr("tkinter/__init__.pyc", b"excluido")
+
+        pack.prepare_windows_motor(motor)
+
+        self.assertEqual(paths.read_text(encoding="utf-8").splitlines(),
+                         ["python314.zip", ".", "", "# Uncomment to run site.main() automatically",
+                          "#import site", ".."])
+        with zipfile.ZipFile(motor / "python314.zip") as archive:
+            self.assertEqual(archive.namelist(), ["pathlib/__init__.pyc"])
+
     def fake_sdk(self, cache):
         sdk = cache / "fake.zip"
         with zipfile.ZipFile(sdk, "w") as archive:

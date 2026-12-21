@@ -384,8 +384,13 @@ def windows_compiler():
     raise RuntimeError("No se encontró el compilador de C# (.NET SDK o .NET Framework 4.8 csc.exe).")
 
 
-def prune_windows_motor(motor: Path):
-    """Quita del Python embebido de Windows lo mismo que se quita en Mac."""
+def prepare_windows_motor(motor: Path):
+    """Recorta el Python embebido de Windows y añade la raíz de la app a sus rutas."""
+    paths = motor / "python314._pth"
+    entries = paths.read_text(encoding="utf-8").splitlines()
+    if ".." not in entries:
+        paths.write_text("\n".join([*entries, "..", ""]), encoding="utf-8")
+
     for item in motor.iterdir():
         if (item.suffix == ".pyd" and item.name.startswith(EXT_EXCLUDE)) or item.name.startswith(WIN_EXTRA_EXCLUDE):
             item.unlink()
@@ -404,8 +409,13 @@ def windows(work, out, info, sdk_cache=None, source=None):
     net = unpack("net.zip", work, sdk_cache) / "build/.NETFramework/v4.8"
     wv = unpack("wv.zip", work, sdk_cache)
     shutil.copytree(unpack("win.zip", work, sdk_cache), out / "motor")
-    prune_windows_motor(out / "motor")
+    prepare_windows_motor(out / "motor")
     copy_files(out, panel_files(source) if source is not None else PANEL, source)
+    if platform.system() == "Windows":
+        # El ._pth debe bastar para cargar la app con el mismo motor que usará el lanzador.
+        with tempfile.TemporaryDirectory() as data:
+            run(out / "motor/python.exe", "-B", "-c", "import ai_usage, chostoken",
+                cwd=data, env=dict(os.environ, CHOSTOKEN_DATA=data), timeout=30)
     write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))
