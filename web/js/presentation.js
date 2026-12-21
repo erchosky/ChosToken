@@ -52,5 +52,3 @@ export function duration(ms) {
   const d = Math.floor(h / 24), hh = h % 24;
   return hh ? `${d} d ${hh} h` : `${d} d`;
 }
-
-

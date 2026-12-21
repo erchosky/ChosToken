@@ -130,3 +130,11 @@ node tests/e2e/obs_perf.cjs > medicion.json
 - Doce publicaciones solo para bandeja, con Perfil sintético de 9.600 días: 0,483 s → 0,003 s en total. Mide el coste de publicación, no el de leer el historial; la recolección se sustituye por una fuente fija.
 - Guardar un único cambio entre 800 archivos artificiales de aproximadamente 4 KiB: 3.346.040 → 41.524 bytes escritos según el contador de proceso de Windows; pico de asignaciones Python durante esa escritura, 4.951.174 → 18.162 bytes (`tracemalloc`, no RSS global).
 - Los valores de CPU inferiores a la resolución del reloj no significan «cero CPU». El ahorro con proyectos y discos reales no se deduce de esta microprueba.
+
+### Validación conjunta del candidato local
+
+Base `91b5e8a`; candidato funcional `4c98228`. Se usaron exclusivamente sesiones sintéticas, con perfiles temporales. En Windows, la suite offline del checkout ejecutó 185 casos: 182 pasaron, tres omitidos por falta de privilegio para crear enlaces simbólicos. El ZIP de **Proyecto** verificado y extraído descubre exactamente los mismos 185 identificadores. Se comprobó el contrato del ejecutable Windows compilado sin abrirlo ni instalarlo.
+
+En Chromium de prueba, las siete escenas del banco OBS pasaron. Con 1, 4 y 9 fuentes no aumentaron las consultas del motor; el primer visor mostró el cambio aproximadamente 1,02 s después de publicarlo. En el configurador cerrado las solicitudes del visor por publicación pasaron de una a cero. Nueve fuentes comprueban saturación y recuperación: no se afirma que las nueve reciban simultáneamente. Se mantienen ocho esperas largas como máximo.
+
+Estos escenarios cortos no demuestran una reducción general de CPU, batería o memoria durante un directo largo. Quedan fuera de esta prueba OBS de escritorio, macOS nativo y mediciones largas en hardware real.
