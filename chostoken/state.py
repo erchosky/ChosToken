@@ -991,6 +991,7 @@ def start_profile(provider, alias, mode="login"):
                 for path in list(cache.entries):
                     if unlinked_cache_path(path, {f"{provider}/{alias}"}):
                         del cache.entries[path]
+                        cache.pending.add(path)
                         cache.dirty = True
         return "Perfil desvinculado de ChosToken. No se ha borrado ningún archivo ni historial."
     if detached and mode == "login" and _profile_ready(provider, folder):

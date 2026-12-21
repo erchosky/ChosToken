@@ -17,6 +17,7 @@ import pickle
 import platform
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -381,6 +382,8 @@ def check_zone():
         for cache in CACHES.values():
             with cache.lock:
                 cache.entries.clear()
+                cache.pending.clear()
+                cache.reset_pending = True
                 cache.dirty = True
         _tails.clear()
         _ag_steps.clear()
@@ -410,6 +413,8 @@ class FileCache:
         self.lock = threading.Lock()
         self.failures: set[str] = set()
         self.dirty = False
+        self.pending = set()
+        self.reset_pending = False
         CACHES[parser.__name__] = self
 
     def get(self, path: str, stamp=None):
@@ -431,6 +436,7 @@ class FileCache:
                 return hit[1] if hit else None
             self.failures.discard(path)
             self.entries[path] = (key, result)
+            self.pending.add(path)
             self.dirty = True
         return result
 
@@ -467,17 +473,22 @@ def cache_entry_valid(path, entry, detached):
 def load_disk_cache():
     """Una caché alterada, excesiva o antigua se ignora y se vuelve a leer la fuente."""
     from chostoken import state
+    from chostoken import parsed_store
     if not local_source(CACHE_FILE, root=DATA):
         return
     try:
         with open(CACHE_FILE, "rb") as handle:
             if os.fstat(handle.fileno()).st_size > MAX_PARSED_CACHE:
                 return
+            if handle.read(len(parsed_store.MAGIC)) == parsed_store.MAGIC:
+                parsed_store.read(CACHE_FILE,state.unlinked_profiles())
+                return
+            handle.seek(0)
             raw = handle.read(MAX_PARSED_CACHE + 1)
         if len(raw) > MAX_PARSED_CACHE:
             return
         saved = CacheReader(io.BytesIO(raw)).load()
-    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError, RecursionError, OverflowError):
+    except (OSError, sqlite3.Error, pickle.PickleError, EOFError, AttributeError, TypeError, ValueError, RecursionError, OverflowError):
         return
     if not isinstance(saved, dict) or saved.get("version") != CACHE_VERSION or saved.get("zone") != _zone:
         return
@@ -551,24 +562,12 @@ def save_disk_cache(*, defer=False):
         return
     if not any(cache.dirty for cache in CACHES.values()):
         return
-    payload = {"version": CACHE_VERSION, "zone": _zone, "caches": {}}
-    detached = state.unlinked_profiles()
-    for name, cache in CACHES.items():
-        with cache.lock:
-            for path in list(cache.entries):
-                if state.unlinked_cache_path(path, detached) or not os.path.exists(path):
-                    del cache.entries[path]
-            payload["caches"][name] = {k: v for k, v in cache.entries.items()
-                                       if cache_entry_valid(k, v, detached)}
-            cache.dirty = False
+    from chostoken import parsed_store
     try:
-        blob = cache_blob(payload)
-        CACHE_FILE.parent.mkdir(exist_ok=True)
-        atomic_write(CACHE_FILE, lambda f: f.write(blob))
-        _last_cache_write = time.monotonic()
-    except OSError:
-        for cache in CACHES.values():
-            cache.dirty = True
+        if parsed_store.save(CACHE_FILE, state.unlinked_profiles()):
+            _last_cache_write = time.monotonic()
+    except (OSError, sqlite3.Error, pickle.PickleError, ValueError):
+        print("[ChosToken] No se pudo guardar la caché; se reintentará.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- costes y ventanas
