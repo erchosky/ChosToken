@@ -168,4 +168,3 @@ def save(path, detached):
     finally:
         if temp is not None:
             temp.unlink(missing_ok=True)
-
