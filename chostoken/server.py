@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from chostoken import impact, notifications, pricing, profile as profile_mod, state, updater, utils
+from chostoken import impact, notifications, obs, pricing, profile as profile_mod, state, updater, utils
 from chostoken.providers import antigravity, claude, codex, gemini
 
 # ---------------------------------------------------------------- agregado y collect()
@@ -315,8 +315,11 @@ def usage_summary(sources):
 
 # ---------------------------------------------------------------- instantánea y refresco
 
-SNAPSHOT = {"body": None, "bar": None, "at": 0.0}
+SNAPSHOT = {"body": None, "bar": None, "overlay": None, "overlay_version": 0, "at": 0.0}
 _refresh_lock = threading.Lock()
+_overlay_changed = threading.Condition(_refresh_lock)
+_OVERLAY_WAIT = 25.0
+_OVERLAY_WAITERS = 8
 _inflight = None
 _pending_force = False
 _forcing = False
@@ -334,6 +337,8 @@ def refresh_failed():
 
 def refresh(force: bool = False):
     """Publica todas las vistas de la misma lectura. La barra solo necesita el límite más bajo."""
+    global _last_refresh_failed
+    local_day = dt.date.today()
     _scrub_in_refresh.on = True
     try:
         data = collect(force=force)
@@ -368,16 +373,21 @@ def refresh(force: bool = False):
         {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts},
         separators=(",", ":"), allow_nan=False,
     ).encode()
-    with _refresh_lock:
-        SNAPSHOT.update(body=body, bar=bar_body, compact=compact_body, bar_rows=bar,
+    # El overlay publica solo una proyección independiente del JSON privado del panel.
+    overlay = utils.safe("overlay OBS", obs.empty("unavailable"), obs.project, data)
+    with _overlay_changed:
+        SNAPSHOT.update(body=body, bar=bar_body, compact=compact_body, bar_rows=bar, overlay=overlay,
+                        overlay_version=SNAPSHOT.get("overlay_version", 0) + 1, overlay_day=local_day,
                         at=time.monotonic(), refreshed=data.get("refreshedAt"))
+        _last_refresh_failed = False
+        _overlay_changed.notify_all()
     utils.safe("caché de historial", None, lambda: utils.save_disk_cache(defer=True))
 
 
 def refresh_in_background(force=False):
     """Agrupa ventanas y conserva una petición manual si la lectura era automática."""
     global _inflight, _forcing, _pending_force
-    with _refresh_lock:
+    with _overlay_changed:
         if _inflight is not None:
             _pending_force |= force and not _forcing
             return _inflight
@@ -386,17 +396,20 @@ def refresh_in_background(force=False):
             done.set()
             return done
         _inflight, _forcing = done, force
+        if SNAPSHOT.get("overlay") is None:
+            _overlay_changed.notify_all()
 
     def run():
         global _inflight, _forcing, _pending_force, _last_refresh_failed
         while True:
             result = utils.safe("refresco", _FAILED_REFRESH, refresh, _forcing)
-            with _refresh_lock:
+            with _overlay_changed:
                 if _pending_force:
                     _pending_force, _forcing = False, True
                     continue
                 _last_refresh_failed = result is _FAILED_REFRESH
                 _inflight, _forcing = None, False
+                _overlay_changed.notify_all()
                 done.set()
                 return
 
@@ -546,6 +559,9 @@ class LocalHTTPServer(ThreadingHTTPServer):
         self.capability = secrets.token_hex(32)
         self.allow_reuse_address = utils.SYSTEM != "Windows"
         super().__init__(address, handler)
+        self.overlay_link = obs.Link(self.server_port)
+        self.overlay_epoch = secrets.token_hex(8)
+        self.overlay_waiters = threading.BoundedSemaphore(_OVERLAY_WAITERS)
 
     @property
     def launch_url(self):
@@ -609,7 +625,8 @@ class Handler(BaseHTTPRequestHandler):
                                  daemon=True).start()
             return self.send(200, b"{}", "application/json")
         if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/aliases", "/api/tiles",
-                             "/api/actualizacion", "/api/perfil", "/api/perfil/exportar") or not self.allowed(True):
+                             "/api/actualizacion", "/api/perfil", "/api/perfil/exportar",
+                             "/api/overlay-obs/link") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
         payload = None
         limit = {"/api/perfil": profile_mod.PROFILE_BODY_MAX, "/api/perfil/exportar": profile_mod.EXPORT_BODY_MAX}.get(self.path, 512)
@@ -624,6 +641,18 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == "/api/overlay-obs/link":
+                action = payload.get("action")
+                if action not in ("ensure", "rotate"):
+                    raise ValueError
+                try:
+                    link = self.server.overlay_link.issue(rotate=action == "rotate")
+                except OSError:
+                    return self.error_message(503, "No se pudo guardar el enlace de OBS.")
+                if action == "rotate":
+                    with _overlay_changed:
+                        _overlay_changed.notify_all()
+                return self.send(200, json.dumps(link).encode(), "application/json")
             if self.path in ("/api/currency", "/api/prefs"):
                 # /api/currency se mantiene por compatibilidad con paneles ya abiertos.
                 name, value = (("currency", payload["currency"]) if self.path == "/api/currency"
@@ -675,11 +704,77 @@ class Handler(BaseHTTPRequestHandler):
             return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
+    def _wait_overlay(self, previous, capability):
+        """Espera la publicación de la app; no consulta fuentes ni hace E/S de red bajo el bloqueo."""
+        deadline = time.monotonic() + _OVERLAY_WAIT
+        waiting = False
+        try:
+            with _overlay_changed:
+                while True:
+                    if not self.server.overlay_link.accepts(capability):
+                        return 403, None
+                    if _stopping.is_set():
+                        return 503, None
+                    now = time.monotonic()
+                    view = SNAPSHOT.get("overlay")
+                    stale_in = SNAPSHOT["at"] + obs.STALE_AFTER - now
+                    local_now = dt.datetime.now()
+                    published_day = SNAPSHOT.get("overlay_day")
+                    if published_day is not None:
+                        if published_day != local_now.date():
+                            stale_in = 0  # ya no corresponde al «hoy» que muestra la tarjeta
+                        else:
+                            midnight = dt.datetime.combine(published_day + dt.timedelta(days=1), dt.time())
+                            stale_in = min(stale_in, (midnight - local_now).total_seconds())
+                    if view is None:
+                        status = "loading" if _inflight is not None else "unavailable"
+                    elif _last_refresh_failed or stale_in <= 0:
+                        status = "stale"
+                    else:
+                        status = view["status"]
+                    revision = f'{self.server.overlay_epoch}:{SNAPSHOT.get("overlay_version", 0)}:{status}'
+                    if previous != revision:
+                        return 200, dict(view or obs.empty(status), status=status, revision=revision)
+                    remaining = deadline - now
+                    if remaining <= 0:
+                        return 204, None
+                    if not waiting:
+                        waiting = self.server.overlay_waiters.acquire(blocking=False)
+                        if not waiting:
+                            return 429, None
+                    if view is not None and status != "stale":
+                        remaining = min(remaining, stale_in)
+                    _overlay_changed.wait(remaining)
+        finally:
+            if waiting:
+                self.server.overlay_waiters.release()
+
     def do_GET(self):
         try:
-            route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+            target = urllib.parse.urlsplit(self.path)
+            route = target.path  # sin «?embed=1» y similares
         except ValueError:
             return self.error_message(400, "Solicitud no permitida.")
+        if route == "/api/overlay-obs/feed":
+            denied = "Abre el overlay con un enlace de ChosToken vigente."
+            if not self.allowed():
+                return self.error_message(403, denied)
+            capability = self.headers.get("X-ChosToken-Overlay", "")
+            try:
+                # Si el identificador es de otra sesión, se devuelve el estado actual al instante.
+                previous = urllib.parse.parse_qs(target.query, max_num_fields=4).get("after", [""])[0]
+            except ValueError:
+                return self.error_message(400, "Solicitud no permitida.")
+            status, view = self._wait_overlay(previous, capability)
+            if status == 403 or not self.server.overlay_link.accepts(capability):
+                return self.error_message(403, denied)
+            if status == 503:
+                return self.error_message(503, "ChosToken se está cerrando.")
+            if status == 429:
+                return self.error_message(429, "Hay demasiadas fuentes de navegador en espera.")
+            LAST_SEEN[0] = time.monotonic()
+            body = json.dumps(view, separators=(",", ":"), allow_nan=False).encode() if status == 200 else b""
+            return self.send(status, body, "application/json")
         if not self.allowed(route.startswith("/api/")):
             return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         if route == "/api/currency":
@@ -848,7 +943,11 @@ def main():
               file=sys.stderr)
         return 1
     server = None
-    for port in range(args.port, args.port + 10):
+    saved_overlay = obs.load_link() if args.port == 0 else None
+    # Cuando OBS tiene enlace, reutiliza su puerto local si se puede vincular. Un puerto
+    # ocupado nunca es un servidor propio: si no se puede vincular, deja que el SO elija otro.
+    ports = (saved_overlay[0], 0) if saved_overlay else range(args.port, args.port + 10)
+    for port in ports:
         try:
             server = LocalHTTPServer(("127.0.0.1", port), Handler)
             break
@@ -900,10 +999,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        _stopping.set()
-        server.server_close()
-        with _refresh_lock:
+        with _overlay_changed:
+            _stopping.set()
+            _overlay_changed.notify_all()
             pending = _inflight
+        server.server_close()
         if pending:
             pending.wait()
         state.flush_tiles()

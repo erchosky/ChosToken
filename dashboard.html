@@ -389,8 +389,12 @@
     <h2 id="prefsOverlayTitle"><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h2>
     <button id="prefsOverlayClose" class="info" type="button" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button>
   </div>
-  <button id="prefsOverlayBack" type="button" data-i18n="prefs.overlayBack" autofocus>Volver a Preferencias</button>
-  <iframe id="prefsOverlayFrame" aria-labelledby="prefsOverlayTitle" title="Overlay para OBS" data-i18n-title="prefs.overlayTitle"></iframe>
+  <div class="prefs-overlay-actions">
+    <button id="prefsOverlayBack" type="button" data-i18n="prefs.overlayBack" autofocus>Volver a Preferencias</button>
+    <button id="prefsOverlayRotate" type="button" data-i18n="prefs.overlayRotate" data-i18n-title="prefs.overlayRotateHelp">Regenerar enlace</button>
+    <small id="prefsOverlayNotice" class="muted" role="status" hidden></small>
+  </div>
+  <iframe id="prefsOverlayFrame" aria-labelledby="prefsOverlayTitle" title="Overlay para OBS" data-i18n-title="prefs.overlayTitle" referrerpolicy="no-referrer"></iframe>
 </dialog>
 
 <dialog id="connect" aria-labelledby="connectTitle">

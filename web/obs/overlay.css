@@ -173,7 +173,9 @@ main.shell { padding-block: 42px; }
 .speed-row:has(select:disabled) { opacity: .63; }
 .output-actions { margin-top: 15px; padding-top: 14px; border-top: 1px solid var(--border); }
 .copy-button { width: 100%; background: var(--accent); color: #141127; border-color: var(--accent); }
-.copy-button:hover { background: #cabbff; }
+.copy-button:not(:disabled):hover { background: #cabbff; }
+.copy-button:disabled { opacity: .58; cursor: not-allowed; }
+.output-note { margin: 6px 0 0; }
 #overlay-url { width: 100%; margin-top: 9px; padding: 7px; border: 1px solid var(--border); border-radius: 7px; background: var(--inset); color: var(--text); }
 #feedback { min-height: 1.2em; margin: 7px 0 0; color: var(--dim); font-size: .78rem; overflow-wrap: anywhere; }
 #feedback:empty { margin: 0; min-height: 0; }
@@ -196,6 +198,7 @@ main.shell { padding-block: 42px; }
 .overlay-title { flex: 1; min-width: 0; line-height: 1.2; }
 .overlay-title strong { display: block; font-size: 1rem; overflow-wrap: anywhere; }
 .overlay-title small { display: block; margin-top: 3px; font-size: .69rem; color: #bac0d1; }
+.overlay-title .overlay-status { color: #ffd199; }
 .overlay-count { display: grid; justify-items: end; gap: 1px; line-height: 1.15; text-align: right; }
 .overlay-count span { color: #bac0d1; font-size: .67rem; }
 .overlay-count strong { color: var(--tone); font-size: .9rem; }
