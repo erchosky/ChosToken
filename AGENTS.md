@@ -228,7 +228,7 @@ solo con la cabecera `X-ChosToken-Ventana` que un navegador no puede enviar desd
 o `--parent-stdin` simplemente sale con código 1. Con la ventana propia (Chrome/Edge/Brave en modo app) el motor se
 apaga a los 3 minutos sin consultas; si el panel se abrió en un navegador normal, a los 30 minutos.
 
-La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
+La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`. El empaquetador genera las versiones de ensamblado, archivo y producto del ejecutable Windows a partir de ese mismo valor; no las fijes en el lanzador C#.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
 En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o desvincular perfiles secundarios sin borrar sus archivos (`mode="unlink"`, o `mode="discard"` si está pendiente) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.

@@ -54,6 +54,16 @@ class Distribucion(unittest.TestCase):
         self.assertTrue(expected)
         self.assertEqual(expected, inventory(self.root / "extraido" / "ChosToken" / "Proyecto"))
 
+    def test_version_del_exe_windows_procede_del_empaquetador(self):
+        for version, numeric in ((pack.VERSION, ".".join((pack.VERSION.split(".") + ["0"] * 4)[:4])),
+                                 ("2.4", "2.4.0.0")):
+            source = pack.windows_version_source(self.root, version).read_text(encoding="utf-8")
+            self.assertIn(f'AssemblyVersion("{numeric}")', source)
+            self.assertIn(f'AssemblyFileVersion("{numeric}")', source)
+            self.assertIn(f'AssemblyInformationalVersion("{version}")', source)
+        with self.assertRaises(ValueError):
+            pack.windows_version_source(self.root, "1.5.1 beta")
+
     def test_motor_windows_incluye_la_raiz_de_la_app_en_las_rutas_aisladas(self):
         motor = self.root / "motor"
         motor.mkdir()

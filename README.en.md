@@ -56,7 +56,7 @@ ChosToken detects Antigravity and the Gemini Mac app automatically when compatib
 
 ## Download and installation
 
-The latest published version is **1.5**. In [Releases](../../releases/latest), you’ll find a Windows installer, a macOS ZIP, and a full ZIP with both and the editable code. The desktop apps include Python. When an update is available, ChosToken lets you choose when to download it and select **Restart and install**.
+This branch contains the source for **1.5.1**. To install the latest published version, go to [Releases](../../releases/latest). There you’ll find a Windows installer, a macOS ZIP, and a full ZIP with both and the editable code. The desktop apps include Python. When an update is available, ChosToken lets you choose when to download it and select **Restart and install**.
 
 ### macOS
 
