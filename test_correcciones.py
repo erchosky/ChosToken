@@ -216,6 +216,7 @@ class RegresionesAuditoria(unittest.TestCase):
             with sqlite3.connect(db_path) as db:
                 db.execute("CREATE TABLE format(id TEXT)")
                 db.execute("INSERT INTO format VALUES (?)", (parsed_store.format_id(),))
+            db.close()  # «with» no la cierra, y Windows no deja sustituir un archivo abierto
             sample = data / "s.txt"
             sample.write_text("ok")
             cache = utils.FileCache(lambda p: Path(p).read_text())
