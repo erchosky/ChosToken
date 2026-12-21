@@ -329,7 +329,9 @@ export function initProfile({ onExport, onCopy }) {
   byId("pfPlanVerdict").addEventListener("click", () => {
     const usageTab = byId("pfUsageTab");
     if (usageTab.getAttribute("aria-selected") !== "true") pfSelectTab(usageTab);
-    byId("pfAdvisor").scrollIntoView({ behavior: pfCalm.matches ? "auto" : "smooth", block: "nearest" });
+    const advisor = byId("pfAdvisor");
+    advisor.open = true;  // el veredicto lleva al detalle: se despliega aunque estuviera plegado
+    advisor.scrollIntoView({ behavior: pfCalm.matches ? "auto" : "smooth", block: "nearest" });
   });
 
   initProfileEditEvents();

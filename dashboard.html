@@ -365,21 +365,26 @@
             </details>
           </section>
           <div class="pf-kpis" id="pfKpis"></div>
-          <section class="box pf-advisor" id="pfAdvisor" hidden>
-            <div class="head">
+          <!-- Plegados por defecto: se abren al pulsar su cabecera. -->
+          <details class="box pf-advisor pf-fold" id="pfAdvisor" hidden>
+            <summary class="head">
               <h2><i data-icon="sliders"></i><span data-i18n="pf.advisorTitle">¿Te compensa tu plan?</span> <span class="muted" id="pfAdvisorNote"></span></h2>
-              <button id="pfAdvisorConfig"><i data-icon="sliders"></i><span data-i18n="pf.adjustPlans">Ajustar planes</span></button>
+              <span class="pf-fold-chevron" aria-hidden="true"><i data-icon="chevron"></i></span>
+            </summary>
+            <div class="pf-fold-body">
+              <div class="pf-fold-actions"><button id="pfAdvisorConfig"><i data-icon="sliders"></i><span data-i18n="pf.adjustPlans">Ajustar planes</span></button></div>
+              <div class="pf-advisor-list" id="pfAdvisorList"></div>
+              <p class="note pf-advisor-hint" data-i18n="pf.advisorHint">Se calcula solo con tus datos reales: picos diarios de cuota guardados por ChosToken, episodios de límite y tu valor equivalente en API.</p>
             </div>
-            <div class="pf-advisor-list" id="pfAdvisorList"></div>
-            <p class="note pf-advisor-hint" data-i18n="pf.advisorHint">Se calcula solo con tus datos reales: picos diarios de cuota guardados por ChosToken, episodios de límite y tu valor equivalente en API.</p>
-          </section>
-          <section class="box pf-waste" id="pfWaste" hidden>
-            <div class="head">
+          </details>
+          <details class="box pf-waste pf-fold" id="pfWaste" hidden>
+            <summary class="head">
               <h2><i data-icon="calendar"></i><span data-i18n="pf.wasteTitle">Límites alcanzados y ventanas perdidas</span></h2>
-              <span class="muted" data-i18n="pf.wasteSub">Cuota no aprovechada al reiniciarse y días en los que tocaste el 100 %</span>
-            </div>
-            <div id="pfWasteBody"></div>
-          </section>
+              <span class="muted pf-fold-sub" data-i18n="pf.wasteSub">Cuota no aprovechada al reiniciarse y días en los que tocaste el 100 %</span>
+              <span class="pf-fold-chevron" aria-hidden="true"><i data-icon="chevron"></i></span>
+            </summary>
+            <div class="pf-fold-body"><div id="pfWasteBody"></div></div>
+          </details>
           <div class="pf-grid">
             <section class="box"><div class="head"><h2><i data-icon="layers"></i><span data-i18n="pf.breakdown">Desglose de tokens</span></h2>
                 <div class="switch" role="group" data-i18n-aria="pf.cacheToggleAria" aria-label="Incluir la lectura de caché"><button data-pfmix="all" data-i18n="pf.withCache">Con caché leída</button><button data-pfmix="nocache" data-i18n="pf.withoutCache">Sin caché leída</button></div></div>

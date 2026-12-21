@@ -93,7 +93,21 @@
 .pf-kpis span { color: var(--dim); font-size: 13px; font-weight: 550; }
 .pf-kpis small { color: var(--faint); font-size: 12px; }
 .pf-advisor { margin-bottom: var(--pf-gap); }
-.pf-advisor .head { margin-bottom: 12px; }
+/* Secciones plegables de Mi perfil («¿Te compensa tu plan?» y «Límites alcanzados…»): cerradas por defecto. */
+.pf-fold > summary { list-style: none; cursor: pointer; border-radius: 10px; }
+.pf-fold > summary::-webkit-details-marker { display: none; }
+.pf-fold > summary h2 { flex: 1 1 auto; }
+.pf-fold > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.pf-fold-chevron { flex: none; display: inline-flex; color: var(--faint); transition: transform .18s ease; }
+.pf-fold-chevron .icon { width: 18px; height: 18px; }
+.pf-fold > summary:hover .pf-fold-chevron { color: var(--text); }
+.pf-fold[open] > summary .pf-fold-chevron { transform: rotate(180deg); }
+.pf-fold:not([open]) > summary { margin-bottom: 0; }
+.pf-fold-body { margin-top: 12px; }
+.pf-fold-actions { display: flex; justify-content: flex-end; margin-bottom: 10px; }
+.pf-fold-sub { flex-basis: 100%; order: 3; }
+@media (prefers-reduced-motion: reduce) { .pf-fold-chevron { transition: none; } }
+.pf-advisor .head { margin-bottom: 0; }
 .pf-advisor .head h2 { gap: 8px; }
 .pf-advisor .head h2 .muted { font-weight: 450; font-size: 13px; }
 #pfAdvisorConfig { min-height: 32px; padding: 5px 10px; font-size: 12px; }
