@@ -56,7 +56,14 @@ jobs:
             throw "No se generó ChosToken.exe"
           }
 
+      - name: Verificar contrato de vida del WebView2 del ejecutable compilado
+        if: hashFiles('test_native_lifecycle.py') != ''
+        env:
+          CHOSTOKEN_NATIVE_TEST_EXE: ${{ runner.temp }}\salida\dist\Windows\ChosToken.exe
+        run: python -B -m unittest test_native_lifecycle -v
+
   e2e-frontend:
+    timeout-minutes: 12
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -71,3 +78,9 @@ jobs:
           python -m playwright install chromium --with-deps
       - name: Ejecutar pruebas E2E del panel
         run: python -B tests/e2e/run_e2e.py
+      - name: Probar sincronización, recuperación y revocación del overlay en Chromium
+        # La distribución Python ya trae playwright-core y su navegador correspondiente.
+        # No instalar npm ni añadir dependencias de ejecución a la aplicación.
+        run: |
+          export CHOSTOKEN_PLAYWRIGHT_MODULE="$(python -c 'from pathlib import Path; import playwright; print(Path(playwright.__file__).parent / "driver/package")')"
+          CHOSTOKEN_SAMPLE_MS=500 node tests/e2e/obs_perf.cjs --check

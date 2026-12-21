@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
-from chostoken import impact, notifications, pricing, profile as profile_mod, state, updater, utils
+from chostoken import impact, notifications, obs, pricing, profile as profile_mod, state, updater, utils, snapshots
 from chostoken.providers import antigravity, claude, codex, gemini
 
 # ---------------------------------------------------------------- agregado y collect()
@@ -32,6 +32,17 @@ from chostoken.providers import antigravity, claude, codex, gemini
 _last_ingestion: dict = {}
 _FAILED_INGESTION = object()
 _summary_memo = utils.LastResult()
+_profile_merge = (None, None)
+
+def merged_profile(parts, plans):
+    global _profile_merge
+    before, last = _profile_merge
+    key = (dt.date.today(), pricing.PRICES["version"], tuple(sorted(plans.items())), tuple(parts))
+    if before and key[:3] == before[:3] and all(x is y for x, y in zip(key[3], before[3])):
+        return last
+    result = dict(profile_mod.merge_profile_parts(parts), plans=plans)
+    _profile_merge = key, result
+    return result
 
 
 def collect(force: bool = False, scrub: bool = True) -> dict:
@@ -40,6 +51,7 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         pricing.load_prices()
     with utils._lock:
         utils.check_zone()
+        utils.begin_inventory_cycle()
         data_warnings = []
 
         def read_source(source, default, reader, *args):
@@ -76,6 +88,10 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         ):
             if any(cache.has_failures() for cache in caches) and not any(w["source"] == source for w in data_warnings):
                 data_warnings.append({"source": source, "message": "Algunos archivos no se pudieron leer. Se conserva la última lectura disponible."})
+        for label in sorted(utils.incomplete_inventories()):
+            if not any(w["source"] == label for w in data_warnings):
+                data_warnings.append({"source": label, "message":
+                    "Lectura incompleta. Se conserva lo ya conocido del directorio no disponible."})
         if antigravity_sum.get("unknownDateTokens"):
             data_warnings.append({"source": "Antigravity", "message": "El consumo sin fecha se conserva en el histórico, fuera de Hoy y 30 días."})
         if antigravity_sum.get("excludedOtherFamilies"):
@@ -91,13 +107,12 @@ def collect(force: bool = False, scrub: bool = True) -> dict:
         # Cada fuente con su actividad: al usar una herramienta solo se recalcula su parte del perfil.
         parts = (("claude", records), ("codex", codex_records), ("antigravity", antigravity_records),
                  ("gemini", gemini_records))
-        profile_data = utils.safe("perfil", {"streams": []}, lambda: profile_mod.merge_profile_parts([
-            profile_mod._profile_memo[name].get((rows, utils._activity.get(name, ())),
-                                                lambda rows=rows, name=name: profile_mod.profile_part(rows, utils._activity.get(name, ())))
-            for name, rows in parts]))
         plans = {tile.get("name"): tile.get("plan") for tile in providers
                  if isinstance(tile, dict) and tile.get("plan") and tile.get("name")}
-        profile_data = dict(profile_data, plans=plans)
+        profile_data = utils.safe("perfil", {"streams": []}, lambda: merged_profile([
+            profile_mod._profile_memo[name].get((rows, utils._activity.get(name, ())),
+                                                lambda rows=rows, name=name: profile_mod.profile_part(rows, utils._activity.get(name, ())))
+            for name, rows in parts], plans))
         current_state = state.load_state()
         result = {
             "refreshedAt": utils.iso(dt.datetime.now(dt.timezone.utc)),
@@ -315,8 +330,11 @@ def usage_summary(sources):
 
 # ---------------------------------------------------------------- instantánea y refresco
 
-SNAPSHOT = {"body": None, "bar": None, "at": 0.0}
+SNAPSHOT = {"body": None, "bar": None, "overlay": None, "overlay_version": 0, "at": 0.0}
 _refresh_lock = threading.Lock()
+_overlay_changed = threading.Condition(_refresh_lock)
+_OVERLAY_WAIT = 25.0
+_OVERLAY_WAITERS = 8
 _inflight = None
 _pending_force = False
 _forcing = False
@@ -329,29 +347,32 @@ _scrub_in_refresh = threading.local()  # refresh() comprueba los correos sobre e
 def refresh_failed():
     """Hay una lectura anterior visible, pero el último intento terminado falló."""
     with _refresh_lock:
-        return bool(_last_refresh_failed and _inflight is None and SNAPSHOT["body"] is not None)
+        return bool(_last_refresh_failed and _inflight is None and (SNAPSHOT["body"] is not None or SNAPSHOT.get("document") is not None))
 
 
 def refresh(force: bool = False):
     """Publica todas las vistas de la misma lectura. La barra solo necesita el límite más bajo."""
+    global _last_refresh_failed
+    local_day = dt.date.today()
     _scrub_in_refresh.on = True
     try:
         data = collect(force=force)
     finally:
         _scrub_in_refresh.on = False
     hidden = set(data.get("hiddenTiles") or [])
-    alerts = utils.safe("notificaciones", [], notifications.evaluate_notifications, data["providers"], hidden)
+    # Una sola lectura de las preferencias para las tres reglas y el formato de bandeja.
+    with _refresh_lock:
+        pref_revision = SNAPSHOT.get("pref_revision", 0)
+        previous = SNAPSHOT.get("document")
     current_state = state.load_state()
     notify_enabled = bool(state.get_pref("notifyEnabled", current_state))
     lang = state.get_pref("lang", current_state)
-    data["alerts"] = alerts
-    data["notifyEnabled"] = notify_enabled
-    data["lang"] = lang
-    body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
-    if b"@" in body:  # una sola serialización si no hay ninguna arroba (lo normal)
-        data = utils.private_copy(data)
-        alerts = data["alerts"]
-        body = json.dumps(data, separators=(",", ":"), allow_nan=False).encode()
+    alerts = utils.safe("notificaciones", [], lambda: notifications.evaluate_notifications(
+        data["providers"], hidden, notify_enabled=notify_enabled,
+        low_percent=state.get_pref("notifyLowPercent", current_state),
+        notify_reset=state.get_pref("notifyReset", current_state)))
+    data = dict(data, alerts=alerts, notifyEnabled=notify_enabled, lang=lang)
+    document = snapshots.Document(data, previous)
     bar = []
     for provider in data["providers"]:
         if provider.get("status") != "ok" or state.tile_hidden(provider, hidden):
@@ -363,21 +384,29 @@ def refresh(force: bool = False):
                         "stale": bool(provider.get("stale") or provider.get("cachedAt")),
                         "cachedAt": provider.get("cachedAt"),
                         "remaining": max(0, min(100, 100 - max(used)))})
-    bar_body = json.dumps(bar, separators=(",", ":"), allow_nan=False).encode()
-    compact_body = json.dumps(
-        {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts},
-        separators=(",", ":"), allow_nan=False,
-    ).encode()
-    with _refresh_lock:
-        SNAPSHOT.update(body=body, bar=bar_body, compact=compact_body, bar_rows=bar,
+    bar_body = snapshots.encode(bar)
+    compact_values = {"bar": bar, "notifyEnabled": notify_enabled, "lang": lang, "alerts": alerts}
+    compact_body = snapshots.encode(compact_values)
+    # El overlay publica solo una proyección independiente del JSON privado del panel.
+    overlay = utils.safe("overlay OBS", obs.empty("unavailable"), obs.project, data)
+    with _overlay_changed:
+        # No pisar un cambio de preferencias que coincidió con esta lectura.
+        if SNAPSHOT.get("pref_revision", 0) != pref_revision:
+            compact_values.update(SNAPSHOT.get("pref_edits", {}))
+            compact_body = None
+        SNAPSHOT.update(body=None, document=document, bar=bar_body, compact=compact_body,
+                        compact_values=compact_values, overlay=overlay,
+                        overlay_version=SNAPSHOT.get("overlay_version", 0) + 1, overlay_day=local_day,
                         at=time.monotonic(), refreshed=data.get("refreshedAt"))
+        _last_refresh_failed = False
+        _overlay_changed.notify_all()
     utils.safe("caché de historial", None, lambda: utils.save_disk_cache(defer=True))
 
 
 def refresh_in_background(force=False):
     """Agrupa ventanas y conserva una petición manual si la lectura era automática."""
     global _inflight, _forcing, _pending_force
-    with _refresh_lock:
+    with _overlay_changed:
         if _inflight is not None:
             _pending_force |= force and not _forcing
             return _inflight
@@ -386,17 +415,20 @@ def refresh_in_background(force=False):
             done.set()
             return done
         _inflight, _forcing = done, force
+        if SNAPSHOT.get("overlay") is None:
+            _overlay_changed.notify_all()
 
     def run():
         global _inflight, _forcing, _pending_force, _last_refresh_failed
         while True:
             result = utils.safe("refresco", _FAILED_REFRESH, refresh, _forcing)
-            with _refresh_lock:
+            with _overlay_changed:
                 if _pending_force:
                     _pending_force, _forcing = False, True
                     continue
                 _last_refresh_failed = result is _FAILED_REFRESH
                 _inflight, _forcing = None, False
+                _overlay_changed.notify_all()
                 done.set()
                 return
 
@@ -546,6 +578,9 @@ class LocalHTTPServer(ThreadingHTTPServer):
         self.capability = secrets.token_hex(32)
         self.allow_reuse_address = utils.SYSTEM != "Windows"
         super().__init__(address, handler)
+        self.overlay_link = obs.Link(self.server_port)
+        self.overlay_epoch = secrets.token_hex(8)
+        self.overlay_waiters = threading.BoundedSemaphore(_OVERLAY_WAITERS)
 
     @property
     def launch_url(self):
@@ -558,14 +593,15 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def send(self, status: int, body: bytes, kind: str):
+    def send(self, status: int, body: bytes, kind: str, *, allow_same_origin_frame=False):
         self.send_response(status)
         self.send_header("Content-Type", kind)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         if status != 204:
             self.send_header("Content-Length", str(len(body)))
-        self.send_header("Content-Security-Policy", "frame-ancestors 'none'; connect-src 'self'; base-uri 'none'")
+        frame_ancestors = "'self'" if allow_same_origin_frame else "'none'"
+        self.send_header("Content-Security-Policy", f"frame-ancestors {frame_ancestors}; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
         if getattr(self, "usage_updating", _inflight is not None):
@@ -608,7 +644,8 @@ class Handler(BaseHTTPRequestHandler):
                                  daemon=True).start()
             return self.send(200, b"{}", "application/json")
         if self.path not in ("/api/profiles", "/api/currency", "/api/prefs", "/api/aliases", "/api/tiles",
-                             "/api/actualizacion", "/api/perfil", "/api/perfil/exportar") or not self.allowed(True):
+                             "/api/actualizacion", "/api/perfil", "/api/perfil/exportar",
+                             "/api/overlay-obs/link") or not self.allowed(True):
             return self.send(403, b"Acceso denegado", "text/plain")
         payload = None
         limit = {"/api/perfil": profile_mod.PROFILE_BODY_MAX, "/api/perfil/exportar": profile_mod.EXPORT_BODY_MAX}.get(self.path, 512)
@@ -623,6 +660,18 @@ class Handler(BaseHTTPRequestHandler):
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise ValueError
+            if self.path == "/api/overlay-obs/link":
+                action = payload.get("action")
+                if action not in ("ensure", "rotate"):
+                    raise ValueError
+                try:
+                    link = self.server.overlay_link.issue(rotate=action == "rotate", scope=obs.scope_from_payload(payload))
+                except OSError:
+                    return self.error_message(503, "No se pudo guardar el enlace de OBS.")
+                if action == "rotate":
+                    with _overlay_changed:
+                        _overlay_changed.notify_all()
+                return self.send(200, json.dumps(link).encode(), "application/json")
             if self.path in ("/api/currency", "/api/prefs"):
                 # /api/currency se mantiene por compatibilidad con paneles ya abiertos.
                 name, value = (("currency", payload["currency"]) if self.path == "/api/currency"
@@ -631,6 +680,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 if not state.save_state(name, value):
                     return self.send(503, b"Sin acceso al estado", "text/plain")
+                if name in ("notifyEnabled", "lang"):
+                    with _refresh_lock:
+                        SNAPSHOT["pref_revision"] = SNAPSHOT.get("pref_revision", 0) + 1
+                        SNAPSHOT.setdefault("pref_edits", {})[name] = value
+                        if "compact_values" in SNAPSHOT:
+                            SNAPSHOT["compact_values"] = dict(SNAPSHOT["compact_values"], **{name: value})
+                            SNAPSHOT["compact"] = None
                 return self.send(200, b"{}", "application/json")
             if self.path == "/api/aliases":
                 if "key" not in payload:
@@ -674,11 +730,84 @@ class Handler(BaseHTTPRequestHandler):
             return self.error_message(503, "No se pudo abrir la terminal. Usa la configuración manual.")
         self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
+    def _wait_overlay(self, previous, capability, scope):
+        """Espera la publicación de la app; no consulta fuentes ni hace E/S de red bajo el bloqueo."""
+        deadline = time.monotonic() + _OVERLAY_WAIT
+        waiting = False
+        try:
+            with _overlay_changed:
+                while True:
+                    if not self.server.overlay_link.accepts(capability, scope):
+                        return 403, None
+                    if _stopping.is_set():
+                        return 503, None
+                    now = time.monotonic()
+                    view = SNAPSHOT.get("overlay")
+                    stale_in = SNAPSHOT["at"] + obs.STALE_AFTER - now
+                    local_now = dt.datetime.now()
+                    published_day = SNAPSHOT.get("overlay_day")
+                    if published_day is not None:
+                        if published_day != local_now.date():
+                            stale_in = 0  # ya no corresponde al «hoy» que muestra la tarjeta
+                        else:
+                            midnight = dt.datetime.combine(published_day + dt.timedelta(days=1), dt.time())
+                            stale_in = min(stale_in, (midnight - local_now).total_seconds())
+                    if view is None:
+                        status = "loading" if _inflight is not None else "unavailable"
+                    elif _last_refresh_failed or stale_in <= 0:
+                        status = "stale"
+                    else:
+                        status = view["status"]
+                    revision = f'{self.server.overlay_epoch}:{SNAPSHOT.get("overlay_version", 0)}:{status}'
+                    expired, resets_in = obs.quota_clock(view, scope, local_now.astimezone()) if view and status == "ok" else ((), None)
+                    if expired:
+                        revision += ":" + ",".join(expired)
+                    if previous != revision:
+                        return 200, dict(view or obs.empty(status), status=status, revision=revision, _expired_quotas=expired)
+                    remaining = deadline - now
+                    if remaining <= 0:
+                        return 204, None
+                    if not waiting:
+                        waiting = self.server.overlay_waiters.acquire(blocking=False)
+                        if not waiting:
+                            return 429, None
+                    if view is not None and status != "stale":
+                        remaining = min(remaining, stale_in)
+                    if resets_in is not None:
+                        remaining = min(remaining, resets_in)
+                    _overlay_changed.wait(remaining)
+        finally:
+            if waiting:
+                self.server.overlay_waiters.release()
+
     def do_GET(self):
         try:
-            route = urllib.parse.urlsplit(self.path).path  # sin «?embed=1» y similares
+            target = urllib.parse.urlsplit(self.path)
+            route = target.path  # sin «?embed=1» y similares
         except ValueError:
             return self.error_message(400, "Solicitud no permitida.")
+        if route == "/api/overlay-obs/feed":
+            denied = "Abre el overlay con un enlace de ChosToken vigente."
+            if not self.allowed():
+                return self.error_message(403, denied)
+            capability = self.headers.get("X-ChosToken-Overlay", "")
+            try:
+                # Si el identificador es de otra sesión, se devuelve el estado actual al instante.
+                fields = urllib.parse.parse_qs(target.query, max_num_fields=4, keep_blank_values=True)
+                scope = obs.scope_from_query(fields)
+                previous = fields.get("after", [""])[0]
+            except ValueError:
+                return self.error_message(400, "Solicitud no permitida.")
+            status, view = self._wait_overlay(previous, capability, scope)
+            if status == 403 or not self.server.overlay_link.accepts(capability, scope):
+                return self.error_message(403, denied)
+            if status == 503:
+                return self.error_message(503, "ChosToken se está cerrando.")
+            if status == 429:
+                return self.error_message(429, "Hay demasiadas fuentes de navegador en espera.")
+            LAST_SEEN[0] = time.monotonic()
+            body = snapshots.encode(obs.filter_scope(view, scope)) if status == 200 else b""
+            return self.send(status, body, "application/json")
         if not self.allowed(route.startswith("/api/")):
             return self.error_message(403, "Acceso denegado. Abre ChosToken desde la aplicación.")
         if route == "/api/currency":
@@ -698,6 +827,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, (utils.HERE / "assets/logo.png").read_bytes(), "image/png")
             except OSError:
                 return self.send(404, b"No encontrado", "text/plain")
+        if route == "/overlay-obs":
+            try:
+                source = urllib.parse.parse_qs(target.query).get("vista") == ["obs"]
+                body = (utils.HERE / "web/obs" / ("source.html" if source else "index.html")).read_bytes()
+            except OSError:
+                return self.send(404, b"No encontrado", "text/plain")
+            return self.send(200, body, "text/html; charset=utf-8", allow_same_origin_frame=True)
         if route.startswith("/web/"):
             status_code, resolved = resolve_web_asset(route)
             if status_code != 200 or resolved is None:
@@ -714,6 +850,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, b"chostoken", "text/plain")
         if route in ("/", "/index.html"):
             return self.send(200, (utils.HERE / "dashboard.html").read_bytes(), "text/html; charset=utf-8")
+        if route == "/api/usage-profile":
+            with _refresh_lock:
+                document = SNAPSHOT.get("document")
+            if document is None:
+                return self.send(202, b'{"loading":true}', "application/json")
+            return self.send(200, document.bytes("profile"), "application/json")
         if route == "/api/usage":
             LAST_SEEN[0] = time.monotonic()
             query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
@@ -721,7 +863,7 @@ class Handler(BaseHTTPRequestHandler):
             bar = query.get("bar") == ["1"]
             compact = query.get("compact") == ["1"]
             light = bar or compact
-            first = SNAPSHOT["body"] is None
+            first = SNAPSHOT["body"] is None and SNAPSHOT.get("document") is None
             done = _inflight
             if force or first or time.monotonic() - SNAPSHOT["at"] > 45:
                 done = refresh_in_background(force)
@@ -730,31 +872,22 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send(202, b'{"loading":true}', "application/json")
             # El cuerpo, su fecha y la señal de actualización corresponden a la misma lectura.
             with _refresh_lock:
-                if compact:
-                    bar_rows = SNAPSHOT.get("bar_rows")
-                    raw_bar = SNAPSHOT.get("bar")
-                    body = None
-                    if bar_rows is None and raw_bar is not None:
-                        try:
-                            bar_rows = json.loads(raw_bar)
-                        except ValueError:
-                            bar_rows = None
-                    if bar_rows is not None:
-                        current_state = state.load_state()
-                        body = json.dumps({
-                            "bar": bar_rows,
-                            "notifyEnabled": bool(state.get_pref("notifyEnabled", current_state)),
-                            "lang": state.get_pref("lang", current_state),
-                            "alerts": notifications.current_alerts(),
-                        }, separators=(",", ":"), allow_nan=False).encode()
-                else:
-                    body = SNAPSHOT["bar" if bar else "body"]
+                compact_values = SNAPSHOT.get("compact_values") if compact else None
+                document = SNAPSHOT.get("document") if not light else None
+                body = SNAPSHOT.get("compact" if compact else "bar" if bar else "body")
                 refreshed = SNAPSHOT.get("refreshed")
                 self.usage_updating = _inflight is not None
-            if body is None:
-                return self.send(202 if self.usage_updating else 503, b'{"loading":true}', "application/json")
             if not light and refreshed and self.headers.get("X-ChosToken-Since") == refreshed:
                 return self.send(204, b"", "application/json")
+            if compact and body is None and compact_values is not None:
+                body = snapshots.encode(compact_values)
+                with _refresh_lock:
+                    if compact_values is SNAPSHOT.get("compact_values"):
+                        SNAPSHOT["compact"] = body
+            if document is not None:
+                body = document.bytes("panel" if query.get("view") == ["panel"] else "full")
+            if body is None:
+                return self.send(202 if self.usage_updating else 503, b'{"loading":true}', "application/json")
             return self.send(200, body, "application/json")
         self.send(404, b"No encontrado", "text/plain")
 
@@ -841,7 +974,11 @@ def main():
               file=sys.stderr)
         return 1
     server = None
-    for port in range(args.port, args.port + 10):
+    saved_overlay = obs.load_link() if args.port == 0 else None
+    # Cuando OBS tiene enlace, reutiliza su puerto local si se puede vincular. Un puerto
+    # ocupado nunca es un servidor propio: si no se puede vincular, deja que el SO elija otro.
+    ports = (saved_overlay[0], 0) if saved_overlay else range(args.port, args.port + 10)
+    for port in ports:
         try:
             server = LocalHTTPServer(("127.0.0.1", port), Handler)
             break
@@ -893,10 +1030,11 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        _stopping.set()
-        server.server_close()
-        with _refresh_lock:
+        with _overlay_changed:
+            _stopping.set()
+            _overlay_changed.notify_all()
             pending = _inflight
+        server.server_close()
         if pending:
             pending.wait()
         state.flush_tiles()

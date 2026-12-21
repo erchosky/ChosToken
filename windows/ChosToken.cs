@@ -19,7 +19,6 @@ using Microsoft.Web.WebView2.Core;
 
 [assembly: System.Reflection.AssemblyTitle("ChosToken")]
 [assembly: System.Reflection.AssemblyProduct("ChosToken")]
-[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
 
 sealed class ChosToken : Form
 {
@@ -55,7 +54,10 @@ sealed class ChosToken : Form
     bool exiting, refreshing, pending, pendingPoll, browser, startHidden, creatingWeb;
     System.Threading.EventWaitHandle showSignal;
     System.Threading.RegisteredWaitHandle showWait;
+    const int MaxEngineRetries = 5;
+    bool retryPaused, verifyingUpdate, wasMinimized;
     int failures, pollFailures;
+    bool PanelPresented { get { return Visible && WindowState != FormWindowState.Minimized; } }
     long lastWebRecovery;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -303,6 +305,12 @@ sealed class ChosToken : Form
         Show();
         WindowState = FormWindowState.Normal;
         Activate();
+        PresentPanel();
+    }
+
+    void PresentPanel()
+    {
+        if (!PanelPresented || creatingWeb || browser || exiting) return;
         if (web == null) {
             if (address != null) Forget(Display(address));
         } else if (web.CoreWebView2 != null) {
@@ -344,8 +352,9 @@ sealed class ChosToken : Form
 
     async void StartEngine()
     {
-        if (exiting || engine != null) return;
+        if (exiting || retryPaused || engine != null) return;
         var child = new Process();
+        engine = child;  // también dirige los errores de preparación al mismo presupuesto de reintentos
         try {
             Directory.CreateDirectory(data);
             var info = new ProcessStartInfo(EngineExecutable(),
@@ -364,7 +373,6 @@ sealed class ChosToken : Form
             info.EnvironmentVariables["PYTHONUTF8"] = "1";
             info.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";
             child.StartInfo = info;
-            engine = child;
             child.Start();
             AttachToJob(jobHandle, child);
             child.EnableRaisingEvents = true;
@@ -385,7 +393,7 @@ sealed class ChosToken : Form
             address = url;
             pollFailures = 0;
             RefreshUsage(false);
-            if (Visible) await Display(url);  // oculta, WebView2 se crea al abrir el panel
+            if (PanelPresented) await Display(url);  // oculta, WebView2 se crea al abrir el panel
         } catch (Exception ex) {
             LogErrorLine("Error al arrancar el motor: " + ex.GetType().Name);
             Recover(child);
@@ -423,7 +431,7 @@ sealed class ChosToken : Form
         openBrowser.Visible = true;
         message.BringToFront();
         openBrowser.BringToFront();
-        if (launchWhenVisible && Visible) OpenFallbackBrowser();
+        if (launchWhenVisible && PanelPresented) OpenFallbackBrowser();
     }
 
     void OnWebProcessFailed(WebView2 stopped, CoreWebView2ProcessFailedKind kind)
@@ -455,7 +463,7 @@ sealed class ChosToken : Form
 
     async Task Display(Uri url, bool launchBrowserOnFailure = true)
     {
-        if (creatingWeb || browser || !Visible) return;
+        if (creatingWeb || browser || !PanelPresented) return;
         var current = web;
         creatingWeb = true;
         try {
@@ -494,7 +502,7 @@ sealed class ChosToken : Form
             if (exiting || !ReferenceEquals(address, url) || web != current) return;
             browser = false;
             openBrowser.Visible = false;
-            if (!Visible) return;
+            if (!PanelPresented) return;
             current.Source = url;
             current.BringToFront();
         } catch (Exception ex) {
@@ -504,7 +512,7 @@ sealed class ChosToken : Form
             UseBrowserFallback(url, launchBrowserOnFailure);
         } finally {
             creatingWeb = false;
-            if (!exiting && Visible && address != null && !ReferenceEquals(address, url)) Forget(Display(address));
+            if (!exiting && PanelPresented && address != null && !ReferenceEquals(address, url)) Forget(Display(address));
         }
     }
 
@@ -525,35 +533,47 @@ sealed class ChosToken : Form
 
     // El motor comprobó el SHA-256 al descargar, pero la carpeta de datos la puede escribir cualquier programa
     // del usuario: justo antes de abrirlo con permisos de administrador se vuelve a comparar con listo.json.
-    bool UpdateSetupIntact()
+    FileStream OpenVerifiedSetup()
     {
         try {
-            var ready = new FileInfo(Path.Combine(UpdateFolder, "listo.json"));
-            if (!ready.Exists || ready.Length > 4096) return false;
-            var expected = Regex.Match(File.ReadAllText(ready.FullName, Encoding.UTF8),
-                "\"sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
-            if (!expected.Success) return false;
-            using (var stream = File.OpenRead(UpdateSetup))
-            using (var sha = SHA256.Create()) {
-                var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
-                return hash == expected.Groups[1].Value;
-            }
+            return VerifiedSetupStream(UpdateSetup, Path.Combine(UpdateFolder, "listo.json"));
         } catch (Exception ex) {
             LogErrorLine("Error al comprobar el instalador: " + ex.GetType().Name);
-            return false;
+            return null;
         }
+    }
+
+    internal static FileStream VerifiedSetupStream(string setup, string readyPath)
+    {
+        var ready = new FileInfo(readyPath);
+        if (!ready.Exists || ready.Length > 4096) return null;
+        var stamp = ready.LastWriteTimeUtc;
+        var readyText = File.ReadAllText(readyPath, Encoding.UTF8);
+        var expected = Regex.Match(readyText, "\"sha256\"\\s*:\\s*\"([0-9a-f]{64})\"");
+        FileStream stream = null;
+        try {
+            if (expected.Success) {
+                stream = File.OpenRead(setup);
+                using (var sha = SHA256.Create()) {
+                    var hash = BitConverter.ToString(sha.ComputeHash(stream)).Replace("-", "").ToLowerInvariant();
+                    if (hash == expected.Groups[1].Value) {
+                        // El instalador conserva denegada la escritura/el borrado hasta arrancarlo.
+                        var verified = stream;
+                        stream = null;
+                        return verified;
+                    }
+                }
+            }
+            // Invalida solo este marcador, no el árbol de una descarga nueva que haya llegado.
+            if (File.GetLastWriteTimeUtc(readyPath) == stamp && File.ReadAllText(readyPath, Encoding.UTF8) == readyText)
+                File.Delete(readyPath);
+            return null;
+        } finally { if (stream != null) stream.Dispose(); }
     }
 
     // Devuelve true si el instalador quedó en marcha y la app debe cerrarse.
     bool RunUpdateSetup()
     {
-        if (!UpdateSetupIntact()) {
-            try { Directory.Delete(UpdateFolder, true); } catch { }
-            MessageBox.Show(this, Idioma.T(
-                "El instalador descargado ha cambiado desde que se comprobó y se ha borrado. Busca la actualización otra vez desde el panel.",
-                "The downloaded installer changed after verification and was deleted. Check for the update again from the panel."), "ChosToken");
-            return false;
-        }
         var info = new ProcessStartInfo(UpdateSetup, "/SILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS /SP-") {
             UseShellExecute = true, WorkingDirectory = UpdateFolder
         };
@@ -589,16 +609,27 @@ sealed class ChosToken : Form
         } catch { }
     }
 
-    void InstallUpdate()
+    async void InstallUpdate()
     {
-        if (exiting) return;
-        if (!UpdateReady()) {
-            MessageBox.Show(this, Idioma.T("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "No new version has been downloaded. Check again from the panel."), "ChosToken");
-            return;
-        }
-        if (!RunUpdateSetup()) return;
-        exiting = true;
-        Close();
+        if (exiting || verifyingUpdate) return;
+        verifyingUpdate = true;
+        try {
+            if (!UpdateReady()) {
+                MessageBox.Show(this, Idioma.T("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "No new version has been downloaded. Check again from the panel."), "ChosToken");
+                return;
+            }
+            using (var verified = await Task.Run(new Func<FileStream>(OpenVerifiedSetup))) {
+                if (exiting || IsDisposed) return;
+                if (verified == null) {
+                    MessageBox.Show(this, Idioma.T("No se pudo verificar el instalador. Busca la actualización otra vez desde el panel.",
+                        "The installer could not be verified. Check for the update again from the panel."), "ChosToken");
+                    return;
+                }
+                if (!RunUpdateSetup()) return;
+            }
+            exiting = true;
+            Close();
+        } finally { verifyingUpdate = false; }
     }
 
     static void StopChild(Process child, int waitMs)
@@ -613,6 +644,11 @@ sealed class ChosToken : Form
         try { child.Dispose(); } catch { }
     }
 
+    internal static int NextRetryDelay(int failures)
+    {
+        return failures >= MaxEngineRetries ? 0 : Math.Min(30000, 1000 << (failures + 1));
+    }
+
     async void Recover(Process child)
     {
         try {
@@ -625,10 +661,18 @@ sealed class ChosToken : Form
             DisposeWebView();
             await Task.Run(() => StopChild(child, 1500));
             if (exiting || IsDisposed) return;
+            if (NextRetryDelay(failures) == 0) {
+                retryPaused = true;
+                tray.Text = Idioma.T("ChosToken · Motor detenido", "ChosToken · Engine stopped");
+                message.Text = Idioma.T("El motor no arranca. Elige «Actualizar ahora» en la bandeja para reintentarlo.",
+                    "The engine won't start. Choose 'Refresh now' in the tray to retry.");
+                message.BringToFront();
+                return;
+            }
             tray.Text = Idioma.T("ChosToken · Reconectando", "ChosToken · Reconnecting");
             message.Text = Idioma.T("Motor desconectado. Volviendo a intentarlo…", "Engine disconnected. Retrying…");
             message.BringToFront();
-            await Task.Delay(Math.Min(30000, 1000 << Math.Min(++failures, 5)));
+            await Task.Delay(NextRetryDelay(failures++));
             if (!exiting && !IsDisposed) StartEngine();
         } catch (Exception ex) {
             LogErrorLine("Error al reconectar el motor: " + ex.GetType().Name);
@@ -637,6 +681,12 @@ sealed class ChosToken : Form
 
     async void RefreshUsage(bool force)
     {
+        if (retryPaused && force && !exiting) {
+            retryPaused = false;
+            failures = pollFailures = 0;
+            StartEngine();
+            return;
+        }
         pending |= force;
         if (refreshing || address == null || exiting) return;
         refreshing = true;
@@ -674,12 +724,12 @@ sealed class ChosToken : Form
                         if (tray.Text != label) tray.Text = label;
                         if (compact != null) ShowProactiveAlerts(compact);
                     }
-                    failures = 0;
+                    if (!loading) failures = 0;
                     pollFailures = 0;
                     if (loading || reply.Headers.Contains("X-ChosToken-Updating")) {
                         await Task.Delay(250);
                         pendingPoll = true;
-                    } else if (Visible && web != null && web.CoreWebView2 != null) {
+                    } else if (PanelPresented && web != null && web.CoreWebView2 != null) {
                         Forget(web.ExecuteScriptAsync("window.load && void load(false)"));
                     }
                 }
@@ -894,6 +944,16 @@ sealed class ChosToken : Form
     protected override void OnResize(EventArgs e)
     {
         base.OnResize(e);
+        var minimized = WindowState == FormWindowState.Minimized;
+        if (minimized != wasMinimized) {
+            wasMinimized = minimized;
+            if (minimized) {
+                if (web != null && web.CoreWebView2 != null)
+                    Forget(web.ExecuteScriptAsync("window.setPanelOpen && setPanelOpen(false)"));
+            } else if (PanelPresented) {
+                PresentPanel();
+            }
+        }
         UpdateTopGrip();
         if (nativeMaximize != null) {
             bool maximized = WindowState == FormWindowState.Maximized;

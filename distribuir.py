@@ -125,10 +125,13 @@ def discover_tree(folder: str, extensions: tuple[str, ...], source: Path | None 
 
 def panel_files(source: Path | None = None) -> tuple[str, ...]:
     """Archivos necesarios para ejecutar el motor y servir el panel modular."""
+    root = ROOT if source is None else source
+    overlays = ("web/obs/index.html", "web/obs/source.html")
     return (
         PANEL_BASE
         + discover_tree("chostoken", (".py",), source)
         + discover_tree("web", WEB_EXTENSIONS, source)
+        + tuple(name for name in overlays if (root / name).is_file())
     )
 
 
@@ -144,7 +147,8 @@ WIZARD_ART = tuple(f"windows/{name}" for name in (
     "asistente-pequeno-55.png", "asistente-pequeno-110.png",
 ))
 _OPTIONAL_PROJECT_FILES = tuple(
-    name for name in ("README.md", "README.en.md", "CONTRIBUTING.md", "test_i18n.py")
+    name for name in ("README.md", "README.en.md", "CONTRIBUTING.md", "test_i18n.py",
+                      "test_native_lifecycle.py", "tests/e2e/panel_perf.py")
     if (ROOT / name).is_file()
 )
 PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
@@ -152,7 +156,9 @@ PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
     "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
-    "test_ingestion_regression.py", "test_perfil.py", "probar_offline.py",
+    "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py",
+    "test_qa_harness.py", "test_motor_incremental.py", "test_windows_console_startup.py", "tests/perf_motor.py", "tests/e2e/run_e2e.py", "tests/e2e/obs_fixture.py",
+    "tests/e2e/obs_perf.cjs", "tests/e2e/obs_dom.cjs", "probar_offline.py",
 ) + _OPTIONAL_PROJECT_FILES
 
 
@@ -384,8 +390,13 @@ def windows_compiler():
     raise RuntimeError("No se encontró el compilador de C# (.NET SDK o .NET Framework 4.8 csc.exe).")
 
 
-def prune_windows_motor(motor: Path):
-    """Quita del Python embebido de Windows lo mismo que se quita en Mac."""
+def prepare_windows_motor(motor: Path):
+    """Recorta el Python embebido de Windows y añade la raíz de la app a sus rutas."""
+    paths = motor / "python314._pth"
+    entries = paths.read_text(encoding="utf-8").splitlines()
+    if ".." not in entries:
+        paths.write_text("\n".join([*entries, "..", ""]), encoding="utf-8")
+
     for item in motor.iterdir():
         if (item.suffix == ".pyd" and item.name.startswith(EXT_EXCLUDE)) or item.name.startswith(WIN_EXTRA_EXCLUDE):
             item.unlink()
@@ -399,13 +410,34 @@ def prune_windows_motor(motor: Path):
     pruned.replace(archive)
 
 
+def windows_version_source(work, version):
+    """Genera los metadatos de Propiedades del EXE desde la misma versión que el Setup."""
+    if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,3}", version):
+        raise ValueError("La versión de Windows debe ser numérica")
+    parts = version.split(".")
+    if any(int(part) > 65534 for part in parts):
+        raise ValueError("Componente de versión fuera del rango de .NET")
+    numeric = ".".join(parts + ["0"] * (4 - len(parts)))
+    path = work / "ChosToken.Version.cs"
+    path.write_text(
+        f'[assembly: System.Reflection.AssemblyVersion("{numeric}")]\n'
+        f'[assembly: System.Reflection.AssemblyFileVersion("{numeric}")]\n'
+        f'[assembly: System.Reflection.AssemblyInformationalVersion("{version}")]\n', encoding="utf-8")
+    return path
+
+
 def windows(work, out, info, sdk_cache=None, source=None):
     out.mkdir(parents=True)
     net = unpack("net.zip", work, sdk_cache) / "build/.NETFramework/v4.8"
     wv = unpack("wv.zip", work, sdk_cache)
     shutil.copytree(unpack("win.zip", work, sdk_cache), out / "motor")
-    prune_windows_motor(out / "motor")
+    prepare_windows_motor(out / "motor")
     copy_files(out, panel_files(source) if source is not None else PANEL, source)
+    if platform.system() == "Windows":
+        # El ._pth debe bastar para cargar la app con el mismo motor que usará el lanzador.
+        with tempfile.TemporaryDirectory() as data:
+            run(out / "motor/python.exe", "-B", "-c", "import ai_usage, chostoken",
+                cwd=data, env=dict(os.environ, CHOSTOKEN_DATA=data), timeout=30)
     write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))
@@ -433,7 +465,8 @@ def windows(work, out, info, sdk_cache=None, source=None):
         flags.append("-deterministic")
     run(*cmd, *flags, "-win32icon:" + str(work / "app.ico"),
         "-win32manifest:" + str(source_file("windows/app.manifest", source)), "-out:" + str(out / "ChosToken.exe"),
-        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)))
+        *["-r:" + str(path) for path in refs], str(source_file("windows/ChosToken.cs", source)),
+        str(windows_version_source(work, VERSION)))
 
 
 def inno_compiler():

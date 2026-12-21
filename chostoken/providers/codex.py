@@ -233,17 +233,17 @@ def renew_codex(path: Path) -> dict | None:
 def codex_profiles() -> list[dict]:
     """Perfiles de Codex: ~/.codex y ~/.codex-<nombre> (CODEX_HOME), uno por cuenta."""
     folders = [utils.CODEX_DIR, utils.HOME / ".codex"] + [
-        Path(p) for p in sorted(glob.glob(str(utils.HOME / ".codex[-_.]*"))) if os.path.isdir(p)
+        p for p in sorted(utils.profile_candidates(utils.HOME, ".codex"))
     ]
     profiles, seen = [], set()
     detached = state.unlinked_profiles()
     for folder in folders:
         if not utils.local_source(folder) or not state.profile_linked("codex", folder, detached):
             continue
-        if folder.resolve() in seen or not folder.exists():
+        if folder.resolve() in seen:
             continue
         seen.add(folder.resolve())
-        if not any((folder / f).exists() for f in ("auth.json", "sessions", "archived_sessions", "generated_images")):
+        if not utils.profile_has_sources(folder, ("auth.json", "sessions", "archived_sessions", "generated_images")):
             continue
         info = {"dir": folder, "account": None, "email": None, "plan": None,
                 "label": state.profile_label(folder, "codex")}
@@ -334,20 +334,99 @@ def codex_live_limits(force: bool) -> dict:
 
 
 _codex_memo = utils.LastResult()
+# Puntuaciones por copia y contribuciones por sesión. Solo almacenes activos, sin textos.
+_codex_scores = {}
+_codex_parts = {}
+
+
+def _same_prefix(old, rows):
+    # El lector incremental copia la lista, pero comparte sus tuplas inmutables.
+    return len(old) < len(rows) and all(a is b for a, b in zip(old, rows))
+
+
+def _copy_score(path, rows, current):
+    cached = _codex_scores.get(path)
+    if cached and cached[0] is rows:
+        score = cached[1]
+    else:
+        start, tokens, priced = 0, 0, 0
+        if cached and _same_prefix(cached[0], rows):
+            start = len(cached[0])
+            tokens, priced = cached[1]
+        for i in range(start, len(rows)):
+            tokens += rows[i][4]
+            priced += rows[i][6] is not None
+        score = (tokens, priced)
+    current[path] = (rows, score)
+    return score
+
+
+def _session_part(session, rows, tool, subagent, today, cutoff, current):
+    key = (tool, subagent, today, cutoff, pricing.PRICES["version"], utils._zone)
+    cached = _codex_parts.get(session)
+    if cached and cached[0] is rows and cached[1] == key:
+        current[session] = cached
+        return cached[2:]
+    if cached and cached[1] == key and _same_prefix(cached[0], rows):
+        start = len(cached[0])
+        out = list(cached[2])
+        stats = dict(cached[3], models=cached[3]["models"].copy())
+    else:
+        start, out = 0, []
+        stats = {"today": 0, "days30": 0, "total": 0, "cost": 0.0, "cost30": 0.0,
+                 "costToday": 0.0, "first": rows[0][0], "last": rows[0][0], "models": {}}
+    session_key = profile_mod.activity_session(f"codex:{session}")
+    for i in range(start, len(rows)):
+        row = rows[i]
+        day, family, _, model, tokens, cwd, breakdown = row[:7]
+        cost = pricing.cost_of(model, breakdown)
+        imp = impact.impact_of(family, model, breakdown, tokens)
+        out.append((day, family, tool, model, tokens, cwd, cost, imp,
+                    profile_mod.activity_meta(row[7] if len(row) > 7 else None, session_key, breakdown, subagent)))
+        utils.add_cost(stats, day, cutoff, today, cost, tokens)
+        stats["total"] += tokens
+        stats["first"], stats["last"] = min(stats["first"], day), max(stats["last"], day)
+        stats["models"][model] = stats["models"].get(model, 0) + tokens
+        stats["days30"] += tokens if day >= cutoff else 0
+        stats["today"] += tokens if day == today else 0
+    current[session] = (rows, key, out, stats)
+    return out, stats
+
+
+def _merge_stats(entry, part):
+    for k, v in part.items():
+        if k == "first":
+            entry[k] = min(entry.get(k, v), v)
+        elif k == "last":
+            entry[k] = max(entry.get(k, v), v)
+        elif k == "models":
+            for model, t in v.items():
+                entry[k][model] = entry[k].get(model, 0) + t
+        elif k == "unpriced":
+            entry[k] = bool(entry.get(k) or v)
+        else:
+            entry[k] = entry.get(k, 0) + v
 
 
 def codex_data(live=None):
     """Registros recientes, tarjetas de límites y resumen histórico por cuenta de ChatGPT."""
     live = live or {}
-    profiles = codex_profiles()
+    profiles = utils.inventory("Codex", utils.HOME, ("profiles", str(utils.CODEX_DIR)),
+                               codex_profiles, lambda p: str(p["dir"]))
+    detached = state.unlinked_profiles()
+    profiles = [p for p in profiles if state.profile_linked("codex", p["dir"], detached)]
     if not profiles:
+        _codex_scores.clear()
+        _codex_parts.clear()
+        _codex_memo.key = _codex_memo.value = None
+        utils._activity["codex"] = []
         return [], [], []
-    sessions = [(p["account"], utils.tree_files(p["dir"] / sub))
+    sessions = [(p["account"], utils.tree_files(p["dir"] / sub, source="Codex"))
                 for p in profiles for sub in ("sessions", "archived_sessions")]
     images = []
     for prof in profiles:
         root = prof["dir"] / "generated_images"
-        for path, stamp in utils.tree_files(root, (".png", ".jpg", ".jpeg", ".webp")):
+        for path, stamp in utils.tree_files(root, (".png", ".jpg", ".jpeg", ".webp"), source="Codex"):
             images.append((prof["account"], root, path, stamp))
     key = (profiles, sessions, images, state.account_aliases(), state.tile_aliases())
     records, accounts, labels, newest = _codex_memo.get(
@@ -361,6 +440,7 @@ def codex_data(live=None):
 def codex_history(profiles, files, image_files):
     names = {p["account"]: p for p in profiles if p["account"]}
     sessions, newest, copies = {}, {}, {}
+    active_scores, active_parts = {}, {}
     for default_account, paths in files:
         for path, stamp in paths:
             parsed = codex_files.get(path, stamp)
@@ -368,7 +448,7 @@ def codex_history(profiles, files, image_files):
                 continue
             records, limits, account, session_id = parsed
             # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
-            score = (sum(row[4] for row in records), sum(row[6] is not None for row in records),
+            score = (*_copy_score(path, records, active_scores),
                      len(records), account is not None, stamp[0] if stamp else 0, str(path))
             copies.setdefault(session_id, []).append((score, records, limits, account, default_account,
                                                       codex_activity_files.get(path, stamp)))
@@ -427,27 +507,20 @@ def codex_history(profiles, files, image_files):
     codex_events = []
     for session_id, (records, account) in sessions.items():
         tool = f"Codex · {display_labels[account]}" if several or account in custom_accounts else "Codex"
-        session_key = profile_mod.activity_session(f"codex:{session_id}")
         subagent, events = activity.get(session_id, (False, {}))
         for (kind, uid), (epoch, extra) in events.items():
             codex_events.append((tool, kind, epoch, extra, f"{session_id}:{uid}", subagent))
-        for row in records:
-            day, family, _, model, tokens, cwd, breakdown = row[:7]
-            cost = pricing.cost_of(model, breakdown)
-            imp = impact.impact_of(family, model, breakdown, tokens)
-            out.append((day, family, tool, model, tokens, cwd, cost, imp,
-                        profile_mod.activity_meta(row[7] if len(row) > 7 else None, session_key, breakdown, subagent)))
+        if records:
+            output, partial = _session_part(session_id, records, tool, subagent, today, cutoff, active_parts)
+            out.extend(output)
             entry = summary.setdefault(account, {"service": "Codex", "account": account, "name": display_labels[account],
-                                                 "plan": (names.get(account) or {}).get("plan"),
-                                                 "today": 0, "days30": 0, "total": 0,
-                                                 "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
-                                                 "first": day, "last": day, "models": {}})
-            utils.add_cost(entry, day, cutoff, today, cost, tokens)
-            entry["total"] += tokens
-            entry["first"], entry["last"] = min(entry["first"], day), max(entry["last"], day)
-            entry["models"][model] = entry["models"].get(model, 0) + tokens
-            entry["days30"] += tokens if day >= cutoff else 0
-            entry["today"] += tokens if day == today else 0
+                                                 "plan": (names.get(account) or {}).get("plan"), "models": {}})
+            _merge_stats(entry, partial)
+    # No conservar cuentas desvinculadas, archivos rotados ni sesiones desaparecidas.
+    _codex_scores.clear()
+    _codex_scores.update(active_scores)
+    _codex_parts.clear()
+    _codex_parts.update(active_parts)
     for account, days in images.items():
         # Una cuenta que solo ha generado imágenes también aparece, aunque no tenga tokens.
         entry = summary.get(account) or summary.setdefault(account, {

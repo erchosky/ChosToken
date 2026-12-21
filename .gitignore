@@ -22,3 +22,4 @@ ChosToken.app/
 dist/
 nombres.json
 conectar-*.command
+.overlay-obs.json

@@ -25,6 +25,7 @@ Este archivo es para quien programa.
    «@» (modelos de Vertex, paquetes `@scope`) se cambia por «＠» para que el JSON nunca lleve la arroba ASCII.
 3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Toda ruta `/api/*` exige la clave temporal de la instancia en la
    cabecera `X-ChosToken`. El panel la recibe en el fragmento y la retira de la URL.
+   La excepción de solo lectura es /api/overlay-obs/feed: exige una clave separada X-ChosToken-Overlay, revocable desde Preferencias. Su instantánea no contiene IDs, nombres de cuentas, proyectos ni historial; lee lo ya calculado sin forzar refrescos. Cada publicación del motor despierta las esperas activas; OBS aplica los datos nuevos aproximadamente un segundo después. La espera HTTP es acotada y no añade consultas a proveedores. El configurador pide al panel claves de lectura limitadas al preset (herramientas y métricas); el servidor filtra sus campos. El secreto que las deriva y el puerto preferido se guardan solo en DATA/.overlay-obs.json: no se entregan al navegador ni se incluyen en logs o paquetes. Rotar invalida todos los presets. Los enlaces anteriores sin alcance deben copiarse de nuevo una vez. Cerrar el configurador descarga su iframe; una fuente oculta que notifica su visibilidad suspende la espera y al volver solicita una instantánea vigente.
    Los activos estáticos del panel se sirven bajo `/web/<ruta>` solo para extensiones permitidas (`.css`, `.js`, `.png`, `.svg`, `.json`) con contención estricta dentro de `web/` (sin recorrido de directorios) y `Cache-Control: no-store`.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
@@ -49,6 +50,7 @@ python3 ai_usage.py --json | python3 -c 'import json,sys;s=sys.stdin.read();json
 python3 ai_usage.py --no-open                  # servidor en http://127.0.0.1:8787/
 ./crear-app-mac.sh                             # recompila "ChosToken.app" (macOS, necesita swiftc)
 python3 -B tests/e2e/run_e2e.py                # suite E2E con Playwright (solo en CI o venv aparte)
+node tests/e2e/obs_dom.cjs                     # solo desarrollo: Chromium/Playwright Core; feed sintético
 ```
 
 Comprueba siempre que la salida de `--json` no contiene `@`, es decir, ningún correo.
@@ -69,6 +71,8 @@ chostoken/                  paquete del motor en Python 3.9+ (solo stdlib)
     codex.py                Codex (registros JSONL, actividad y cuotas)
     antigravity.py          Antigravity (SQLite protobuf y agy usage)
     gemini.py               Gemini CLI y app de Gemini para macOS
+  parsed_store.py           persistencia SQLite incremental y transaccional de FileCache
+  snapshots.py              proyecciones y bloques JSON inmutables compartidos entre vistas
   profile.py                agregación de Perfil, gamas de modelos, ahorro de caché y exportación PNG
   notifications.py          motor de avisos proactivos bilingües (cuota baja y reinicio)
   updater.py                comprobación, verificación SHA-256 y preparación de releases
@@ -196,7 +200,8 @@ más nueva. El mensaje `instalar-actualizacion` debe mantenerse entre versiones.
 - `FileCache` solo vuelve a leer un archivo si cambia su tamaño o su fecha. La caché se guarda en disco.
 - `claude_records()` no recalcula nada si no ha cambiado ningún registro.
 - Los límites (red y `agy`) se consultan en paralelo dentro de `collect()`.
-- El servidor responde con la última instantánea y refresca en segundo plano (`SNAPSHOT`).
+- El servidor responde con la última instantánea y refresca en segundo plano (`SNAPSHOT`). La bandeja compacta no relee preferencias en cada consulta. `GET /api/usage?view=panel` no incluye `profile`; `GET /api/usage-profile` lee el detalle con `profileRevision` de la última publicación y nunca provoca otra recogida. La ruta histórica sin `view` conserva la respuesta completa. Los bloques JSON se forman al pedirlos; los datos mutables se congelan antes de publicar.
+- La caché regenerable sigue en `.cache/parsed.pickle` por compatibilidad de rutas. El contenido nuevo es SQLite, con transacciones y tope de 96 MiB. El lector entiende el formato antiguo y lo migra en una sustitución atómica al guardar si conserva la misma versión de parsers y zona; si no, los valores se reconstruyen. No distribuir bases de caché, ni sus temporales o diarios.
 - El perfil se calcula por fuente (`profile_part`, memorizada en `_profile_memo` con sus registros y su
   `_activity`) y se une con `merge_profile_parts`: al usar una herramienta solo se recalcula su parte. El
   resultado es idéntico a `profile_summary()`, que hace lo mismo con todo junto (la usan los tests).
@@ -223,10 +228,14 @@ solo con la cabecera `X-ChosToken-Ventana` que un navegador no puede enviar desd
 o `--parent-stdin` simplemente sale con código 1. Con la ventana propia (Chrome/Edge/Brave en modo app) el motor se
 apaga a los 3 minutos sin consultas; si el panel se abrió en un navegador normal, a los 30 minutos.
 
-La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`.
+La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (User-Agent) y `distribuir.py`. El empaquetador genera las versiones de ensamblado, archivo y producto del ejecutable Windows a partir de ese mismo valor; no las fijes en el lanzador C#.
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
 En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o desvincular perfiles secundarios sin borrar sus archivos (`mode="unlink"`, o `mode="discard"` si está pendiente) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
+La detección de Windows, macOS y Linux usa `sys.platform`, sin consultar WMI ni invocar `cmd /c ver`.
+La regresión `test_windows_console_startup.py` importa el motor con rutas temporales y bloquea lanzamientos de
+procesos; esta prueba no atribuye a ChosToken cualquier ventana que pueda aparecer en el equipo.
+El asistente de perfiles sí abre una terminal cuando se le pide iniciar sesión o usar un perfil.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
 El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas

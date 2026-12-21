@@ -14,9 +14,9 @@ import ntpath
 import os
 from pathlib import Path
 import pickle
-import platform
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -38,7 +38,20 @@ ANTIGRAVITY_DIRS = [
     for name in ("antigravity", "antigravity-ide", "antigravity-insiders", "antigravity-cli")
 ]
 DAYS = 30
-SYSTEM = platform.system()  # "Darwin", "Windows", "Linux"
+
+
+def _system_name(platform_id: str) -> str:
+    # platform.system() consulta más que el nombre. Si WMI falla en Windows,
+    # la biblioteca estándar puede arrancar «cmd /c ver» incluso en pythonw.exe.
+    name = {"win32": "Windows", "darwin": "Darwin", "linux": "Linux"}.get(platform_id)
+    if name is not None:
+        return name
+    # Mantener el comportamiento previo en otros intérpretes/plataformas.
+    import platform
+    return platform.system()
+
+
+SYSTEM = _system_name(sys.platform)
 VERSION = "1.5"  # única fuente de la versión: la usan las peticiones y distribuir.py
 USER_AGENT = f"ChosToken/{VERSION}"
 
@@ -223,7 +236,7 @@ def safe(label: str, default, function, *args):
 
 # ---------------------------------------------------------------- caché de archivos
 
-CACHE_VERSION = 17  # súbelo si cambia lo que devuelve algún lector
+CACHE_VERSION = 18  # súbelo si cambia lo que devuelve algún lector
 CACHE_FILE = DATA / ".cache" / "parsed.pickle"
 MAX_PARSED_CACHE = 96 * 1024 * 1024
 CACHES: dict[str, "FileCache"] = {}
@@ -249,6 +262,84 @@ def is_reference(info):
         getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
+# Solo datos de descubrimiento (rutas/firmas), nunca archivos ni credenciales.
+_inventory_previous = collections.OrderedDict()
+_inventory_thread = threading.local()
+
+
+def begin_inventory_cycle():
+    _inventory_thread.partial = set()
+    _inventory_thread.unavailable = set()
+
+
+def inventory_path_unavailable(path):
+    return path in getattr(_inventory_thread, "unavailable", ())
+
+
+def incomplete_inventories():
+    return set(getattr(_inventory_thread, "partial", ()))
+
+
+def _inventory_error(exc, path):
+    errors = getattr(_inventory_thread, "scanning", None)
+    if errors is not None and not isinstance(exc, (FileNotFoundError, NotADirectoryError)):
+        errors.add(os.path.normcase(os.path.abspath(path)))
+
+
+def _under_failure(path, blocked):
+    if not blocked:
+        return False
+    key = os.path.normcase(os.path.abspath(path))
+    return any(key == parent or key.startswith(parent + os.sep) for parent in blocked)
+
+
+def inventory(source, root, kind, scan, path_of):
+    """Una baja confirmada desaparece; un subárbol ilegible aporta su último inventario.
+    Los lectores nunca abren rutas retenidas: solo recuperan el análisis anterior en memoria."""
+    key = (source, str(root), kind)
+    errors = set()
+    previous_scope = getattr(_inventory_thread, "scanning", None)
+    _inventory_thread.scanning = errors
+    try:
+        current = list(scan())
+    finally:
+        _inventory_thread.scanning = previous_scope
+    if errors:
+        if not hasattr(_inventory_thread, "partial"):
+            begin_inventory_cycle()
+        _inventory_thread.partial.add(source)
+        known = {path_of(row) for row in current}
+        for row in _inventory_previous.get(key, ()):
+            path = path_of(row)
+            if path not in known and _under_failure(path, errors):
+                current.append(row)
+                _inventory_thread.unavailable.add(path)
+    keep_recent(_inventory_previous, key, current, limit=128)
+    return current
+
+
+def profile_candidates(root, prefix):
+    """Como glob, pero un acceso denegado no se confunde con que no haya perfiles."""
+    for entry, _ in local_entries(root, directories=True, prefix=prefix, hidden=True):
+        if entry.name[len(prefix):len(prefix) + 1] in ("-", "_", "."):
+            yield Path(entry.path)
+
+
+def profile_has_sources(folder, names):
+    error = None
+    for name in names:
+        try:
+            if not is_reference((folder / name).lstat()):
+                return True
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            error = exc
+    if error is not None:
+        _inventory_error(error, folder)
+    return False
+
+
 def local_source(path, *, root=None):
     """Rechaza enlaces y puntos de reanálisis dentro de la raíz de una fuente."""
     path = Path(os.path.abspath(path))
@@ -269,11 +360,18 @@ def local_source(path, *, root=None):
             if is_reference(info):
                 return False
         return stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)
-    except OSError:
+    except OSError as exc:
+        _inventory_error(exc, current)
         return False
 
 
-def tree_files(root: Path, endings=(".jsonl",)):
+def tree_files(root: Path, endings=(".jsonl",), *, source=None):
+    if source:
+        return inventory(source, root, tuple(endings), lambda: _tree_files(root, endings), lambda pair: pair[0])
+    return _tree_files(root, endings)
+
+
+def _tree_files(root, endings):
     """Una pasada por directorio, sin atravesar enlaces ni carpetas ocultas."""
     files = []
     if not local_source(root):
@@ -300,9 +398,11 @@ def tree_files(root: Path, endings=(".jsonl",)):
                                 children.append((entry.path, depth + 1))
                         elif wanted and stat.S_ISREG(info.st_mode):
                             files.append((entry.path, (info.st_mtime, info.st_size)))
-                    except OSError:
+                    except OSError as exc:
+                        _inventory_error(exc, entry.path)
                         continue
-        except OSError:
+        except OSError as exc:
+            _inventory_error(exc, folder)
             continue
         pending.extend(reversed(children))
     return files
@@ -321,15 +421,21 @@ def local_entries(folder, *, directories=False, prefix="", endings=(), hidden=Fa
                     continue
                 try:
                     info = entry.stat(follow_symlinks=False)
-                except OSError:
+                except OSError as exc:
+                    _inventory_error(exc, entry.path)
                     continue
                 if not is_reference(info) and accepts(info.st_mode):
                     yield entry, (info.st_mtime, info.st_size)
-    except OSError:
+    except OSError as exc:
+        _inventory_error(exc, folder)
         return
 
 
 def conversation_files(base):
+    return inventory("Antigravity", base, "sqlite", lambda: _conversation_files(base), lambda row: row[0])
+
+
+def _conversation_files(base):
     """Valida la carpeta una vez y revisa también los auxiliares de cada SQLite."""
     folder = base / "conversations"
     if not local_source(folder, root=base):
@@ -340,7 +446,8 @@ def conversation_files(base):
                 info = os.lstat(entry.path + suffix)
             except FileNotFoundError:
                 continue
-            except OSError:
+            except OSError as exc:
+                _inventory_error(exc, entry.path)
                 break
             if is_reference(info) or not stat.S_ISREG(info.st_mode):
                 break
@@ -381,6 +488,8 @@ def check_zone():
         for cache in CACHES.values():
             with cache.lock:
                 cache.entries.clear()
+                cache.pending.clear()
+                cache.reset_pending = True
                 cache.dirty = True
         _tails.clear()
         _ag_steps.clear()
@@ -410,9 +519,14 @@ class FileCache:
         self.lock = threading.Lock()
         self.failures: set[str] = set()
         self.dirty = False
+        self.pending = set()
+        self.reset_pending = False
         CACHES[parser.__name__] = self
 
     def get(self, path: str, stamp=None):
+        if inventory_path_unavailable(path):
+            with self.lock:
+                return self.entries.get(path, (None, None))[1]
         key = stamp or file_stamp(path)
         if not key:
             return None
@@ -431,6 +545,7 @@ class FileCache:
                 return hit[1] if hit else None
             self.failures.discard(path)
             self.entries[path] = (key, result)
+            self.pending.add(path)
             self.dirty = True
         return result
 
@@ -467,17 +582,22 @@ def cache_entry_valid(path, entry, detached):
 def load_disk_cache():
     """Una caché alterada, excesiva o antigua se ignora y se vuelve a leer la fuente."""
     from chostoken import state
+    from chostoken import parsed_store
     if not local_source(CACHE_FILE, root=DATA):
         return
     try:
         with open(CACHE_FILE, "rb") as handle:
             if os.fstat(handle.fileno()).st_size > MAX_PARSED_CACHE:
                 return
+            if handle.read(len(parsed_store.MAGIC)) == parsed_store.MAGIC:
+                parsed_store.read(CACHE_FILE,state.unlinked_profiles())
+                return
+            handle.seek(0)
             raw = handle.read(MAX_PARSED_CACHE + 1)
         if len(raw) > MAX_PARSED_CACHE:
             return
         saved = CacheReader(io.BytesIO(raw)).load()
-    except (OSError, pickle.PickleError, EOFError, AttributeError, ValueError, RecursionError, OverflowError):
+    except (OSError, sqlite3.Error, pickle.PickleError, EOFError, AttributeError, TypeError, ValueError, RecursionError, OverflowError):
         return
     if not isinstance(saved, dict) or saved.get("version") != CACHE_VERSION or saved.get("zone") != _zone:
         return
@@ -551,24 +671,12 @@ def save_disk_cache(*, defer=False):
         return
     if not any(cache.dirty for cache in CACHES.values()):
         return
-    payload = {"version": CACHE_VERSION, "zone": _zone, "caches": {}}
-    detached = state.unlinked_profiles()
-    for name, cache in CACHES.items():
-        with cache.lock:
-            for path in list(cache.entries):
-                if state.unlinked_cache_path(path, detached) or not os.path.exists(path):
-                    del cache.entries[path]
-            payload["caches"][name] = {k: v for k, v in cache.entries.items()
-                                       if cache_entry_valid(k, v, detached)}
-            cache.dirty = False
+    from chostoken import parsed_store
     try:
-        blob = cache_blob(payload)
-        CACHE_FILE.parent.mkdir(exist_ok=True)
-        atomic_write(CACHE_FILE, lambda f: f.write(blob))
-        _last_cache_write = time.monotonic()
-    except OSError:
-        for cache in CACHES.values():
-            cache.dirty = True
+        if parsed_store.save(CACHE_FILE, state.unlinked_profiles()):
+            _last_cache_write = time.monotonic()
+    except (OSError, sqlite3.Error, pickle.PickleError, ValueError):
+        print("[ChosToken] No se pudo guardar la caché; se reintentará.", file=sys.stderr)
 
 
 # ---------------------------------------------------------------- costes y ventanas

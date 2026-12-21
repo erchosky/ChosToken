@@ -5,6 +5,8 @@ import io
 import json
 from pathlib import Path
 import tempfile
+import subprocess
+import sys
 import unittest
 from unittest.mock import patch
 import zipfile
@@ -21,6 +23,63 @@ class Distribucion(unittest.TestCase):
         quiet = contextlib.redirect_stdout(io.StringIO())
         quiet.__enter__()
         self.addCleanup(quiet.__exit__, None, None, None)
+
+    def test_proyecto_incluye_toda_la_suite_offline_y_el_overlay(self):
+        # La lista blanca es deliberada: no copiar otros archivos locales de la carpeta.
+        # Una prueba oficial nueva obliga a anadirla al manifiesto de Proyecto.
+        tests_fuente = {path.name for path in pack.ROOT.glob("test_*.py")}
+        tests_distribuidos = {name for name in pack.PROJECT_FILES
+                              if name.startswith("test_") and name.endswith(".py")}
+        self.assertEqual(tests_distribuidos, tests_fuente)
+        self.assertTrue({"web/obs/index.html", "web/obs/overlay.css", "web/obs/overlay.js"}
+                        <= set(pack.panel_files(pack.ROOT)))
+
+    def test_mismos_ids_de_prueba_desde_el_zip_proyecto_extraido(self):
+        # No ejecutar la suite dentro de sí misma: --listar importa en procesos limpios
+        # con HOME temporal y red bloqueada, y devuelve los identificadores descubiertos.
+        target = self.root / "stage" / "Proyecto"
+        target.mkdir(parents=True)
+        pack.project(target, {"version": pack.VERSION, "revision": "fixture"})
+        archive_path = self.root / "Proyecto.zip"
+        pack.create_archive(target.parent, archive_path)
+        with zipfile.ZipFile(archive_path) as z:
+            self.assertFalse(any(name.endswith("/.overlay-obs.json") for name in z.namelist()))
+            z.extractall(self.root / "extraido")
+        def inventory(root):
+            text = subprocess.check_output(
+                [sys.executable, "-B", "probar_offline.py", "--listar"],
+                cwd=root, text=True, timeout=30)
+            return json.loads(text)
+        expected = inventory(pack.ROOT)
+        self.assertTrue(expected)
+        self.assertEqual(expected, inventory(self.root / "extraido" / "ChosToken" / "Proyecto"))
+
+    def test_version_del_exe_windows_procede_del_empaquetador(self):
+        for version, numeric in ((pack.VERSION, ".".join((pack.VERSION.split(".") + ["0"] * 4)[:4])),
+                                 ("2.4", "2.4.0.0")):
+            source = pack.windows_version_source(self.root, version).read_text(encoding="utf-8")
+            self.assertIn(f'AssemblyVersion("{numeric}")', source)
+            self.assertIn(f'AssemblyFileVersion("{numeric}")', source)
+            self.assertIn(f'AssemblyInformationalVersion("{version}")', source)
+        with self.assertRaises(ValueError):
+            pack.windows_version_source(self.root, "1.5.1 beta")
+
+    def test_motor_windows_incluye_la_raiz_de_la_app_en_las_rutas_aisladas(self):
+        motor = self.root / "motor"
+        motor.mkdir()
+        paths = motor / "python314._pth"
+        paths.write_bytes(b"python314.zip\r\n.\r\n\r\n# Uncomment to run site.main() automatically\r\n#import site\r\n")
+        with zipfile.ZipFile(motor / "python314.zip", "w") as archive:
+            archive.writestr("pathlib/__init__.pyc", b"biblioteca")
+            archive.writestr("tkinter/__init__.pyc", b"excluido")
+
+        pack.prepare_windows_motor(motor)
+
+        self.assertEqual(paths.read_text(encoding="utf-8").splitlines(),
+                         ["python314.zip", ".", "", "# Uncomment to run site.main() automatically",
+                          "#import site", ".."])
+        with zipfile.ZipFile(motor / "python314.zip") as archive:
+            self.assertEqual(archive.namelist(), ["pathlib/__init__.pyc"])
 
     def fake_sdk(self, cache):
         sdk = cache / "fake.zip"

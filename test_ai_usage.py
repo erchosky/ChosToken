@@ -178,7 +178,7 @@ class Rendimiento(unittest.TestCase):
             self.assertEqual(collect_mock.call_args_list, [call(force=False), call(force=True)])
             self.assertEqual(json.loads(app.SNAPSHOT["bar"]),
                              [{"name": "Ejemplo", "remaining": 26, "offline": False, "stale": False, "cachedAt": None}])
-            self.assertEqual(json.loads(app.SNAPSHOT["body"])["providers"], providers)
+            self.assertEqual(json.loads(app.SNAPSHOT["document"].bytes())["providers"], providers)
 
     def test_cambio_de_dia(self):
         memo = app.LastResult()
@@ -420,7 +420,7 @@ class Rendimiento(unittest.TestCase):
         for since in ("", "2026-03-05T11:59:59Z"):
             handler = self.make_request("/api/usage", {**headers, "X-ChosToken-Since": since})
             handler.do_GET()
-            handler.send.assert_called_once_with(200, app.SNAPSHOT["body"], "application/json")
+            handler.send.assert_called_once_with(200, app.SNAPSHOT["document"].bytes(), "application/json")
         handler = self.make_request("/api/usage", {"X-ChosToken-Since": date})
         handler.do_GET()
         self.assertEqual(handler.send.call_args.args[0], 403)

@@ -1,4 +1,4 @@
-# ChosToken 1.5
+# ChosToken 1.5.1
 
 Monitor local de cuotas de IA, tokens y valor estimado de API. Descomprime el ZIP antes de abrir la aplicación. Los paquetes de escritorio incluyen Python. El código editable está en Proyecto.
 
@@ -65,6 +65,8 @@ Las cuentas vinculadas se mantienen sincronizadas aunque no las uses: si la sesi
   - **Tema:** Sistema, Oscuro o Claro (se aplica al instante y también al exportar la imagen del perfil).
   - **Idioma:** Automático, Español o English, con cambio inmediato sin recargar el panel.
   - **Notificaciones:** activa o desactiva los avisos proactivos de cuota, elige el umbral de porcentaje restante (5 %, 10 %, 15 %, 20 %, 25 % o 30 %) y decide si avisar cuando una ventana se reinicia.
+  - En **Overlay para OBS → Configurar**, elige herramientas, métricas y vista fija o en rotación. Pulsa **Copiar enlace para OBS** y pégalo en una fuente de navegador de OBS **en el mismo equipo**. Muestra agregados reales: tokens y valor API estimado de hoy, y la menor cuota disponible por ventana entre las cuentas visibles con lectura. Si falta precio o conversión a euros, no se inventa el importe. La tarjeta refleja una lectura nueva aproximadamente un segundo después de publicarla ChosToken, sin pedir lecturas adicionales a los proveedores. Si la lectura se retrasa, aparece como «Datos anteriores». Cada enlace solo entrega las herramientas y métricas elegidas. Si venías de la vista previa anterior, vuelve a copiar el enlace una vez; el nuevo se conserva entre reinicios en el mismo puerto. «Regenerar enlace» invalida todos los enlaces previos. Puedes cerrar el configurador sin dejarlo consultando. Si OBS informa de que la fuente está oculta, esta también se pausa hasta volver a verse.
+  - Deja ChosToken en marcha; minimizarlo funciona. Si lanzas solo el motor por terminal, deja también el panel abierto para que siga recibiendo lecturas nuevas. La URL no da acceso a cuentas ni proyectos: no la compartas. Si cambia el puerto local, copia el enlace actualizado y pégalo en OBS.
   - **Nombres de cuentas:** renombra cualquier cuenta detectada directamente desde el panel (máximo 32 caracteres, sin direcciones de correo ni `@`) o restablece su nombre original. También sigue siendo compatible el archivo `nombres.json` en la carpeta de datos (con una equivalencia como `{"trabajo":"Oficina"}`, usando fragmentos sin correo completo). Los perfiles secundarios utilizan preferentemente su alias de carpeta.
 
 ## Datos y privacidad
@@ -75,7 +77,7 @@ La aplicación usa el servidor local de este equipo en 127.0.0.1. Las aplicacion
 - En Windows están en %LOCALAPPDATA%\ChosToken.
 - Al ejecutar el código fuente se usa su propia carpeta o la indicada en CHOSTOKEN_DATA.
 - El archivo .perfil.json guarda el nombre, el alias y la foto de la sección Perfil. Nunca sale del equipo y no admite correos.
-- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. Las cuotas guardadas caducan tras 45 días sin verse; las preferencias y los recuentos históricos se mantienen. La caché regenerable `.cache/parsed.pickle` puede conservar nombres y rutas locales, referencias de sesiones y contadores hasta que desaparecen las fuentes o se desvincula el perfil y se reescribe la caché. No distribuyas esta caché ni copies la carpeta de datos completa sin revisarla. Los registros de uso originales pertenecen a cada herramienta; desvincular no es un borrado de datos ni de copias anteriores.
+- El archivo .ai-usage-state.json contiene historial y preferencias. Antes de cambiar de equipo, cierra ChosToken y guarda una copia privada de este archivo y de nombres.json. Las cuotas guardadas caducan tras 45 días sin verse; las preferencias y los recuentos históricos se mantienen. La caché regenerable `.cache/parsed.pickle` puede conservar nombres y rutas locales, referencias de sesiones y contadores hasta que desaparecen las fuentes o se desvincula el perfil y se reescribe la caché. Aunque conserva su nombre histórico, ahora se guarda por entradas en SQLite; no hace falta convertirla a mano. No distribuyas esta caché ni copies la carpeta de datos completa sin revisarla. Los registros de uso originales pertenecen a cada herramienta; desvincular no es un borrado de datos ni de copias anteriores.
 
 ## Desarrollo y compilación
 

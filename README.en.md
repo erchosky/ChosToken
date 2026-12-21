@@ -38,6 +38,7 @@ I built ChosToken because I use Codex, Claude, and Gemini for my projects and ke
 - **My profile.** Filter by tool, account, and period. See streaks, active sessions, your most-used tools and MCP servers, compactions, cache usage, and models, depending on what each tool records. Enter your monthly plan cost to compare it with the estimated API value. You can also export your card as a PNG.
 - **Accounts.** Link multiple Codex, Claude Code, or Gemini CLI sessions and use names like “Work” and “Personal.” You can open a linked profile from within the dashboard.
 - **Preferences.** Choose English or Spanish and a light, dark, or system theme. On Mac and Windows, you can get native alerts when quota is low or recovers after a reset.
+- **OBS overlay.** In **Preferences → Overlay for OBS → Configure**, choose tools and metrics and copy the link into a Browser Source in OBS on the same computer. It shows real aggregate quotas, token usage and estimated API value for today while ChosToken is running. The overlay displays new readings about a second after the app publishes them, without additional provider requests. The local read-only link is restricted to the selected tools and metrics. Keep it private. When upgrading from the old preview, copy it into OBS once again. It survives restarts on the same port; regenerating links revokes all previous ones. Closing the configurator stops its activity.
 
 The EUR and USD figures estimate API value. If pricing is missing, the dashboard marks the total as partial. Electricity and water figures are also estimates, with separate figures for direct cooling and total water use.
 
@@ -55,7 +56,7 @@ ChosToken detects Antigravity and the Gemini Mac app automatically when compatib
 
 ## Download and installation
 
-The latest published version is **1.5**. In [Releases](../../releases/latest), you’ll find a Windows installer, a macOS ZIP, and a full ZIP with both and the editable code. The desktop apps include Python. When an update is available, ChosToken lets you choose when to download it and select **Restart and install**.
+This branch contains the source for **1.5.1**. To install the latest published version, go to [Releases](../../releases/latest). There you’ll find a Windows installer, a macOS ZIP, and a full ZIP with both and the editable code. The desktop apps include Python. When an update is available, ChosToken lets you choose when to download it and select **Restart and install**.
 
 ### macOS
 

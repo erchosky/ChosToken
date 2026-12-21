@@ -38,6 +38,7 @@ Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mi
 - **Mi perfil.** Filtra por herramienta, cuenta y periodo. Puedes ver tus rachas, sesiones activas, herramientas y servidores MCP más usados, compactaciones, caché y modelos, según lo que registre cada herramienta. Si metes lo que pagas al mes, puedes compararlo con el valor estimado de API. También puedes exportar tu tarjeta en PNG.
 - **Cuentas.** Vincula varias sesiones de Codex, Claude Code o Gemini CLI y ponles nombres como «Trabajo» o «Personal» desde el panel. Puedes volver a abrir un perfil desde ahí.
 - **Preferencias.** Ponlo en español o inglés y elige tema claro, oscuro o del sistema. En Mac y Windows puedes activar avisos cuando te queda poca cuota y al recuperarla tras el reinicio.
+- **Overlay para OBS.** En **Preferencias → Overlay para OBS → Configurar**, elige las herramientas y métricas y copia el enlace a una fuente de navegador de OBS en el mismo equipo. Muestra agregados reales de cuotas, tokens y valor API estimado de hoy mientras ChosToken está en marcha. El overlay muestra lecturas nuevas aproximadamente un segundo después de que la app las publique, sin consultas adicionales a proveedores. El enlace es local, privado y limitado a las herramientas y métricas seleccionadas. Al actualizar desde la vista previa antigua, cópialo otra vez en OBS (solo una vez). Conserva su validez al reiniciar en el mismo puerto; regenerarlo invalida los enlaces anteriores. Cerrar el configurador detiene su actividad.
 
 Los euros y dólares son una estimación a precio de API. Si faltan tarifas, el panel marca el total como parcial. La electricidad y el agua también son estimaciones, con opción de ver solo refrigeración directa o el agua total.
 
@@ -55,7 +56,7 @@ Antigravity y Gemini para Mac se detectan automáticamente si hay datos compatib
 
 ## Descarga e instalación
 
-La última versión publicada es la **1.5**. En [Descargas](../../releases/latest) tienes el instalador de Windows, el ZIP de Mac y el ZIP completo con ambas y el código editable. Las apps de escritorio ya traen Python. Cuando sale una versión nueva, ChosToken te avisa y tú decides cuándo descargarla y pulsar **Reiniciar e instalar**.
+Esta rama contiene el código de la **1.5.1**. Para instalar la última versión publicada, abre [Descargas](../../releases/latest). Allí tienes el instalador de Windows, el ZIP de Mac y el ZIP completo con ambas y el código editable. Las apps de escritorio ya traen Python. Cuando sale una versión nueva, ChosToken te avisa y tú decides cuándo descargarla y pulsar **Reiniciar e instalar**.
 
 ### macOS
 

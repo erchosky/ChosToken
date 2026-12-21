@@ -171,6 +171,7 @@
       </div>
     </section>
     <section data-view="perfil" hidden>
+      <p class="muted" id="pfLoadStatus" role="status" hidden></p>
       <div class="pf-hero">
         <svg class="pf-waves" aria-hidden="true" viewBox="0 0 1120 104" preserveAspectRatio="none">
           <defs>
@@ -196,14 +197,14 @@
         <div class="pf-actions">
           <button id="pfEditBtn"><i data-icon="edit"></i><span data-i18n="pf.edit">Editar perfil</span></button>
           <button id="pfCopy" data-i18n-aria="pf.copyImage" data-i18n-title="pf.copyImage" aria-label="Copiar imagen" title="Copiar imagen" hidden><i data-icon="copy"></i></button>
-          <button class="primary" id="pfExport"><i data-icon="download"></i><span data-i18n="pf.export">Exportar</span><span class="pf-export-noun" data-i18n="pf.exportImage">imagen</span></button>
+          <button class="primary" id="pfExport" disabled><i data-icon="download"></i><span data-i18n="pf.export">Exportar</span><span class="pf-export-noun" data-i18n="pf.exportImage">imagen</span></button>
         </div>
       </div>
       <section class="box empty" id="pfEmpty" hidden>
         <h2><i data-icon="chart"></i><span data-i18n="pf.emptyTitle">Aún no hay actividad</span></h2>
         <p data-i18n="pf.emptyBody">Cuando uses Claude Code, Codex, Antigravity o Gemini CLI, aquí verás tu consumo y tus estadísticas.</p>
       </section>
-      <div id="pfBody">
+      <div id="pfBody" hidden>
         <div class="pf-filters">
           <div class="chips" id="pfServices" role="group" data-i18n-aria="pf.toolsAria" aria-label="Herramientas"></div>
           <button id="pfToggleAccounts" aria-expanded="false" aria-controls="pfAccounts" hidden>
@@ -368,12 +369,33 @@
   </section>
 
   <section class="prefs-section">
+    <h3><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h3>
+    <div class="prefs-row">
+      <div class="prefs-row-label"><small data-i18n="prefs.overlayHint">Muestra tus cuotas y tokens en directo.</small></div>
+      <button id="prefOverlayOpen" type="button" aria-haspopup="dialog" aria-controls="prefsOverlayDialog" data-i18n="prefs.overlayConfigure">Configurar</button>
+    </div>
+  </section>
+
+  <section class="prefs-section">
     <h3><i data-icon="users"></i><span data-i18n="prefs.aliasesTitle">Nombres de cuentas</span></h3>
     <p class="muted" style="margin-top:0" data-i18n="prefs.aliasesIntro">Personaliza cómo aparece cada cuenta en el panel. No introduzcas correos ni símbolos @ (máx. 32 caracteres).</p>
     <p class="warning" id="prefAliasesError" role="alert" hidden></p>
     <p id="prefAliasesStatus" role="status" hidden></p>
     <div class="prefs-aliases-list" id="prefAliasesList"></div>
   </section>
+</dialog>
+
+<dialog id="prefsOverlayDialog" aria-labelledby="prefsOverlayTitle">
+  <div class="head">
+    <h2 id="prefsOverlayTitle"><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h2>
+    <button id="prefsOverlayClose" class="info" type="button" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button>
+  </div>
+  <div class="prefs-overlay-actions">
+    <button id="prefsOverlayBack" type="button" data-i18n="prefs.overlayBack" autofocus>Volver a Preferencias</button>
+    <button id="prefsOverlayRotate" type="button" data-i18n="prefs.overlayRotate" data-i18n-title="prefs.overlayRotateHelp">Regenerar enlace</button>
+    <small id="prefsOverlayNotice" class="muted" role="status" hidden></small>
+  </div>
+  <iframe id="prefsOverlayFrame" aria-labelledby="prefsOverlayTitle" title="Overlay para OBS" data-i18n-title="prefs.overlayTitle" referrerpolicy="no-referrer"></iframe>
 </dialog>
 
 <dialog id="connect" aria-labelledby="connectTitle">

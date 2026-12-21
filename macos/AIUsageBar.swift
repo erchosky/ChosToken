@@ -55,6 +55,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var updatingTitle = false
     private var window: NSWindow?
     private var lastChromeState: String?
+    private var lastWindowPresentation: Bool?
+    private var reloadWindowOnPresent = false
+    private var reloadPopoverOnPresent = false
+    private var verifyingUpdate = false
     private var server: Process?
     private var baseURL: URL?
     private var timer: Timer?
@@ -247,10 +251,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         startupDeadline = nil
         startupBytes.removeAll()
         baseURL = url
-        if let embedded = embedURL(from: url) {
+        // Un motor nuevo cambia la dirección/clave. No recargues WebKit hasta que vaya a verse.
+        reloadWindowOnPresent = window?.contentView is WKWebView
+        reloadPopoverOnPresent = webView != nil
+        if reloadPopoverOnPresent && popover.isShown, let embedded = embedURL(from: url) {
+            reloadPopoverOnPresent = false
             webView?.load(URLRequest(url: embedded))
         }
-        (window?.contentView as? WKWebView)?.load(URLRequest(url: windowURL(from: url) ?? url))
+        if reloadWindowOnPresent { syncPresentation(force: true) }
         updateTitle()
         if wantWindow {
             wantWindow = false
@@ -391,7 +399,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 } else {
                     let script = "typeof load === 'function' && void load(false)"
                     if self.popover.isShown { self.webView?.evaluateJavaScript(script) }
-                    (self.window?.contentView as? WKWebView)?.evaluateJavaScript(script)
+                    if self.windowPresented {
+                        (self.window?.contentView as? WKWebView)?.evaluateJavaScript(script)
+                    }
                 }
             }
         }.resume()
@@ -556,9 +566,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             popover.contentViewController = controller
             popover.contentSize = size
             webView = view
+            reloadPopoverOnPresent = false
             if let url = embedURL(from: baseURL) {
                 view.load(URLRequest(url: url))
             }
+        } else if reloadPopoverOnPresent, let url = embedURL(from: baseURL) {
+            reloadPopoverOnPresent = false
+            webView?.load(URLRequest(url: url))
         } else {
             webView?.evaluateJavaScript("typeof setPanelOpen === 'function' && setPanelOpen(true)")
         }
@@ -587,8 +601,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if notification.object as? NSWindow === window {
             window = nil
             lastChromeState = nil
+            lastWindowPresentation = nil
+            reloadWindowOnPresent = false
         }
     }
+
+    private var windowPresented: Bool {
+        guard let w = window else { return false }
+        return !NSApp.isHidden && w.isVisible && !w.isMiniaturized && w.occlusionState.contains(.visible)
+    }
+
+    private func syncPresentation(force: Bool = false) {
+        guard let view = window?.contentView as? WKWebView else { return }
+        let visible = windowPresented
+        if visible && reloadWindowOnPresent, let base = baseURL, let url = windowURL(from: base) {
+            reloadWindowOnPresent = false
+            lastWindowPresentation = true
+            view.load(URLRequest(url: url))
+            return
+        }
+        guard force || visible != lastWindowPresentation else { return }
+        lastWindowPresentation = visible
+        view.evaluateJavaScript("typeof setPanelOpen === 'function' && setPanelOpen(\(visible))")
+    }
+
+    func windowDidMiniaturize(_ notification: Notification) { syncPresentation() }
+    func windowDidDeminiaturize(_ notification: Notification) { syncPresentation() }
+    func windowDidChangeOcclusionState(_ notification: Notification) { syncPresentation() }
+    func applicationDidHide(_ notification: Notification) { syncPresentation() }
+    func applicationDidUnhide(_ notification: Notification) { syncPresentation() }
 
     func windowDidResize(_ notification: Notification) {
         if notification.object as? NSWindow === window { syncWindowChrome() }
@@ -808,7 +849,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     /// El motor ya comprobó la descarga, pero la carpeta de datos la puede escribir cualquier programa del usuario.
     /// Justo antes de sustituir la app (como hace Windows con el SHA-256 del instalador) se vuelve a comprobar
     /// que su versión es la de listo.json y que su firma sigue siendo válida.
-    private func stagedIntact() -> Bool {
+    private nonisolated static func stagedIntact(in updateFolder: URL) -> Bool {
         let staged = updateFolder.appendingPathComponent("ChosToken.app")
         guard let readyData = try? Data(contentsOf: updateFolder.appendingPathComponent("listo.json")),
               let ready = (try? JSONSerialization.jsonObject(with: readyData)) as? [String: Any],
@@ -836,6 +877,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     }
 
     @objc private func installUpdate() {
+        guard !verifyingUpdate && !stopping else { return }
         let app = Bundle.main.bundleURL.standardizedFileURL
         let parent = app.deletingLastPathComponent()
         guard updateReady() else {
@@ -851,11 +893,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             updateProblem("No tienes permiso para cambiar ChosToken en \(parent.path). Muévelo a una carpeta tuya o a Aplicaciones.")
             return
         }
-        guard stagedIntact() else {
-            try? FileManager.default.removeItem(at: updateFolder)
-            updateProblem("La versión descargada ha cambiado desde que se comprobó y se ha borrado. Búscala otra vez desde el panel.")
-            return
+        verifyingUpdate = true
+        let folder = updateFolder
+        DispatchQueue.global(qos: .userInitiated).async {
+            let marker = folder.appendingPathComponent("listo.json")
+            let before = try? marker.resourceValues(forKeys: [.fileResourceIdentifierKey, .contentModificationDateKey])
+            let valid = AppDelegate.stagedIntact(in: folder)
+            if !valid, let before, let after = try? marker.resourceValues(forKeys: [.fileResourceIdentifierKey, .contentModificationDateKey]),
+               let first = before.fileResourceIdentifier as? NSObject, let last = after.fileResourceIdentifier as? NSObject,
+               first.isEqual(last), before.contentModificationDate == after.contentModificationDate {
+                // Invalida el marcador de esta entrega; no borra el árbol de una descarga posterior.
+                try? FileManager.default.removeItem(at: marker)
+            }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.stopping else { return }
+                defer { self.verifyingUpdate = false }
+                guard valid && self.updateReady() else {
+                    self.updateProblem("No se pudo verificar la actualización. Busca la actualización otra vez desde el panel.")
+                    return
+                }
+                self.launchVerifiedUpdate(app: app, parent: parent)
+            }
         }
+    }
+
+    private func launchVerifiedUpdate(app: URL, parent: URL) {
         // Si la app no se ha cerrado en 2 minutos, no se toca nada: mover una app abierta la puede dejar rota.
         let script = """
         pid="$1"; app="$2"; new="$3"; old="$4"
@@ -887,6 +949,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if webView === window?.contentView {
+            syncPresentation(force: true)
             syncWindowChrome(force: true)
         }
     }

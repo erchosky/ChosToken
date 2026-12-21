@@ -27,16 +27,23 @@ from chostoken import impact, pricing, profile as profile_mod, state, utils
 
 
 def claude_profiles() -> list[dict]:
+    profiles = utils.inventory("Claude Code", utils.HOME, ("profiles", os.environ.get("CLAUDE_CONFIG_DIR")),
+                               _claude_profiles, lambda p: str(p["dir"]))
+    detached = state.unlinked_profiles()
+    return [p for p in profiles if state.profile_linked("claude", p["dir"], detached)]
+
+
+def _claude_profiles() -> list[dict]:
     """Perfiles de Claude Code: carpeta de registros y archivo de configuración."""
     profiles = [{"dir": utils.HOME / ".claude", "config": utils.HOME / ".claude.json"}]
-    extra = [Path(p) for p in glob.glob(str(utils.HOME / ".claude[-_.]*")) if os.path.isdir(p)]
+    extra = list(utils.profile_candidates(utils.HOME, ".claude"))
     if os.environ.get("CLAUDE_CONFIG_DIR"):
         extra.append(Path(os.environ["CLAUDE_CONFIG_DIR"]).expanduser())
     detached = state.unlinked_profiles()
     for folder in extra:
         if not utils.local_source(folder) or not state.profile_linked("claude", folder, detached):
             continue
-        if folder.resolve() != (utils.HOME / ".claude").resolve() and any((folder / f).exists() for f in (".claude.json", ".credentials.json", "projects")):
+        if folder.resolve() != (utils.HOME / ".claude").resolve() and utils.profile_has_sources(folder, (".claude.json", ".credentials.json", "projects")):
             if all(p["dir"].resolve() != folder.resolve() for p in profiles):
                 profiles.append({"dir": folder, "config": folder / ".claude.json"})
     for prof in profiles:
@@ -53,7 +60,7 @@ def claude_profiles() -> list[dict]:
         prof["label"] = state.profile_label(prof["dir"], "claude")
         if prof["label"] and not prof["account"]:
             prof["account"] = state.profile_key(prof["dir"])
-    return [p for p in profiles if p["dir"].exists() or p["config"].exists()]
+    return [p for p in profiles if utils.local_source(p["dir"]) or utils.local_source(p["config"])]
 
 
 def parse_claude_file(path: str):
@@ -248,7 +255,7 @@ def timeline_owner(entries: list, moment: int):
 
 def claude_records(profiles: list) -> tuple[list, list]:
     """Solo agrupa de nuevo si cambian sesiones, cuentas, precios o fecha."""
-    files = [(prof, utils.tree_files(prof["dir"] / "projects")) for prof in profiles]
+    files = [(prof, utils.tree_files(prof["dir"] / "projects", source="Claude Code")) for prof in profiles]
     owners = desktop_sessions()
     for prof in profiles:
         if prof["account"] and prof["email"]:

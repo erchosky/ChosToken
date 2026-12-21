@@ -233,81 +233,126 @@ def gemini_project(path: str) -> str:
         return root.name
 
 
-def parse_gemini_file(path: str):
-    messages = gemini_messages(path)
-    if messages is None:
-        return None
-    seen = {}
-    malformed = False
-    project = utils.safe_label(gemini_project(path))
-    for message in messages:
-        if not isinstance(message, dict) or not isinstance(message.get("tokens"), dict):
-            continue
-        counts = utils.token_values(message["tokens"], ("input", "output", "thoughts", "tool", "total", "cached"))
-        moment = utils.parse_time(message.get("timestamp"))
-        if counts is None or not moment:
-            malformed = True
-            continue
-        output = counts["output"] + counts["thoughts"]
-        # toolUsePromptTokenCount corresponde a la entrada.
-        input_tokens = counts["input"] + counts["tool"]
-        total = max(counts["total"], input_tokens + output)
-        if total <= 0:
-            continue
-        model = utils.safe_label(message.get("model")) or "gemini"
-        breakdown = None
-        if total == input_tokens + output and counts["cached"] <= counts["input"]:
-            breakdown = (input_tokens - counts["cached"], output, counts["cached"], 0)
-        identifier = utils.stable_event_id(message.get("id")) or f"{state.profile_key(path)}:{len(seen)}"
-        if identifier not in seen or seen[identifier][4] <= total:
-            seen[identifier] = (utils.local_day(moment), utils.family_of(model, "gemini"), "Gemini CLI", model,
-                                total, project, breakdown, int(moment.timestamp()))
-    return None if malformed and not seen else seen
-
-
-gemini_files = utils.FileCache(parse_gemini_file)
-
 GEMINI_EDIT_TOOLS = {"write_file", "replace", "edit", "write", "edit_file"}
 
 
-def parse_gemini_activity(path: str):
-    """Prompts, herramientas y archivos editados de una sesión de Gemini CLI."""
-    messages = gemini_messages(path)
-    if messages is None:
+def _gemini_tokens(message, path, project, seen, moment):
+    if not isinstance(message.get("tokens"), dict):
+        return True
+    counts = utils.token_values(message["tokens"], ("input", "output", "thoughts", "tool", "total", "cached"))
+    if counts is None or not moment:
+        return False
+    output = counts["output"] + counts["thoughts"]
+    # toolUsePromptTokenCount corresponde a la entrada.
+    input_tokens = counts["input"] + counts["tool"]
+    total = max(counts["total"], input_tokens + output)
+    if total <= 0:
+        return True
+    model = utils.safe_label(message.get("model")) or "gemini"
+    breakdown = None
+    if total == input_tokens + output and counts["cached"] <= counts["input"]:
+        breakdown = (input_tokens - counts["cached"], output, counts["cached"], 0)
+    identifier = utils.stable_event_id(message.get("id")) or f"{state.profile_key(path)}:{len(seen)}"
+    if identifier not in seen or seen[identifier][4] <= total:
+        seen[identifier] = (utils.local_day(moment), utils.family_of(model, "gemini"), "Gemini CLI", model,
+                            total, project, breakdown, int(moment.timestamp()))
+    return True
+
+
+def _gemini_event(message, index, events, moment):
+    if not moment:
+        return
+    epoch = int(moment.timestamp())
+    uid = utils.stable_event_id(message.get("id")) or str(index)
+    content = message.get("content")
+    if isinstance(content, list):  # Gemini guarda partes {"text": ...} sin tipo
+        content = " ".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
+    if message.get("type") == "user" and utils.prompt_text(content):
+        events[("p", uid)] = (epoch, None)
+    for number, call in enumerate(message.get("toolCalls") or ()):
+        if not isinstance(call, dict):
+            continue
+        name = utils.safe_label(call.get("name")) or "herramienta"
+        args = call.get("args") if isinstance(call.get("args"), dict) else {}
+        target = utils.file_mark(args.get("file_path") or args.get("absolute_path")) if name in GEMINI_EDIT_TOOLS else None
+        events[("t", utils.stable_event_id(call.get("id")) or f"{uid}:{number}")] = (epoch, (name, None, (target,) if target else ()))
+
+
+def parse_gemini_session(path: str):
+    """Una lectura para tokens y actividad. Solo se recuerdan resúmenes; nunca mensajes."""
+    path = os.fspath(path)
+    project = utils.safe_label(gemini_project(path))
+    seen, events = {}, {}
+    count = 0
+    malformed = False
+
+    def add(message):
+        nonlocal count, malformed
+        if isinstance(message, dict):
+            moment = utils.parse_time(message.get("timestamp"))
+            if not _gemini_tokens(message, path, project, seen, moment):
+                malformed = True
+            _gemini_event(message, count, events, moment)
+        count += 1
+
+    try:
+        if str(path).lower().endswith(".json"):
+            messages = gemini_messages(path)
+            if messages is None:
+                return None
+            for message in messages:
+                add(message)
+        else:
+            key = path + "#gemini"
+            with open(path, "rb") as handle:
+                prior = utils.resume_log(handle, key)
+                if prior and prior[0] == project:
+                    # No mutar las filas de la instantánea anterior.
+                    seen, events, count = prior[1].copy(), prior[2].copy(), prior[3]
+                else:
+                    handle.seek(0)
+                bad_line = False
+                for line in handle:
+                    if not line.strip():
+                        continue
+                    row = utils.json_object(line)
+                    if row is None:
+                        bad_line = True
+                        continue
+                    patch = row.get("$set")
+                    if isinstance(patch, dict) and isinstance(patch.get("messages"), list):
+                        for message in patch["messages"]:
+                            add(message)
+                    elif row.get("type") and row.get("id"):
+                        add(row)
+                if (bad_line and not count) or (malformed and not seen):
+                    return None
+                utils.mark_log(handle, key, (project, seen, events, count))
+    except OSError:
         return None
-    events = {}
-    for index, message in enumerate(messages):
-        if not isinstance(message, dict):
-            continue
-        moment = utils.parse_time(message.get("timestamp"))
-        if not moment:
-            continue
-        epoch = int(moment.timestamp())
-        uid = utils.stable_event_id(message.get("id")) or str(index)
-        content = message.get("content")
-        if isinstance(content, list):  # Gemini guarda partes {"text": ...} sin tipo
-            content = " ".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
-        if message.get("type") == "user" and utils.prompt_text(content):
-            events[("p", uid)] = (epoch, None)
-        for number, call in enumerate(message.get("toolCalls") or ()):
-            if not isinstance(call, dict):
-                continue
-            name = utils.safe_label(call.get("name")) or "herramienta"
-            args = call.get("args") if isinstance(call.get("args"), dict) else {}
-            target = utils.file_mark(args.get("file_path") or args.get("absolute_path")) if name in GEMINI_EDIT_TOOLS else None
-            events[("t", utils.stable_event_id(call.get("id")) or f"{uid}:{number}")] = (epoch, (name, None, (target,) if target else ()))
-    return events
+    return None if malformed and not seen else (seen, events)
 
 
-gemini_activity_files = utils.FileCache(parse_gemini_activity)
+def parse_gemini_file(path: str):
+    result = parse_gemini_session(path)
+    return result[0] if result is not None else None
+
+
+def parse_gemini_activity(path: str):
+    result = parse_gemini_session(path)
+    return result[1] if result is not None else None
+
+
+gemini_files = utils.FileCache(parse_gemini_session)
+# Se conserva el lector público de actividad. El recolector no abre el archivo dos veces.
 
 
 def gemini_profiles():
     yield utils.GEMINI_DIR, "Gemini CLI"
     detached = state.unlinked_profiles()
-    for folder in sorted(utils.HOME.glob(".chostoken-*")):
+    for folder in sorted(utils.profile_candidates(utils.HOME, ".chostoken")):
         label = state.profile_label(folder, "chostoken")
-        if label and utils.local_source(folder / ".gemini") and state.profile_linked("gemini", folder, detached) and (folder / ".gemini").is_dir():
+        if label and utils.local_source(folder / ".gemini") and state.profile_linked("gemini", folder, detached) :
             yield folder / ".gemini", "Gemini CLI · " + label.capitalize()
 
 
@@ -315,6 +360,12 @@ _gemini_memo = utils.LastResult()
 
 
 def gemini_session_files(root, name):
+    for path, stamp, marker in utils.inventory("Gemini CLI", root, "sessions",
+                                               lambda: _gemini_session_files(root), lambda row: row[0]):
+        yield name, path, stamp, marker
+
+
+def _gemini_session_files(root):
     """Detecta sesiones nuevas en cada pasada y consulta .project_root una vez por proyecto."""
     folder = root / "tmp"
     if not utils.local_source(folder, root=root):
@@ -323,7 +374,8 @@ def gemini_session_files(root, name):
         chats = os.path.join(project.path, "chats")
         try:
             info = os.lstat(chats)
-        except OSError:
+        except OSError as exc:
+            utils._inventory_error(exc, chats)
             continue
         if utils.is_reference(info) or not stat.S_ISDIR(info.st_mode):
             continue
@@ -332,32 +384,41 @@ def gemini_session_files(root, name):
             marker = os.lstat(os.path.join(project.path, ".project_root"))
             if not utils.is_reference(marker) and stat.S_ISREG(marker.st_mode):
                 project_stamp = (marker.st_mtime, marker.st_size)
-        except OSError:
+        except (FileNotFoundError, NotADirectoryError):
             pass
+        except OSError as exc:
+            utils._inventory_error(exc, chats)
+            continue
         for entry, stamp in utils.local_entries(chats, prefix="session-", endings=(".json", ".jsonl")):
-            yield name, entry.path, stamp, project_stamp
+            yield entry.path, stamp, project_stamp
 
 
 def gemini_cli_records() -> list:
     custom_aliases = state.tile_aliases()
     files = []
-    for root, default_name in gemini_profiles():
+    profiles = utils.inventory("Gemini CLI", utils.HOME, ("profiles", str(utils.GEMINI_DIR)),
+                               gemini_profiles, lambda pair: str(pair[0]))
+    detached = state.unlinked_profiles()
+    for root, default_name in profiles:
+        if root != utils.GEMINI_DIR and not state.profile_linked("gemini", root.parent, detached):
+            continue
         tkey = state.tile_key("gemini-cli", root)
         custom = custom_aliases.get(tkey)
         display_name = state.format_tile_name(default_name, custom, "gemini") if custom else default_name
         files.extend(gemini_session_files(root, display_name))
 
     def build():
-        merged = {}
+        merged, events = {}, {}
         for name, path, stamp, project_stamp in files:
-            if stamp:
-                for key, record in (gemini_files.get(path, (stamp, project_stamp)) or {}).items():
-                    identity = (name, key)
-                    if identity not in merged or merged[identity][1][4] <= record[4]:
-                        merged[identity] = (profile_mod.activity_session(f"gemini:{path}"), record)
-        events = {}
-        for name, path, stamp, _ in files:
-            for (kind, uid), (epoch, extra) in ((gemini_activity_files.get(path, stamp) or {}).items() if stamp else ()):
+            parsed = gemini_files.get(path, (stamp, project_stamp)) if stamp else None
+            if parsed is None:
+                continue
+            records, actions = parsed
+            for key, record in records.items():
+                identity = (name, key)
+                if identity not in merged or merged[identity][1][4] <= record[4]:
+                    merged[identity] = (profile_mod.activity_session(f"gemini:{path}"), record)
+            for (kind, uid), (epoch, extra) in actions.items():
                 events[(name, kind, uid)] = (name, kind, epoch, extra, f"{path}:{uid}", False)
         utils._activity["gemini"] = list(events.values())
         out = []
