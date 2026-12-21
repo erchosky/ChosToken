@@ -97,23 +97,24 @@ export function renderUpdate(s = updateState) {
   byId("updateLater").hidden = !notice;
   check.hidden = Boolean(notice);
   const bridge = updateBridge();
-  action.hidden = true; hint.hidden = true; progress.hidden = true;
+  const release = byId("updateRelease");
+  action.hidden = true; hint.hidden = true; progress.hidden = true; release.hidden = true;
   check.disabled = busy;
   check.textContent = latest ? t("update.checkAgain") : t("update.check");
   page.hidden = !(latest && s.available && !bridge);
   if (latest) page.href = latest.url;
   notes.hidden = !(latest && s.available && latest.notes && s.state !== "ready" && renderUpdateNotes(notes, latest.notes));
-  // La misma forma que el pie («1.4 · 6c22fda»), para que la versión no se lea distinta en cada sitio.
-  const installed = t("update.installed", { version: updateName(s.current.version, s.current.revision).slice(1) });
+  // En el diálogo, solo la versión: el commit ya está en el pie («ChosToken v1.5.2 · 4b7ce69»).
+  const installed = t("update.installed", { version: s.current.version });
   if (s.state === "checking") text.textContent = t("update.checking");
   else if (s.state === "downloading") {
-    text.textContent = t("update.downloading", { name: target.name || target.tag, received: updateMB(s.received), total: updateMB(s.total) });
+    text.textContent = t("update.downloading", { version: target.version || target.tag, received: updateMB(s.received), total: updateMB(s.total) });
     progress.hidden = false; progress.value = s.total ? s.received / s.total : 0;
   } else if (s.state === "verifying") {
     text.textContent = t("update.verifying");
     progress.hidden = false; progress.removeAttribute("value");
   } else if (s.state === "ready") {
-    text.textContent = t("update.ready", { tag: target.tag });
+    text.textContent = t("update.ready", { version: target.version || target.tag });
     if (bridge) {
       action.hidden = false; action.disabled = false;
       action.textContent = t("update.restartInstall");
@@ -130,14 +131,19 @@ export function renderUpdate(s = updateState) {
   } else if (!s.available) {
     text.textContent = installed + " " + t("update.isLatest");
   } else {
-    // Respeta el formato de fecha elegido en Preferencias (ISO, d/m/a…) como el resto del panel.
+    // Ficha limpia: versión y estado; debajo fecha (con el formato de Preferencias) y la versión instalada.
+    // Sin etiqueta ni commit: el título de la release y su código ya están en GitHub.
     const published = new Date(latest.publishedAt || "");
     const date = Number.isFinite(published.getTime())
-      ? " · " + formatShortDate([published.getFullYear(), String(published.getMonth() + 1).padStart(2, "0"),
+      ? formatShortDate([published.getFullYear(), String(published.getMonth() + 1).padStart(2, "0"),
         String(published.getDate()).padStart(2, "0")].join("-")) : "";
-    const releaseName = latest.name?.includes(latest.tag) ? latest.name
-      : latest.name ? `${latest.name} (${latest.tag})` : latest.tag;
-    text.textContent = (notice ? t("update.availableNotice", { tag: latest.tag }) : t("update.availableNew", { name: releaseName })) + date + ". " + installed;
+    const installedVersion = s.current.version;
+    text.textContent = "";
+    release.hidden = false;
+    byId("updateReleaseName").textContent = t("update.releaseName", { version: latest.version || latest.tag });
+    byId("updateReleaseMeta").textContent = date
+      ? t("update.releaseMeta", { date, installed: installedVersion })
+      : t("update.releaseMetaNoDate", { installed: installedVersion });
     if (s.canInstall) {
       action.hidden = false; action.disabled = false;
       action.textContent = t("update.download");

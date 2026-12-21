@@ -744,6 +744,10 @@
 <dialog id="updateDialog" aria-labelledby="updateTitle">
   <div class="head"><h2 id="updateTitle"><i data-icon="refresh"></i><span id="updateHeading" data-i18n="update.title">Actualizaciones</span></h2><button class="info" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p id="updateText" role="status" aria-live="polite"></p>
+  <div class="update-release" id="updateRelease" hidden>
+    <div class="update-release-title"><strong id="updateReleaseName"></strong><span class="update-badge" data-i18n="update.badgeNew">Nueva</span></div>
+    <p class="update-release-meta" id="updateReleaseMeta"></p>
+  </div>
   <progress id="updateProgress" max="1" value="0" hidden></progress>
   <div id="updateNotes" hidden></div>
   <p class="muted" id="updateHint" hidden></p>
