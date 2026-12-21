@@ -95,10 +95,29 @@ function syncBarDisplayOptions() {
   sel.value = all.some(([v]) => v === state.barDisplay) ? state.barDisplay : "min";
 }
 
-function setActivePrefsTab(sectionId) {
-  document.querySelectorAll("[data-jump]").forEach(link => {
-    if (link.dataset.jump === sectionId) link.setAttribute("aria-current", "location");
-    else link.removeAttribute("aria-current");
+// Cada pestaña enseña solo su sección: las demás quedan ocultas, no más abajo.
+function showPrefsSection(id) {
+  for (const tab of document.querySelectorAll("[data-jump]")) {
+    const active = tab.dataset.jump === id;
+    tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+    byId(tab.dataset.jump).hidden = !active;
+  }
+}
+
+function initPrefsTabs() {
+  const tabs = [...document.querySelectorAll("[data-jump]")];
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => showPrefsSection(tab.dataset.jump));
+    tab.addEventListener("keydown", event => {
+      const next = { ArrowRight: index + 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowUp: index - 1,
+        Home: 0, End: tabs.length - 1 }[event.key];
+      if (next === undefined) return;
+      event.preventDefault();
+      const target = tabs[(next + tabs.length) % tabs.length];
+      showPrefsSection(target.dataset.jump);
+      target.focus();
+    });
   });
 }
 
@@ -418,15 +437,14 @@ async function syncAutostartControl() {
   }
 }
 
-export function openPrefsDialog(opener) {
+export function openPrefsDialog(opener, section = "appearance") {
   populateHourSelects();
   markButtons("pref-theme", state.theme);
   markButtons("pref-lang", getLangPref());
   syncNotifyControls();
   syncGeneralControls();
+  showPrefsSection(section);
   showChosDialog(byId("prefsDialog"), opener);
-  byId("prefsDialog").scrollTop = 0;
-  setActivePrefsTab("appearance");
   loadAliases();
   syncAutostartControl();
 }
@@ -451,39 +469,7 @@ export function initPrefs({ onLanguageChanged } = {}) {
     nativeAutostartWanted = null;
   };
 
-  // Resalta la pestaña activa de Preferencias al desplazarse por el diálogo.
-  const prefsDialog = byId("prefsDialog");
-  const jumpIds = ["appearance", "notifications", "dataSection", "streaming", "names"];
-  let prefsScrollRaf = 0;
-  // Tras pulsar una pestaña manda la pestaña pulsada hasta que el desplazamiento termina: antes el cálculo
-  // por posición (umbral de 120 px frente a un margen de salto de 130 px) marcaba la sección anterior.
-  let jumping = false, jumpSettle = 0;
-  const releaseJump = delay => {
-    clearTimeout(jumpSettle);
-    jumpSettle = setTimeout(() => { jumping = false; }, delay);
-  };
-  const activeFromScroll = () => {
-    // La sección activa es la última cuyo título ya pasó bajo la barra de pestañas (fija arriba).
-    const edge = (prefsDialog.querySelector(".prefs-links")?.getBoundingClientRect().bottom ?? 0) + 16;
-    let active = jumpIds[0];
-    for (const id of jumpIds) {
-      const sec = byId(id);
-      if (sec && sec.getBoundingClientRect().top <= edge) active = id;
-    }
-    // Al final del todo, la última sección aunque sea corta y no llegue arriba.
-    const last = byId(jumpIds.at(-1));
-    if (prefsDialog.scrollTop + prefsDialog.clientHeight >= prefsDialog.scrollHeight - 4 &&
-        last && last.getBoundingClientRect().top < prefsDialog.getBoundingClientRect().bottom) active = jumpIds.at(-1);
-    return active;
-  };
-  prefsDialog?.addEventListener("scroll", () => {
-    if (jumping) { releaseJump(160); return; }
-    if (prefsScrollRaf) return;
-    prefsScrollRaf = requestAnimationFrame(() => {
-      prefsScrollRaf = 0;
-      setActivePrefsTab(activeFromScroll());
-    });
-  }, { passive: true });
+  initPrefsTabs();
 
   // Si el tema es «Sistema», reacciona en vivo a cambios del SO.
   const media = window.matchMedia?.("(prefers-color-scheme: light)");
@@ -501,15 +487,6 @@ export function initPrefs({ onLanguageChanged } = {}) {
 
   byId("aliasSearch").addEventListener("input", filterAliases);
   byId("aliasesRetry").addEventListener("click", loadAliases);
-  document.querySelectorAll("[data-jump]").forEach(button => button.addEventListener("click", () => {
-    jumping = true;
-    setActivePrefsTab(button.dataset.jump);
-    const section = byId(button.dataset.jump);
-    section.focus({ preventScroll: true });
-    section.scrollIntoView({ block: "start" });
-    releaseJump(400);  // si no hay nada que desplazar, se libera igual
-  }));
-
   const overlayOpen = byId("prefOverlayOpen");
   const overlayDialog = byId("prefsOverlayDialog");
   let overlayFrame = byId("prefsOverlayFrame");
@@ -592,7 +569,7 @@ export function initPrefs({ onLanguageChanged } = {}) {
   });
   byId("prefsOverlayBack").addEventListener("click", () => {
     overlayDialog.close();
-    openPrefsDialog(byId("prefsOpen"));
+    openPrefsDialog(byId("prefsOpen"), "streaming");
     overlayOpen.focus();
   });
 

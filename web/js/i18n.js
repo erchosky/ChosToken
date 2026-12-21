@@ -3,6 +3,8 @@
 
 export const STRINGS = {
   es: {
+    "ui.system": "Sistema",
+    "prefs.launchTitle": "Icono e inicio",
     "mini.expand": "Ampliar",
     "tiles.surplusCap": "Te sobra un {pct} % y se reinicia en {time}",
     "alerts.open": "Avisos",
@@ -1328,6 +1330,8 @@ export const STRINGS = {
     "prefs.streamdeckNote": "Compatible con plugins API/URL Image de Stream Deck y Bitfocus Companion. Rotar el enlace OBS también revoca este enlace.",
   },
   en: {
+    "ui.system": "System",
+    "prefs.launchTitle": "Icon & startup",
     "mini.expand": "Expand",
     "tiles.surplusCap": "{pct}% to spare, resets in {time}",
     "alerts.open": "Alerts",

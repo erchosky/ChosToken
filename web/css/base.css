@@ -257,14 +257,18 @@ input:focus-visible, select:focus-visible { border-color: var(--accent); outline
 dialog p { margin-top: 14px; line-height: 1.55; color: var(--dim); }
 
 /* Diálogo de Preferencias */
-#prefsDialog { width: min(94%, 612px); max-height: 92vh; overflow-y: auto; }
+/* Secciones a la izquierda y, a la derecha, solo la elegida. El alto es fijo para que no salte al cambiar. */
+#prefsDialog { width: min(94%, 780px); height: min(600px, 92vh); overflow: hidden; padding-bottom: 0; }
+#prefsDialog[open] { display: grid; grid-template: auto minmax(0, 1fr) / 172px minmax(0, 1fr); column-gap: var(--pad); }
+#prefsDialog > .head { grid-column: 1 / -1; }
+.prefs-panel { min-width: 0; overflow-y: auto; overscroll-behavior: contain; padding: 18px 4px var(--pad); outline: none; }
 #prefsOverlayDialog { width: min(96%, 1140px); height: 92vh; overflow: hidden; }
 #prefsOverlayDialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 12px; }
 .prefs-overlay-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 #prefsOverlayNotice { flex-basis: 100%; }
 #prefsOverlayFrame { display: block; width: 100%; height: 100%; min-height: 0; border: 0; border-radius: var(--radius-md); }
 .prefs-section { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
-.prefs-section:first-of-type { margin-top: 14px; padding-top: 0; border-top: 0; }
+.prefs-section:first-of-type { margin-top: 0; padding-top: 0; border-top: 0; }
 .prefs-section h3 { margin: 0 0 10px; font-size: var(--fs-md); font-weight: 650; color: var(--text); display: flex; align-items: center; gap: 7px; }
 .prefs-section h3 .icon { width: 18px; height: 18px; color: var(--accent); }
 .prefs-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 6px 0; }
@@ -966,12 +970,11 @@ kbd { font: 600 var(--fs-sm) var(--sans); display: inline-block; padding: 4px 8p
 .reading.missing::before { background: transparent; border: 1px solid; }
 .today-filter { display: flex; align-items: center; gap: 8px; cursor: pointer; color: var(--dim); font-size: var(--fs-base); }
 .today-filter:has(:checked) { color: var(--accent); font-weight: 600; }
-#prefsDialog { scroll-padding-top: 130px; }
-.prefs-links { display: flex; gap: 4px; background: var(--card); padding: 10px 0; border-bottom: 1px solid var(--border); position: sticky; top: 62px; z-index: 1; }
-.prefs-links button { gap: 6px; flex: 1; border-color: transparent; padding-inline: 5px; background: transparent; color: var(--dim); }
-.prefs-links button[aria-current] { background: var(--accent-soft); color: var(--accent-soft-fg); }
+.prefs-links { display: flex; flex-direction: column; gap: 4px; padding: 16px var(--pad) 16px 0; border-right: 1px solid var(--border); overflow-y: auto; }
+.prefs-links button { gap: 9px; justify-content: flex-start; min-height: 38px; border-color: transparent; padding-inline: 11px; background: transparent; color: var(--dim); }
+.prefs-links button[aria-selected=true] { background: var(--accent-soft); color: var(--accent-soft-fg); }
 /* Pasar el ratón ya no se confunde con la pestaña activa (antes tenían el mismo color). */
-.prefs-links button:hover:not([aria-current]) { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); color: var(--text); }
+.prefs-links button:hover:not([aria-selected=true]) { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); color: var(--text); }
 .prefs-links .icon { width: 16px; height: 16px; }
 #aliasSearchBox { margin: 12px 0 6px; }
 #aliasSearch { width: 100%; padding-left: 38px; }
@@ -992,17 +995,18 @@ kbd { font: 600 var(--fs-sm) var(--sans); display: inline-block; padding: 4px 8p
   .today-filter { order: 2; }
   .skeleton, .profile-skeleton { grid-template-columns: 1fr; }
   .skeleton > div:nth-child(n) { grid-column: auto; min-height: 140px; }
-  .prefs-links button { flex-direction: column; font-size: var(--fs-sm); padding: 6px 2px; }
-  .prefs-links { padding-block: 6px; }
-  #prefsDialog { scroll-padding-top: 142px; }
+  #prefsDialog[open] { grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr); }
+  .prefs-links { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); padding: 6px 0; border-right: 0; border-bottom: 1px solid var(--border); overflow: visible; }
+  .prefs-links button { flex-direction: column; justify-content: center; gap: 4px; font-size: var(--fs-sm); padding: 6px 2px; }
 }
 @media (max-width: 460px) {
+  .prefs-links { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .prefs-links button { flex-direction: row; gap: 6px; }
   .actions .status { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
   #guideOpen { padding: 4px; min-width: 26px; }
 }
 @media (max-width: 362px) {
   .identity span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
-  .prefs-links button { font-size: var(--fs-xs); }
 }
 @media (min-width: 2000px) {
   body { font-size: var(--fs-lg); }
@@ -1036,9 +1040,12 @@ kbd { font: 600 var(--fs-sm) var(--sans); display: inline-block; padding: 4px 8p
   .creations .keys .slot { grid-column: 1 / -1; margin-top: 4px; color: var(--text); font-weight: 600; }
 }
 @media (max-height: 520px) {
-  #prefsDialog { scroll-padding-top: 72px; }
-  .prefs-links { position: static; }
   .ventana-windows header .top { padding-bottom: 4px; }
+}
+@media (max-height: 420px) and (max-width: 670px) {
+  /* Ventana muy baja: se desplaza el diálogo entero para no dejar la sección en una rendija. */
+  #prefsDialog { height: auto; overflow-y: auto; }
+  .prefs-panel { overflow: visible; }
 }
 #noAg, .accts > .empty, #tiles > .empty { background: var(--card); padding: 46px 22px; border-radius: var(--radius); border: 1px dashed var(--border); }
 

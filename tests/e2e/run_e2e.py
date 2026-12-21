@@ -566,6 +566,11 @@ def _verify_preferences_dialog(page) -> None:
     page.wait_for_function("() => document.documentElement.lang === 'es'", timeout=5000)
     assert "Resumen" in page.locator("nav").inner_text()
 
+    # Cada pestaña enseña solo su sección
+    assert dialog.locator(".prefs-panel:visible").count() == 1
+    dialog.locator('[data-jump="notifications"]').click()
+    assert dialog.locator(".prefs-panel:visible").get_attribute("id") == "notifications"
+
     # Umbral de notificaciones
     with page.expect_response(
         lambda r: r.url.endswith("/api/prefs") and r.request.method == "POST",
@@ -575,6 +580,7 @@ def _verify_preferences_dialog(page) -> None:
     assert notify_resp.value.status == 200
 
     # Renombre de cuenta: primero rechazar correo con '@', luego guardar alias válido
+    dialog.locator('[data-jump="names"]').click()
     first_row = dialog.locator("#prefAliasesList .pref-alias-row").first
     first_row.wait_for(state="visible", timeout=10000)
     alias_input = first_row.locator("input[data-alias-input]")

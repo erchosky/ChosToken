@@ -69,7 +69,7 @@ Una **lectura anterior** conserva la última cuota conocida. Si aparece **No dis
   - El detalle de actividad depende de los registros de Claude Code, Codex y Gemini CLI. El panel indica cuándo faltan datos, como ocurre con Antigravity. No guarda el texto de los prompts ni las rutas de archivos en el perfil.
   - En **Editar perfil** puedes cambiar el nombre, alias y foto o ajustar el precio mensual de cada cuenta. El plan se detecta si la herramienta lo indica. Puedes excluir una cuenta del cálculo del rendimiento. Los cambios de foto se guardan al instante. Pulsa **Exportar imagen** para guardar tu tarjeta en PNG en Descargas.
 - Si una cuenta no tiene nombre elegido, se muestra con las 4 primeras letras de su correo (por ejemplo «Ana» o «Luis»; alguna más si dos correos empiezan igual). Nunca se muestra el correo entero ni el dominio.
-- Pulsa el icono de **Preferencias** (engranaje) en la cabecera del panel para configurar:
+- Pulsa el icono de **Preferencias** (engranaje) en la cabecera del panel. Tiene seis secciones separadas (General, Sistema, Avisos, Datos, Directo y Cuentas) y cada una muestra solo lo suyo. Entre otras cosas, puedes configurar:
   - **Tema:** Sistema, Oscuro o Claro (se aplica al instante y también al exportar la imagen del perfil).
   - **Idioma:** Automático, Español o English, con cambio inmediato sin recargar el panel.
   - **Avisos:** activa o desactiva los avisos proactivos de cuota, elige el umbral de porcentaje restante (5 %, 10 %, 15 %, 20 %, 25 % o 30 %) y decide si avisar cuando una ventana se reinicia o cuando vas a perder cuota.

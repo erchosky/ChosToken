@@ -433,14 +433,16 @@
 <dialog id="prefsDialog" aria-labelledby="prefsTitle">
   <div class="head"><h2 id="prefsTitle"><i data-icon="settings"></i><span data-i18n="prefs.title">Preferencias</span></h2><button class="info" type="button" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button></div>
 
-  <div class="prefs-links" role="group" data-i18n-aria="ui.preferences">
-    <button type="button" data-jump="appearance" aria-current="location"><i data-icon="sliders"></i><span data-i18n="ui.general"></span></button>
-    <button type="button" data-jump="notifications"><i data-icon="bell"></i><span data-i18n="ui.alerts"></span></button>
-    <button type="button" data-jump="dataSection"><i data-icon="download"></i><span data-i18n="ui.data"></span></button>
-    <button type="button" data-jump="streaming"><i data-icon="layers"></i><span data-i18n="ui.integrations"></span></button>
-    <button type="button" data-jump="names"><i data-icon="users"></i><span data-i18n="ui.aliases"></span></button>
+  <div class="prefs-links" role="tablist" data-i18n-aria="ui.preferences" aria-label="Secciones de preferencias">
+    <button type="button" role="tab" id="tab-appearance" data-jump="appearance" aria-controls="appearance" aria-selected="true"><i data-icon="sliders"></i><span data-i18n="ui.general">General</span></button>
+    <button type="button" role="tab" id="tab-system" data-jump="system" aria-controls="system" aria-selected="false" tabindex="-1"><i data-icon="bolt"></i><span data-i18n="ui.system">Sistema</span></button>
+    <button type="button" role="tab" id="tab-notifications" data-jump="notifications" aria-controls="notifications" aria-selected="false" tabindex="-1"><i data-icon="bell"></i><span data-i18n="ui.alerts">Avisos</span></button>
+    <button type="button" role="tab" id="tab-dataSection" data-jump="dataSection" aria-controls="dataSection" aria-selected="false" tabindex="-1"><i data-icon="download"></i><span data-i18n="ui.data">Datos</span></button>
+    <button type="button" role="tab" id="tab-streaming" data-jump="streaming" aria-controls="streaming" aria-selected="false" tabindex="-1"><i data-icon="layers"></i><span data-i18n="ui.integrations">Directo</span></button>
+    <button type="button" role="tab" id="tab-names" data-jump="names" aria-controls="names" aria-selected="false" tabindex="-1"><i data-icon="users"></i><span data-i18n="ui.aliases">Cuentas</span></button>
   </div>
-  <section class="prefs-section" id="appearance" tabindex="-1">
+  <div class="prefs-panel" id="appearance" role="tabpanel" aria-labelledby="tab-appearance" tabindex="-1">
+  <section class="prefs-section">
     <h3><i data-icon="sun"></i><span data-i18n="prefs.themeTitle">Tema</span></h3>
     <div class="prefs-row">
       <div class="prefs-row-label"><small data-i18n="prefs.themeHint">Aplica el modo oscuro, claro o el del sistema.</small></div>
@@ -513,6 +515,9 @@
     </div>
   </section>
 
+  </div>
+
+  <div class="prefs-panel" id="system" role="tabpanel" aria-labelledby="tab-system" tabindex="-1" hidden>
   <section class="prefs-section">
     <h3><i data-icon="refresh"></i><span data-i18n="prefs.refreshTitle">Actualización y energía</span></h3>
     <div class="prefs-row">
@@ -535,6 +540,10 @@
       </label>
       <span class="prefs-toggle"><input type="checkbox" id="prefBatterySaver"></span>
     </div>
+  </section>
+
+  <section class="prefs-section">
+    <h3><i data-icon="grid"></i><span data-i18n="prefs.launchTitle">Icono e inicio</span></h3>
     <div class="prefs-row">
       <label class="prefs-row-label" for="prefBarDisplay">
         <span data-i18n="prefs.barDisplay">Texto junto al icono</span>
@@ -555,7 +564,10 @@
     </div>
   </section>
 
-  <section class="prefs-section" id="notifications" tabindex="-1">
+  </div>
+
+  <div class="prefs-panel" id="notifications" role="tabpanel" aria-labelledby="tab-notifications" tabindex="-1" hidden>
+  <section class="prefs-section">
     <h3><i data-icon="bell"></i><span data-i18n="prefs.notifyTitle">Avisos</span></h3>
     <div class="prefs-row">
       <label class="prefs-row-label" for="prefNotifyEnabled">
@@ -607,7 +619,10 @@
     </div>
   </section>
 
-  <section class="prefs-section" id="dataSection" tabindex="-1">
+  </div>
+
+  <div class="prefs-panel" id="dataSection" role="tabpanel" aria-labelledby="tab-dataSection" tabindex="-1" hidden>
+  <section class="prefs-section">
     <h3><i data-icon="download"></i><span data-i18n="prefs.exportTitle">Exportación de datos</span></h3>
     <div class="prefs-row prefs-row-block">
       <div class="prefs-row-label"><small data-i18n="prefs.exportHint">Descarga tus datos crudos en CSV (hojas de cálculo / clientes) o JSON sin credenciales ni correos.</small></div>
@@ -634,7 +649,10 @@
     <p id="prefDataError" class="warning prefs-status" role="alert" hidden></p>
   </section>
 
-  <section class="prefs-section" id="streaming" tabindex="-1">
+  </div>
+
+  <div class="prefs-panel" id="streaming" role="tabpanel" aria-labelledby="tab-streaming" tabindex="-1" hidden>
+  <section class="prefs-section">
     <h3><i data-icon="layers"></i><span data-i18n="prefs.overlayTitle">Overlay para OBS</span></h3>
     <div class="prefs-row">
       <div class="prefs-row-label"><small data-i18n="prefs.overlayHint">Muestra tus cuotas y tokens en directo.</small></div>
@@ -672,7 +690,10 @@
     </div>
   </section>
 
-  <section class="prefs-section" id="names" tabindex="-1">
+  </div>
+
+  <div class="prefs-panel" id="names" role="tabpanel" aria-labelledby="tab-names" tabindex="-1" hidden>
+  <section class="prefs-section">
     <h3><i data-icon="users"></i><span data-i18n="prefs.aliasesTitle">Nombres de cuentas</span></h3>
     <p class="muted" style="margin-top:0" data-i18n="prefs.aliasesIntro">Personaliza cómo aparece cada cuenta en el panel. No introduzcas correos ni símbolos @ (máx. 32 caracteres).</p>
     <div class="search-field" id="aliasSearchBox" hidden><i data-icon="search"></i><input id="aliasSearch" type="search" autocomplete="off" aria-controls="prefAliasesList" data-i18n-placeholder="ui.aliasSearch" data-i18n-aria="ui.aliasSearch"></div>
@@ -682,6 +703,7 @@
     <button id="aliasesRetry" hidden data-i18n="ui.retry"></button>
     <div class="prefs-aliases-list" id="prefAliasesList"></div>
   </section>
+  </div>
 </dialog>
 
 <dialog id="dayDetailDialog" class="detail-dialog" aria-labelledby="dayDetailTitle">
