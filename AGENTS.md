@@ -50,6 +50,7 @@ python3 ai_usage.py --json | python3 -c 'import json,sys;s=sys.stdin.read();json
 python3 ai_usage.py --no-open                  # servidor en http://127.0.0.1:8787/
 ./crear-app-mac.sh                             # recompila "ChosToken.app" (macOS, necesita swiftc)
 python3 -B tests/e2e/run_e2e.py                # suite E2E con Playwright (solo en CI o venv aparte)
+node tests/e2e/obs_dom.cjs                     # solo desarrollo: Chromium/Playwright Core; feed sintético
 ```
 
 Comprueba siempre que la salida de `--json` no contiene `@`, es decir, ningún correo.
