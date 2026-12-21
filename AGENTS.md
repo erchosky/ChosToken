@@ -232,6 +232,10 @@ La versión sale solo de `VERSION` en `ai_usage.py`: la usan las peticiones (Use
 Las versiones instaladas usan CHOSTOKEN_DATA y un puerto local asignado por el sistema.
 El asistente de perfiles solo acepta las herramientas de PROFILE_TYPES y nombres validados.
 En Windows comprueba primero que la herramienta exista antes de crear carpetas, permite reintentar o desvincular perfiles secundarios sin borrar sus archivos (`mode="unlink"`, o `mode="discard"` si está pendiente) y ejecuta el motor con `pythonw.exe` sin ventanas de consola.
+La detección de Windows, macOS y Linux usa `sys.platform`, sin consultar WMI ni invocar `cmd /c ver`.
+La regresión `test_windows_console_startup.py` importa el motor con rutas temporales y bloquea lanzamientos de
+procesos; esta prueba no atribuye a ChosToken cualquier ventana que pueda aparecer en el equipo.
+El asistente de perfiles sí abre una terminal cuando se le pide iniciar sesión o usar un perfil.
 Los SDK de compilación se descargan únicamente al empaquetar y se comprueba su SHA-256.
 El Python que llevan las apps va recortado (`STDLIB_EXCLUDE`, `EXT_EXCLUDE` en `distribuir.py`) y en Mac la
 biblioteca estándar va precompilada en `lib/python314.zip`. Si `ai_usage.py` empieza a usar un módulo de esas
