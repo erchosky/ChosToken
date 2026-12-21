@@ -86,13 +86,46 @@ export function chartData(spend) {
   return { series, days, total, peak, n, previous };
 }
 
+// Un índice compartido para todas las capas: conserva extremos de cada familia y
+// de cada frontera apilada por bloque. Los días originales nunca se recortan.
+export function chartIndices(days, families, pixels) {
+  const count = days.length;
+  const budget = Math.max(32, Math.floor(pixels || 800));
+  if (!families || count <= budget) return null;
+  const features = 2 * families - 1;
+  const buckets = Math.max(1, Math.floor((budget - 2) / (2 * features)));
+  const kept = new Set([0, count - 1]);
+  for (let b = 0; b < buckets; b++) {
+    const start = Math.floor(b * count / buckets), end = Math.floor((b + 1) * count / buckets);
+    const lo = Array(features).fill(Infinity), hi = Array(features).fill(-Infinity);
+    const iLo = Array(features).fill(start), iHi = Array(features).fill(start);
+    for (let i = start; i < end; i++) {
+      const values = days[i].values;
+      let sum = 0;
+      for (let j = families - 1; j >= 0; j--) {
+        sum += values[j];
+        if (values[j] < lo[j]) { lo[j] = values[j]; iLo[j] = i; }
+        if (values[j] > hi[j]) { hi[j] = values[j]; iHi[j] = i; }
+        if (j === families - 1) continue;  // la primera frontera ya es una familia
+        const k = families + j;
+        if (sum < lo[k]) { lo[k] = sum; iLo[k] = i; }
+        if (sum > hi[k]) { hi[k] = sum; iHi[k] = i; }
+      }
+    }
+    for (const i of iLo) kept.add(i);
+    for (const i of iHi) kept.add(i);
+  }
+  return [...kept].sort((a, b) => a - b);
+}
+
+const coord = value => Math.round(value * 100) / 100;
 function smooth(points) {
   if (points.length < 2) return "";
-  let d = `M${points[0][0]},${points[0][1]}`;
+  let d = `M${coord(points[0][0])},${coord(points[0][1])}`;
   for (let i = 0; i < points.length - 1; i++) {
     const [x0, y0] = points[i], [x1, y1] = points[i + 1];
-    const mx = (x0 + x1) / 2;
-    d += ` C${mx},${y0} ${mx},${y1} ${x1},${y1}`;
+    const mx = coord((x0 + x1) / 2);
+    d += ` C${mx},${coord(y0)} ${mx},${coord(y1)} ${coord(x1)},${coord(y1)}`;
   }
   return d;
 }
@@ -221,12 +254,11 @@ export function renderChart() {
   plot.hidden = !c.peak;
   byId("noTokens").hidden = !!c.peak;
   byId("noTokens").textContent = t("chart.noTokens", { period: periodText() });
-  if (!c.peak) { hideDay(); return; }
+  if (!c.peak) { lastPlot = null; hideDay(); return; }
 
   const unit = 10 ** Math.floor(Math.log10(c.peak / 4));
   const max = 4 * Math.ceil(c.peak / (4 * unit)) * unit;
   const x = i => 1000 * i / (c.n - 1);
-  const y = v => 150 * (1 - v / max);
   const gridColor = css("--chart-grid") || "#363a49";
   let grid = "", axes = "";
   for (let i = 0; i <= 4; i++) {
@@ -241,12 +273,25 @@ export function renderChart() {
     axes += `<span class="axis x${n % 2 ? " minor" : ""}" style="left:${x(i) / 10}%">${esc(label)}</span>`;
   }
   byId("axes").innerHTML = axes;
-  const base = c.days.map(() => 0);
+  const width = Math.max(1, Math.round(plot.getBoundingClientRect().width) || 800);
+  lastPlot = { c, grid, max, width };
+  drawLayers(c, grid, max, width);
+  plot.setAttribute("aria-valuemax", c.n);
+  if (state.selectedDay !== null && state.selectedDay > c.n - 1) state.selectedDay = null;
+}
+
+let lastPlot;
+function drawLayers(c, grid, max, width) {
+  const indices = chartIndices(c.days, c.series.length, width);
+  const drawn = indices ? indices.map(i => c.days[i]) : c.days;
+  const x = i => 1000 * (indices ? indices[i] : i) / (c.n - 1);
+  const y = v => 150 * (1 - v / max);
+  const base = drawn.map(() => 0);
   const layers = [];
   for (let si = c.series.length - 1; si >= 0; si--) {
     const color = graphColorOf(c.series[si].label);
     const lower = base.map((v, i) => [x(i), y(v)]);
-    c.days.forEach((d, i) => { base[i] += d.values[si]; });
+    drawn.forEach((d, i) => { base[i] += d.values[si]; });
     const upper = smooth(base.map((v, i) => [x(i), y(v)]));
     const area = upper + " L" + smooth(lower.reverse()).slice(1) + " Z";
     layers.push(`<defs><linearGradient id="fill${si}" x2="0" y2="1">
@@ -255,8 +300,6 @@ export function renderChart() {
       <path d="${upper}" fill="none" stroke="${color}" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`);
   }
   byId("chart").innerHTML = grid + layers.reverse().join("");
-  plot.setAttribute("aria-valuemax", c.n);
-  if (state.selectedDay !== null && state.selectedDay > c.n - 1) state.selectedDay = null;
 }
 
 export function showDay(index, visible = true) {
@@ -328,6 +371,15 @@ export function initCharts() {
   plot.addEventListener("focus", () => showDay(state.selectedDay ?? (state.chart?.n || 1) - 1));
   plot.addEventListener("blur", hideDay);
   window.addEventListener("resize", hideDay);
+  // Solo recalcula la geometría cuando cambia la anchura visible de una serie
+  // larga. No reconstruye la tabla accesible, los totales ni el modelo de días.
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(entries => {
+    const width = Math.round(entries[0].contentRect.width);
+    if (!lastPlot || !width || width === lastPlot.width || !state.panelActive ||
+        document.hidden || state.view !== "resumen" || lastPlot.c !== state.chart) return;
+    if (lastPlot.c.n > Math.min(width, lastPlot.width)) drawLayers(lastPlot.c, lastPlot.grid, lastPlot.max, width);
+    lastPlot.width = width;
+  }).observe(plot);
   plot.addEventListener("keydown", e => {
     const last = (state.chart?.n || 1) - 1;
     const i = state.selectedDay ?? last;
