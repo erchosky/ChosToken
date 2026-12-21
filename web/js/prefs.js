@@ -7,7 +7,7 @@ import {
   setLang,
   applyI18n,
 } from "./i18n.js";
-import { savePref, getAliases, saveAlias } from "./api.js";
+import { apiRequest, savePref, getAliases, saveAlias } from "./api.js";
 import {
   state,
   hooks,
@@ -251,17 +251,56 @@ export function initPrefs({ onLanguageChanged } = {}) {
   const overlayOpen = byId("prefOverlayOpen");
   const overlayDialog = byId("prefsOverlayDialog");
   const overlayFrame = byId("prefsOverlayFrame");
-  overlayOpen.addEventListener("click", () => {
-    const loaded = overlayFrame.contentWindow?.location;
-    const url = new URL(loaded?.pathname === "/overlay-obs" ? loaded.href : "/overlay-obs?integrado=1", location.origin);
-    if (url.searchParams.get("lang") !== getLang() || url.searchParams.get("moneda") !== state.currency) {
-      url.searchParams.set("lang", getLang());
-      url.searchParams.set("moneda", state.currency);
-      overlayFrame.src = url.href;
+  const overlayRotate = byId("prefsOverlayRotate");
+  const overlayNotice = byId("prefsOverlayNotice");
+  let overlayCapability = null;
+  let overlayRequest = false;
+
+  function showOverlayNotice(key) {
+    overlayNotice.textContent = key ? t(key) : "";
+    overlayNotice.hidden = !key;
+  }
+
+  async function loadOverlay(action) {
+    if (overlayRequest) return;
+    overlayRequest = true;
+    overlayRotate.disabled = true;
+    showOverlayNotice("prefs.overlayLoading");
+    try {
+      const response = await apiRequest("/api/overlay-obs/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("overlay link");
+      const {capability, portChanged} = await response.json();
+      if (typeof capability !== "string" || !/^[0-9a-f]{64}$/.test(capability)) throw new Error("overlay capability");
+      const loaded = overlayFrame.contentWindow?.location;
+      const url = new URL(loaded?.pathname === "/overlay-obs" ? loaded.href : "/overlay-obs?integrado=1", location.origin);
+      if (capability !== overlayCapability || url.searchParams.get("lang") !== getLang() ||
+          url.searchParams.get("moneda") !== state.currency) {
+        url.searchParams.set("lang", getLang());
+        url.searchParams.set("moneda", state.currency);
+        url.hash = capability; // Nunca se pasa al iframe la capacidad general del panel.
+        overlayFrame.src = url.href;
+      }
+      overlayCapability = capability;
+      showOverlayNotice(action === "rotate" ? "prefs.overlayRotated" : portChanged ? "prefs.overlayPortChanged" : null);
+    } catch {
+      showOverlayNotice("prefs.overlayLinkError");
+    } finally {
+      overlayRequest = false;
+      overlayRotate.disabled = false;
     }
+  }
+
+  overlayOpen.addEventListener("click", () => {
     byId("prefsDialog").close();
     showChosDialog(overlayDialog, byId("prefsOpen"));
+    void loadOverlay("ensure");
   });
+  overlayRotate.addEventListener("click", () => { void loadOverlay("rotate"); });
   byId("prefsOverlayBack").addEventListener("click", () => {
     overlayDialog.close();
     openPrefsDialog(byId("prefsOpen"));

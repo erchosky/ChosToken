@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title data-i18n="obs.pageTitle">Overlay para OBS · ChosToken</title>
   <link rel="icon" href="/logo.png">
   <link rel="stylesheet" href="/web/css/tokens.css">
@@ -20,7 +21,7 @@
   <main class="shell studio" id="studio">
     <div class="intro">
       <div><h1 data-i18n="obs.title">Overlay para OBS</h1><p data-i18n="obs.intro">Elige qué cifras se ven en tu directo.</p></div>
-      <span class="demo-badge" data-i18n="obs.demo">Datos de ejemplo</span>
+      <span class="demo-badge" data-i18n="obs.localData">Datos locales</span>
     </div>
 
     <div class="workspace">
@@ -35,7 +36,7 @@
         </div>
         <footer class="preview-footer">
           <div class="sequence" id="sequence" data-i18n-aria="obs.order" aria-label="Orden de las herramientas"></div>
-          <a class="text-link" id="open-overlay" target="_blank" rel="noopener"><span data-i18n="obs.openOutput">Ver overlay solo</span><span data-icon="external"></span></a>
+          <a class="text-link" id="open-overlay" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer"><span data-i18n="obs.openOutput">Ver overlay solo</span><span data-icon="external"></span></a>
         </footer>
       </section>
 
@@ -79,6 +80,7 @@
           <button type="button" class="copy-button" id="copy-overlay"><i data-icon="copy"></i><span data-i18n="obs.copy">Copiar enlace para OBS</span></button>
           <input type="text" id="overlay-url" data-i18n-aria="obs.url" aria-label="Enlace del overlay para OBS" readonly hidden>
           <p id="feedback" role="status" data-i18n="obs.sourceSize">Fuente de navegador · 380 × 180 px</p>
+          <p class="metric-note output-note" data-i18n="obs.sessionNotice">Solo en este equipo. Mantén ChosToken abierto y vuelve a copiar el enlace si cambia al reiniciar.</p>
         </div>
       </form>
     </div>

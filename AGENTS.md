@@ -25,6 +25,7 @@ Este archivo es para quien programa.
    «@» (modelos de Vertex, paquetes `@scope`) se cambia por «＠» para que el JSON nunca lleve la arroba ASCII.
 3. **Solo local.** El servidor escucha en 127.0.0.1 y rechaza otros `Host`. Toda ruta `/api/*` exige la clave temporal de la instancia en la
    cabecera `X-ChosToken`. El panel la recibe en el fragmento y la retira de la URL.
+   La excepción de solo lectura es /api/overlay-obs/feed: exige una clave separada X-ChosToken-Overlay, revocable desde Preferencias. Su instantánea no contiene IDs, nombres de cuentas, proyectos ni historial; lee lo ya calculado sin forzar refrescos. Cada publicación del motor despierta las esperas activas; OBS aplica los datos nuevos aproximadamente un segundo después. La espera HTTP es acotada y no añade consultas a proveedores. El puerto preferido y esa clave local se guardan en DATA/.overlay-obs.json; no incluirlo en código, logs ni paquetes.
    Los activos estáticos del panel se sirven bajo `/web/<ruta>` solo para extensiones permitidas (`.css`, `.js`, `.png`, `.svg`, `.json`) con contención estricta dentro de `web/` (sin recorrido de directorios) y `Cache-Control: no-store`.
    Los lanzadores nativos reciben la dirección por una tubería privada. Las únicas
    peticiones salientes van a las APIs de uso de Anthropic, ChatGPT (chatgpt.com) y Google, a la renovación
