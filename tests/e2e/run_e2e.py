@@ -422,6 +422,8 @@ def run_browser_checks(url: str, home: Path) -> None:
 
             assert not console_errors, f"Errores de consola detectados: {console_errors}"
             assert not page_errors, f"Excepciones de página detectadas: {page_errors}"
+            from panel_perf import check_panel_perf
+            check_panel_perf(browser, base, token)
         finally:
             browser.close()
 

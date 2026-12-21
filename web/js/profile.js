@@ -1275,6 +1275,7 @@ function pfHourLine(a) {
 
 const pfCalm = matchMedia("(prefers-reduced-motion: reduce)");
 let pfRotateTimer = null;
+const pfSwapTimers = new Map();
 const pfRotating = [
   ["pfFun", () => pfFunLine(state.pfLast)],
   ["pfHourText", () => pfHourLine(state.pfLast)],
@@ -1287,15 +1288,35 @@ function pfRotate() {
     const el = byId(id);
     if (pfCalm.matches) { el.textContent = line(); continue; }
     el.classList.add("pf-swap");
-    setTimeout(() => { el.textContent = line(); el.classList.remove("pf-swap"); }, 220);
+    clearTimeout(pfSwapTimers.get(el));
+    pfSwapTimers.set(el, setTimeout(() => {
+      pfSwapTimers.delete(el);
+      if (profileMotionVisible()) el.textContent = line();
+      el.classList.remove("pf-swap");
+    }, 220));
   }
 }
-function pfRotateLater() {
-  clearInterval(pfRotateTimer);
-  if (pfCalm.matches) return;
-  pfRotateTimer = setInterval(() => {
-    const els = pfRotating.map(([id]) => byId(id));
-    if (document.hidden || !els[0].offsetParent || els.some(el => el.matches(":hover, :focus"))) return;
+function profileMotionVisible() {
+  return state.view === "perfil" && state.panelActive && !document.hidden &&
+    !!state.pfLast && !byId("pfUsagePanel").hidden;
+}
+export function syncProfileMotion(restart = false) {
+  const active = !pfCalm.matches && profileMotionVisible();
+  if (!active || restart === true) {
+    clearInterval(pfRotateTimer);
+    pfRotateTimer = null;
+  }
+  if (!active) {
+    for (const [el, timer] of pfSwapTimers) {
+      clearTimeout(timer);
+      el.classList.remove("pf-swap");
+    }
+    pfSwapTimers.clear();
+    return;
+  }
+  if (pfRotateTimer === null) pfRotateTimer = setInterval(() => {
+    if (!profileMotionVisible()) { syncProfileMotion(); return; }
+    if (pfRotating.some(([id]) => byId(id).matches(":hover, :focus"))) return;
     pfRotate();
   }, PF_ROTATE_MS);
 }
@@ -1407,7 +1428,8 @@ function pfEfficiency(a) {
 }
 
 export function pfCurrent() {
-  const source = JSON.stringify([stableKey("profile", state.data.profile), state.pfState.services, state.pfState.off]);
+  const revision = state.data.profileRevision ?? stableKey("profile", state.data.profile);
+  const source = JSON.stringify([revision, state.pfState.services, state.pfState.off]);
   const key = JSON.stringify([source, state.pfState.period, stableKey("pfPlans", state.pfInfo.plans), pfRate(), getLocale(), isLightTheme()]);
   if (state.pfMemo.key !== key) {
     const history = state.pfMemo.source === source ? state.pfMemo.history : pfHistory();
@@ -1802,11 +1824,11 @@ export function initProfile({ onExport, onCopy }) {
 
   for (const [id] of pfRotating) {
     const el = byId(id);
-    const next = () => { pfRotate(); pfRotateLater(); };
+    const next = () => { pfRotate(); syncProfileMotion(true); };
     el.addEventListener("click", next);
     el.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); next(); } });
   }
-  pfRotateLater();
+  pfCalm.addEventListener("change", syncProfileMotion);
 
   byId("pfBadge").addEventListener("click", event => {
     renderProfileLevels();
@@ -1994,6 +2016,7 @@ export function initProfile({ onExport, onCopy }) {
   let pfResize;
   window.addEventListener("resize", () => {
     clearTimeout(pfResize);
+    if (!profileMotionVisible()) { rendered.delete(renderProfilePlotView); return; }
     pfResize = setTimeout(() => {
       rendered.delete(renderProfilePlotView);
       if (state.view === "perfil" && state.pfLast && !byId("pfUsagePanel").hidden) hooks.renderView();

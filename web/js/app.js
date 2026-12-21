@@ -28,23 +28,7 @@ import {
 } from "./charts.js";
 import { renderProjects, initProjects } from "./projects.js";
 import { renderAccounts, renderAntigravity, openProfile, profilePreview, initAccounts } from "./accounts.js";
-import {
-  pfHasStreams,
-  pfExpanded,
-  renderProfilePeriods,
-  renderProfileFilters,
-  renderProfile,
-  renderProfileUsage,
-  renderProfileMix,
-  renderProfileRows,
-  renderProfilePlotView,
-  renderProfileActivity,
-  renderProfileProjects,
-  renderProfileModels,
-  pfLoadInfo,
-  initProfile,
-} from "./profile.js";
-import { pfExport, pfCopy } from "./profile-export.js";
+
 import { applySavedPrefs, initPrefs } from "./prefs.js";
 import { renderUpdate, showPendingUpdate, scheduleUpdateCheck, clearUpdateCheckTimer, initUpdater } from "./updater.js";
 
@@ -88,9 +72,78 @@ function renderDataWarnings() {
   byId("dataWarnings").innerHTML = warnings.map(w => `<li>${esc(w.source)}: ${esc(w.message)}</li>`).join("");
 }
 
+// El resumen nunca necesita los módulos de Perfil ni su historial. Se conserva solo la
+// última revisión solicitada; una respuesta tardía no se mezcla con otro resumen.
+let profileUi, profileModules, profileJob, profileCache, resyncRevision;
+let needPanelBody = false;
+const viewingProfile = () => state.panelActive && !document.hidden && state.view === "perfil";
+function profileStatus(key = null) {
+  const el = byId("pfLoadStatus");
+  if (key) updateText(el, t(key));
+  el.hidden = !key;
+}
+function stopProfileJob() {
+  profileJob?.abort();
+  profileJob = null;
+  profileUi?.syncProfileMotion();
+}
+function ensureProfile() {
+  if (!viewingProfile() || profileJob) return;
+  const job = profileJob = new AbortController();
+  const wanted = state.data.profileRevision;
+  profileStatus("common.loading");
+  (async () => {
+    if (!profileModules) {
+      // Importar el exportador al abrir Perfil, no en el clic de Copiar: Safari
+      // necesita conservar el gesto original para poder acceder al portapapeles.
+      profileModules = Promise.all([import("./profile.js"), import("./profile-export.js")])
+        .catch(error => { profileModules = null; throw error; });
+    }
+    const [ui, exporter] = await profileModules;
+    if (job.signal.aborted || !viewingProfile()) return;
+    if (!profileUi) {
+      ui.initProfile({ onExport: exporter.pfExport, onCopy: exporter.pfCopy });
+      profileUi = ui;
+      void ui.pfLoadInfo();
+    }
+    if (!state.data.profile) {
+      const res = await apiRequest("/api/usage-profile", { cache: "no-store", signal: job.signal });
+      if (job.signal.aborted) return;
+      if (res.status === 202) { profileStatus("common.loadError"); return; }
+      if (!res.ok) throw new Error();
+      const detail = await res.json();
+      if (job.signal.aborted || !viewingProfile()) return;
+      if (!Number.isSafeInteger(detail.profileRevision) || !Array.isArray(detail.profile?.streams)) throw new Error();
+      profileCache = { revision: detail.profileRevision, value: detail.profile };
+      if (profileCache.revision !== state.data.profileRevision) {
+        // La publicación cambió entre ambas peticiones. Una única relectura por
+        // pareja de revisiones; jamás girar en un bucle ni mezclar instantáneas.
+        const pair = state.data.profileRevision + ":" + profileCache.revision;
+        if (pair !== resyncRevision) {
+          resyncRevision = pair;
+          needPanelBody = true;
+          Promise.resolve(currentLoad?.promise).then(() => { if (viewingProfile()) load(false); });
+        }
+        profileStatus("common.updateError");
+        return;
+      }
+      state.data.profile = profileCache.value;
+    }
+    profileStatus();
+    renderView();
+  })().catch(() => {
+    if (!job.signal.aborted && viewingProfile()) profileStatus("common.loadError");
+  }).finally(() => {
+    if (profileJob !== job) return;
+    profileJob = null;
+    if (wanted !== state.data?.profileRevision && viewingProfile() && !state.data.profile &&
+        profileCache?.revision !== state.data.profileRevision) ensureProfile();
+  });
+}
+
 function renderView() {
   const data = state.data;
-  if (!data) return;
+  if (!data || !state.panelActive || document.hidden) return;
   const { cost, impact, providers, spend, streak, projects, claudeAccounts, codexAccounts, antigravity } = data;
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
@@ -111,13 +164,19 @@ function renderView() {
   } else if (state.view === "cuentas") {
     changed(renderAccounts, claudeAccounts, codexAccounts, state.currency, rate, data.profiles, data.pendingProfiles);
   } else if (state.view === "perfil") {
-    const profile = stableKey("profile", data.profile);
+    if (!profileUi || !data.profile) { ensureProfile(); return; }
+    profileStatus();
+    const { pfHasStreams, pfExpanded, renderProfilePeriods, renderProfileFilters, renderProfile,
+      renderProfileUsage, renderProfileMix, renderProfileRows, renderProfilePlotView,
+      renderProfileActivity, renderProfileProjects, renderProfileModels } = profileUi;
+    const profile = data.profileRevision ?? stableKey("profile", data.profile);
     if (pfHasStreams()) {
       changed(renderProfilePeriods, profile);
       changed(renderProfileFilters, profile, state.pfState.services, state.pfState.off);
     }
     const base = [profile, state.pfState.services, state.pfState.off, state.pfState.period];
     changed(renderProfile, ...base, stableKey("pfInfo", state.pfInfo), state.currency, rate);
+    profileUi.syncProfileMotion();
     if (!state.pfLast) return;
     if (!byId("pfUsagePanel").hidden) {
       changed(renderProfileUsage, ...base);
@@ -171,7 +230,7 @@ function beginLoad(force, wait) {
 }
 
 function load(force = false, wait = false) {
-  if (!localCapability) return Promise.resolve(false);
+  if (!localCapability || !state.panelActive || document.hidden) return Promise.resolve(false);
   if (!currentLoad || currentLoad.controller.signal.aborted) return beginLoad(force, wait);
   if (!force || currentLoad.force) return currentLoad.promise;
   if (!queuedForce) {
@@ -205,6 +264,9 @@ function refreshState(statusKind, message = "") {
 function applySnapshot(snapshot) {
   if (!Number.isFinite(Date.parse(snapshot?.refreshedAt))) throw new Error(t("common.incompleteData"));
   if (state.data && Date.parse(snapshot.refreshedAt) < Date.parse(state.data.refreshedAt)) return;
+  if (!snapshot.profile && profileCache && snapshot.profileRevision === profileCache.revision) {
+    snapshot.profile = profileCache.value;
+  }
   state.data = snapshot;
   state.now = Date.now();
   byId("content").hidden = false;
@@ -222,10 +284,13 @@ async function readUsage(job, wait) {
   let query = job.force ? "?refresh=1" : (wait || state.data) ? "?wait=1" : "";
   try {
     for (;;) {
-      const res = await apiRequest("/api/usage" + query, {
+      const url = "/api/usage?view=panel" + (query ? "&" + query.slice(1) : "");
+      const since = !needPanelBody && state.data?.refreshedAt;
+      needPanelBody = false;
+      const res = await apiRequest(url, {
         cache: "no-store",
         signal: job.controller.signal,
-        headers: state.data ? { "X-ChosToken-Since": state.data.refreshedAt } : {},
+        headers: since ? { "X-ChosToken-Since": since } : {},
       });
       if (job.paused) return false;
       const updating = res.status === 202 || res.headers.get("X-ChosToken-Updating") === "1";
@@ -255,6 +320,7 @@ async function readUsage(job, wait) {
         if (query === "") { query = "?wait=1"; continue; }
         return false;
       }
+      if (res.status === 204 && viewingProfile() && (!state.data.profile || !profileUi)) ensureProfile();
       refreshState("fresh");
       return true;
     }
@@ -288,6 +354,7 @@ function navigate(moveFocus = false) {
   const links = [...document.querySelectorAll("nav a")];
   const active = location.hash === "#antigravity" ? null : links.find(a => a.hash === location.hash) || links[0];
   state.view = active ? active.hash.slice(1) : "antigravity";
+  if (!viewingProfile()) stopProfileJob();
   links.forEach(a => a === active ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   document.querySelectorAll("[data-view]").forEach(el => { el.hidden = el.dataset.view !== state.view; });
   updateDocumentTitle();
@@ -316,7 +383,6 @@ initTiles();
 initCharts();
 initProjects();
 initAccounts();
-initProfile({ onExport: pfExport, onCopy: pfCopy });
 initUpdater();
 initPrefs({ onLanguageChanged });
 
@@ -400,7 +466,8 @@ function setPanelOpen(open) {
   clearUpdateCheckTimer();
   if (!localCapability) return;
   if (!active) {
-    if (currentLoad && !currentLoad.force) {
+    stopProfileJob();
+    if (currentLoad) {
       currentLoad.paused = true;
       currentLoad.controller.abort();
     }
@@ -441,5 +508,4 @@ if (!localCapability) {
   getPrefs().then(saved => {
     if (applySavedPrefs(saved, { onLanguageChanged })) render();
   }).catch(() => {});
-  pfLoadInfo();
 }
