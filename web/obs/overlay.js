@@ -166,16 +166,20 @@ function render(transition = false) {
       <a href="https://github.com/erchosky/ChosToken" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">GitHub · erchosky/ChosToken</a>
     </footer>
   </article>`;
-  if (transition && !reducedMotion.matches && previous) {
+  if (transition && previous && previous.dataset.tool !== provider && !reducedMotion.matches) {
     const incoming = output.firstElementChild;
     incoming.classList.add("is-entering");
     previous.classList.remove("is-entering");
     previous.classList.add("is-leaving");
     previous.setAttribute("aria-hidden", "true");
     previous.inert = true;
-    const removePrevious = () => previous.remove();
-    previous.addEventListener("animationend", removePrevious, { once: true });
-    previous.addEventListener("animationcancel", removePrevious, { once: true });
+    // Los eventos de filas y emblemas también burbujean; solo el relevo de
+    // la propia tarjeta decide cuándo retirar la capa anterior.
+    const retire = event => {
+      if (event.target === previous && event.animationName === "obs-retire") previous.remove();
+    };
+    previous.addEventListener("animationend", retire);
+    previous.addEventListener("animationcancel", retire);
     output.prepend(previous);
   }
   if (creditFocused) output.querySelector(".overlay-card:not(.is-leaving) .overlay-credit a").focus({ preventScroll: true });
@@ -231,7 +235,7 @@ function updateSettings() {
   manualCopy.hidden = true;
   feedback.textContent = canCopy ? sourceSize : t("obs.openInside");
   history.replaceState(null, "", sourceUrl(false));
-  render();
+  render(true);
   restart();
 }
 
@@ -334,6 +338,12 @@ async function poll() {
     if (!revoked && !closed) pollTimer = setTimeout(poll, wait);
   }
 }
+
+// Un cambio de preferencia antes del primer fotograma puede suprimir la
+// animación sin emitir animationcancel. No dejar una segunda tarjeta en OBS.
+reducedMotion.addEventListener("change", event => {
+  if (event.matches) output.querySelectorAll(".is-leaving").forEach(card => card.remove());
+});
 
 applyI18n(document);
 $("#api-rate").textContent = t("obs.apiExplanation");
