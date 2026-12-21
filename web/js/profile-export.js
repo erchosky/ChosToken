@@ -1,5 +1,5 @@
 // Exportación del perfil como tarjeta PNG (sin librerías externas, adaptada a tema oscuro y claro).
-import { t, getLocale, integerFormat, decimalFormat } from "./i18n.js";
+import { t, getLocale, integerFormat, decimalFormat, formatHourLabel } from "./i18n.js";
 import { postProfileExport } from "./api.js";
 import {
   state,
@@ -12,6 +12,7 @@ import {
   formatWater,
   formatEquivEnergy,
   formatEquivWater,
+  localizeServerName,
 } from "./state.js";
 import {
   PF_LEVELS,
@@ -263,7 +264,7 @@ export async function pfRenderCard() {
     t("pf.cardLimits", { n: integerFormat.format(a.act.l) }),
     topMcp ? t("pf.cardTopMcp", { name: pfMcpName(topMcp[0]) }) : "",
     t("pf.cardProjectsCount", { n: a.projects.length }),
-    costly ? t("pf.cardCostly", { name: costly.name, cost: money(costly.cost) }) : "",
+    costly ? t("pf.cardCostly", { name: localizeServerName(costly.name), cost: money(costly.cost) }) : "",
   ].filter(Boolean).join("  ·  ");
   text(fit(facts, W - pad * 2, 14), W / 2, y, 14, pal.dim, 400, "center");
 
@@ -314,7 +315,7 @@ export async function pfRenderCard() {
   [
     [t("pf.cardCacheHit"), cache === null ? "—" : `${pfPct(cache, 1)} · ${pfCacheTier(cache)}`],
     [t("pf.cardFavModel"), a.models[0]?.name || "—"],
-    [t("pf.cardPeakHour"), a.peak === null ? "—" : `${a.peak}:00–${(a.peak + 1) % 24}:00`],
+    [t("pf.cardPeakHour"), a.peak === null ? "—" : `${formatHourLabel(a.peak)}–${formatHourLabel(a.peak + 1)}`],
     [t("pf.cardSessions"), integerFormat.format(a.sessions)],
   ].forEach(([l, v]) => {
     ry += 30;
@@ -390,7 +391,7 @@ export async function pfExport() {
     const saved = await postProfileExport(canvas.toDataURL("image/png"));
     pfToast(t("pf.exportSaved", { folder: saved.folder, file: saved.file }));
   } catch (error) {
-    pfToast(error.message || t("pf.exportError"));
+    pfToast(error instanceof TypeError || !error?.message ? t("pf.exportError") : error.message);
   } finally {
     button.disabled = false;
   }
@@ -399,8 +400,9 @@ export async function pfExport() {
 export async function pfCopy() {
   if (!state.pfLast) return;
   try {
-    const canvas = await pfRenderCard();
-    const blob = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
+    // La imagen va como promesa: Safari solo deja escribir en el portapapeles dentro del propio clic.
+    const blob = pfRenderCard().then(canvas => new Promise((resolve, reject) =>
+      canvas.toBlob(image => image ? resolve(image) : reject(new Error()), "image/png")));
     await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
     pfToast(t("pf.copyOk"));
   } catch {

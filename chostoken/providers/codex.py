@@ -6,7 +6,6 @@ import base64
 import collections
 from concurrent.futures import ThreadPoolExecutor
 import datetime as dt
-import glob
 import http.client
 import json
 import math
@@ -17,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from chostoken import impact, pricing, profile as profile_mod, state, utils
+from chostoken import impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
 
 
 _CODEX_USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
@@ -34,7 +33,8 @@ def _finalize_codex_events(events: dict) -> dict:
     return {(("c", k[1]) if k[0] == "cx" else k): v for k, v in events.items()}
 
 
-def _ingest_codex_activity(kind, payload: dict, epoch: int, events: dict, subagent: bool, compacted: int):
+def _ingest_codex_activity(kind, payload: dict, epoch: int, events: dict, subagent: bool, compacted: int,
+                           cwd: str = ""):
     if kind == "compacted":
         compacted += 1
         events[("cx", str(compacted))] = (epoch, None)
@@ -51,7 +51,7 @@ def _ingest_codex_activity(kind, payload: dict, epoch: int, events: dict, subage
             events[("c", item_id)] = (epoch, None)
         elif item_type == "McpToolCall":
             server = utils.safe_label(item.get("server")) or "mcp"
-            events[("t", item_id)] = (epoch, ("MCP · " + server, server, ()))
+            events[("t", item_id)] = (epoch, ("MCP · " + server, server, (), cwd))
         elif item_type not in _CODEX_SILENT:
             targets = ()
             if item_type == "FileChange" and isinstance(item.get("changes"), dict):
@@ -140,7 +140,7 @@ def parse_codex_session(path: str):
                     continue
                 if has_item or has_lim:
                     if epoch is not None:
-                        subagent, compacted = _ingest_codex_activity(shape, payload, epoch, events, subagent, compacted)
+                        subagent, compacted = _ingest_codex_activity(shape, payload, epoch, events, subagent, compacted, cwd)
                 if payload.get("type") != "token_count":
                     continue
                 info = payload.get("info")
@@ -195,10 +195,10 @@ def parse_codex_activity(path: str):
     return result[1] if result is not None else None
 
 
-# version=2: reinicios relativos («resets_in_seconds»). Solo se vuelve a leer Codex, no toda la caché.
-codex_session_files = utils.FileCache(parse_codex_session, version=2)
-codex_files = utils.FileCache(parse_codex_file, version=2)
-codex_activity_files = utils.FileCache(parse_codex_activity, version=2)
+# version=2: reinicios relativos («resets_in_seconds»). version=3: carpeta en las llamadas a MCP. Solo se vuelve a leer Codex, no toda la caché.
+codex_session_files = utils.FileCache(parse_codex_session, version=3)
+codex_files = utils.FileCache(parse_codex_file, version=3)
+codex_activity_files = utils.FileCache(parse_codex_activity, version=3)
 
 
 def jwt_claims(token: str) -> dict:
@@ -288,8 +288,9 @@ def codex_profiles() -> list[dict]:
                       if utils.local_source(file, root=folder) else {})
             claims = jwt_claims(tokens.get("id_token") or "")
             auth = claims.get("https://api.openai.com/auth") or {}
-            info.update(account=tokens.get("account_id") or auth.get("chatgpt_account_id"),
-                        email=claims.get("email"), plan=auth.get("chatgpt_plan_type"))
+            found = {"account": tokens.get("account_id") or auth.get("chatgpt_account_id"),
+                     "email": claims.get("email"), "plan": auth.get("chatgpt_plan_type")}
+            info.update({name: value for name, value in found.items() if isinstance(value, str) and value})
         except (OSError, ValueError, AttributeError):
             pass
         profiles.append(info)
@@ -332,13 +333,37 @@ def codex_windows(limits: dict) -> list:
 _codex_live_cache: dict = {"at": 0.0, "value": {}}
 
 
+def codex_live_windows(body) -> list:
+    """Ventanas de la respuesta de `wham/usage`. Una con otra forma se descarta sin perder las demás."""
+    limits = body.get("rate_limit") if isinstance(body, dict) else None
+    windows = []
+    for slot in ("primary_window", "secondary_window"):
+        part = limits.get(slot) if isinstance(limits, dict) else None
+        if not isinstance(part, dict) or not quota.is_number(part.get("used_percent")):
+            continue
+        raw_seconds = part.get("limit_window_seconds")
+        seconds = int(raw_seconds) if quota.is_number(raw_seconds) else 0
+        if 17400 <= seconds <= 18600:
+            seconds = 18000
+        elif 594000 <= seconds <= 618000:
+            seconds = 604800
+        label = ("5 hours" if seconds == 18000 else "weekly" if seconds == 604800
+                 else "monthly" if seconds >= 2400000 else f"{seconds // 60} min")
+        windows.append(utils.window(label, seconds, part["used_percent"], part.get("reset_at")))
+    return windows
+
+
 def codex_live_limits(force: bool) -> dict:
     """Límites de cada cuenta de ChatGPT consultados en vivo (como TokenTracker). Incluyen lo
     que gastes en otros ordenadores. Si una sesión ya caducó, renew_codex() la renueva y la
     guarda en su auth.json, como haría Codex."""
-    profiles = {p["account"]: p for p in codex_profiles() if p["account"]}
-    signature = [(key, utils.file_stamp(p["dir"] / "auth.json")) for key, p in profiles.items()]
-    if _codex_live_cache.get("profiles") == signature and time.time() - _codex_live_cache["at"] < (30 if force else 120):
+    profiles = [p for p in codex_profiles() if p["account"]]
+
+    def stamps():
+        return [(p["account"], str(p["dir"]), utils.file_stamp(p["dir"] / "auth.json")) for p in profiles]
+
+    signature = stamps()
+    if _codex_live_cache.get("profiles") == signature and 0 <= time.time() - _codex_live_cache["at"] < (30 if force else 120):
         return _codex_live_cache["value"]
 
     def query(prof):
@@ -369,28 +394,22 @@ def codex_live_limits(force: bool) -> dict:
                 body = json.loads(response.read().decode("utf-8"))
         except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
             return None
-        if not isinstance(body, dict):
-            return None
-        windows = []
-        for part in ((body.get("rate_limit") or {}).get(k) for k in ("primary_window", "secondary_window")):
-            if not isinstance(part, dict) or part.get("used_percent") is None:
-                continue
-            seconds = int(part.get("limit_window_seconds") or 0)
-            if 17400 <= seconds <= 18600:
-                seconds = 18000
-            elif 594000 <= seconds <= 618000:
-                seconds = 604800
-            label = ("5 hours" if seconds == 18000 else "weekly" if seconds == 604800
-                     else "monthly" if seconds >= 2400000 else f"{seconds // 60} min")
-            windows.append(utils.window(label, seconds, float(part["used_percent"]), part.get("reset_at")))
+        windows = codex_live_windows(body)
         return (account, windows) if windows else None
 
+    by_account: dict[str, list] = {}
+    for prof in profiles:
+        by_account.setdefault(prof["account"], []).append(prof)
+
+    def first_answer(candidates):
+        # La misma cuenta puede estar en dos perfiles: si la sesión de uno ha caducado, vale la del otro.
+        return next((found for prof in candidates
+                     if (found := utils.safe("cuenta de Codex", None, query, prof))), None)
+
     with ThreadPoolExecutor(max_workers=6) as pool:
-        live = dict(item for item in pool.map(lambda p: utils.safe("cuenta de Codex", None, query, p),
-                                              profiles.values()) if item)
+        live = dict(item for item in pool.map(first_answer, by_account.values()) if item)
     # La firma se toma después: si se ha renovado algún auth.json, la siguiente lectura no repite la consulta.
-    signature = [(key, utils.file_stamp(p["dir"] / "auth.json")) for key, p in profiles.items()]
-    _codex_live_cache.update(at=time.time(), value=live, profiles=signature)
+    _codex_live_cache.update(at=time.time(), value=live, profiles=stamps())
     return live
 
 
@@ -615,8 +634,8 @@ def codex_history(profiles, files, image_files):
     for entry in sorted(summary.values(), key=lambda e: -e["total"]):
         display_models: dict[str, int] = {}
         for m, t in entry["models"].items():
-            label = profile_mod.model_display(m)
-            display_models[label] = display_models.get(label, 0) + t
+            shown = profile_mod.model_display(m)
+            display_models[shown] = display_models.get(shown, 0) + t
         top = sorted(display_models.items(), key=lambda kv: -kv[1])[:3]
         accounts_out.append(dict(utils.finalize_cost(entry), models=[{"model": m, "tokens": t} for m, t in top]))
     return out, accounts_out, default_labels, newest
@@ -634,13 +653,20 @@ def codex_tiles(profiles, labels, newest, live):
         meta = names.get(account) or {}
         tile = {"name": name, "key": state.tile_key("codex", account), "status": "ok", "windows": [],
                 "plan": (meta.get("plan") or "").title() or None}
+        opener = profiles_cli.tool_to_open("codex", meta.get("dir"))
+        if opener:
+            tile["open"] = opener
         limits = newest.get(account)
         if account in live:
             tile["windows"] = live[account]  # en vivo: toda la cuenta, también otros ordenadores
         elif not limits:
             tile.update(status="paused", error="Usa Codex con esta cuenta para ver sus límites")
         else:
-            tile["windows"] = codex_windows(limits[1])
+            # Una ventana cuya hora ya pasó se ha reiniciado: antes el último «97 % usado» se quedaba para siempre.
+            now = dt.datetime.now(dt.timezone.utc)
+            tile["windows"] = [dict(w, usedPercent=0.0, resetsAt=None)
+                               if (reset := utils.parse_time(w["resetsAt"])) and reset <= now else w
+                               for w in codex_windows(limits[1])]
             tile["cachedAt"] = utils.iso(utils.parse_time(limits[0]))
             tile["source"] = "session"
         tiles.append(tile)

@@ -55,7 +55,7 @@ sealed class ChosToken : Form
     System.Threading.EventWaitHandle showSignal;
     System.Threading.RegisteredWaitHandle showWait;
     const int MaxEngineRetries = 5;
-    bool retryPaused, verifyingUpdate, wasMinimized;
+    bool retryPaused, verifyingUpdate, wasMinimized, wasMaximized;
     int failures, pollFailures;
     bool PanelPresented { get { return Visible && WindowState != FormWindowState.Minimized; } }
     long lastWebRecovery;
@@ -244,7 +244,7 @@ sealed class ChosToken : Form
         // La dirección lleva una capacidad temporal: no mostrarla, copiarla ni registrarla.
         message.Text = Idioma.T("No se pudo abrir el navegador predeterminado. Comprueba su configuración y vuelve a intentarlo.", "Couldn't open the default browser. Check its settings and try again.");
         Show();
-        WindowState = FormWindowState.Normal;
+        RestoreIfMinimized();
         Activate();
         message.BringToFront();
         openBrowser.BringToFront();
@@ -318,7 +318,7 @@ sealed class ChosToken : Form
         if (browser && address != null) { OpenFallbackBrowser(); return; }
         releaseTimer.Stop();
         Show();
-        WindowState = FormWindowState.Normal;
+        RestoreIfMinimized();
         Activate();
         PresentPanel();
     }
@@ -338,6 +338,13 @@ sealed class ChosToken : Form
                 Forget(web.ExecuteScriptAsync("window.setPanelOpen && setPanelOpen(true)"));
             }
         }
+    }
+
+    // Solo si está minimizada: abrir el panel ya no quita el tamaño maximizado que eligió el usuario.
+    void RestoreIfMinimized()
+    {
+        if (WindowState == FormWindowState.Minimized)
+            WindowState = wasMaximized ? FormWindowState.Maximized : FormWindowState.Normal;
     }
 
     static bool SameServer(Uri current, Uri server)
@@ -975,6 +982,7 @@ sealed class ChosToken : Form
     {
         base.OnResize(e);
         var minimized = WindowState == FormWindowState.Minimized;
+        if (!minimized) wasMaximized = WindowState == FormWindowState.Maximized;
         if (minimized != wasMinimized) {
             wasMinimized = minimized;
             if (minimized) {

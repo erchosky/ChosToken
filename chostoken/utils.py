@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import bisect
 import collections
 import datetime as dt
 from functools import lru_cache
 import hashlib
-import http.client
 import io
 import json
 import math
@@ -110,7 +108,8 @@ SYSTEM = _system_name(sys.platform)
 VERSION = _read_version()
 USER_AGENT = f"ChosToken/{VERSION}"
 
-LABELS = {"anthropic": "Anthropic", "openai": "OpenAI", "gemini": "Gemini"}
+# Los nombres que ve la persona: los mismos que en las tarjetas, no los de la empresa.
+LABELS = {"anthropic": "Claude", "openai": "Codex", "gemini": "Gemini"}
 _lock = threading.Lock()
 
 
@@ -245,11 +244,11 @@ def local_day_epoch(epoch: int) -> str:
         return hit[2]
     local_dt = dt.datetime.fromtimestamp(epoch, dt.timezone.utc).astimezone()
     day_str = local_dt.strftime("%Y-%m-%d")
-    start_local = local_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-    next_local = dt.datetime.combine(start_local.date() + dt.timedelta(days=1), dt.time.min, tzinfo=start_local.tzinfo)
-    # En cambios de hora, recalculamos el desplazamiento real de la medianoche siguiente.
-    next_epoch = int(next_local.astimezone(dt.timezone.utc).timestamp())
-    start_epoch = int(start_local.astimezone(dt.timezone.utc).timestamp())
+    # Medianoches sin desplazamiento fijo: cada una usa el suyo. Con el de «ahora», el día del cambio de hora
+    # medía 24 h y la primera hora del día siguiente se apuntaba al anterior.
+    midnight = dt.datetime.combine(local_dt.date(), dt.time.min)
+    start_epoch = int(midnight.timestamp())
+    next_epoch = int((midnight + dt.timedelta(days=1)).timestamp())
     if start_epoch <= epoch < next_epoch:
         if len(_DAY_CACHE) >= 2048:
             _DAY_CACHE.clear()
@@ -326,7 +325,7 @@ def json_object(raw) -> dict | None:
     """Ignora filas que no sean objetos JSON, sin invalidar las demás."""
     try:
         value = json.loads(raw)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):  # RecursionError: una línea con miles de niveles anidados
         return None
     return value if isinstance(value, dict) else None
 
@@ -473,7 +472,7 @@ class FileCache:
                 return hit[1]
         try:
             result = self.parser(path)
-        except (OSError, ValueError, TypeError, UnicodeError):
+        except Exception:  # noqa: BLE001 — un archivo con una forma inesperada no puede dejar sin datos a toda su fuente
             result = None
         with self.lock:
             if result is None:
@@ -695,7 +694,7 @@ def file_mark(path) -> str | None:
     """Identificador anónimo de un archivo: permite contar archivos distintos sin guardar su ruta."""
     if not isinstance(path, str) or not path.strip():
         return None
-    return hashlib.sha256(normalize_project_path(path.strip()).encode()).hexdigest()[:12]
+    return hashlib.sha256(normalize_project_path(path.strip()).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def prompt_text(content) -> bool:
@@ -705,7 +704,7 @@ def prompt_text(content) -> bool:
         return bool(text) and not text.startswith(_NOT_PROMPTS)
     if not isinstance(content, list):
         return False
-    kinds = {block.get("type") for block in content if isinstance(block, dict)}
+    kinds = {block["type"] for block in content if isinstance(block, dict) and isinstance(block.get("type"), str)}
     if "tool_result" in kinds or not kinds & {"text", "image"}:
         return False
     texts = [b.get("text") for b in content if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]

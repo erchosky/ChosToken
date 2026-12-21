@@ -140,6 +140,14 @@ export function renderProfilePeriods() {
   ];
   if (!options.some(([v]) => v === state.pfState.period)) state.pfState.period = "365";
   byId("pfPeriod").innerHTML = options.map(([v, l]) => `<option value="${v}"${v === state.pfState.period ? " selected" : ""}>${esc(l)}</option>`).join("");
+  const custom = byId("pfCustomBar");
+  if (custom) {
+    custom.hidden = state.pfState.period !== "custom";
+    if (!custom.hidden && state.pfCustomRange) {  // periodo recuperado al abrir el panel
+      if (!byId("pfFrom").value) byId("pfFrom").value = state.pfCustomRange.from;
+      if (!byId("pfTo").value) byId("pfTo").value = state.pfCustomRange.to;
+    }
+  }
   const cmpA = byId("pfCompareA");
   const cmpB = byId("pfCompareB");
   if (cmpA && cmpB && months.length) {
@@ -455,13 +463,14 @@ function renderProfileCompare(a) {
     return;
   }
   const sumMonth = ym => {
-    let tokens = 0, cost = 0;
+    let tokens = 0, cost = 0, unpriced = 0;
     for (const [day, d] of a.days.entries()) {
       if (!day.startsWith(ym)) continue;
       tokens += d.v[0] || 0;
       cost += d.v[2] || 0;
+      unpriced += d.v[3] || 0;
     }
-    return { tokens, cost };
+    return { tokens, cost: costText(cost, unpriced, tokens - unpriced) };
   };
   const mA = sumMonth(state.pfCompareMonths.a);
   const mB = sumMonth(state.pfCompareMonths.b);
@@ -472,10 +481,10 @@ function renderProfileCompare(a) {
   updateText(out, t("pf.compareSummary", {
     a: fmtMonth(state.pfCompareMonths.a),
     tokA: compact(mA.tokens),
-    costA: money(mA.cost),
+    costA: mA.cost,
     b: fmtMonth(state.pfCompareMonths.b),
     tokB: compact(mB.tokens),
-    costB: money(mB.cost),
+    costB: mB.cost,
     delta,
   }));
   out.hidden = false;
@@ -568,13 +577,13 @@ export function renderProfileProjects() {
   const max = byCost ? costly?.cost : a.projects[0]?.tokens;
   const projectRows = pfListRows("Projects", projects, 6, "pf.showAllProjects");
   updateText(byId("pfProjectsNote"), integerFormat.format(a.projects.length));
-  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}${esc(t("pf.topApiProject"))}</span><b>${esc(costly.name)}</b>
+  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}${esc(t("pf.topApiProject"))}</span><b>${esc(localizeServerName(costly.name))}</b>
       <small><span class="money">${esc(costText(costly.cost, costly.unpriced, costly.tokens - costly.unpriced))}</span> ${esc(t("common.inApi"))} · ${compact(costly.tokens)} tokens</small></div>` : "") +
     `<div class="pf-rank">${projectRows.map(pr => {
       const price = `<span class="money">${esc(costText(pr.cost, pr.unpriced, pr.tokens - pr.unpriced))}</span>`;
       const tokens = compact(pr.tokens) + " tokens";
       const share = max ? 100 * (byCost ? pr.cost : pr.tokens) / max : 0;
-      return `<div class="pf-model"><div class="top"><b>${esc(pr.name)}</b>
+      return `<div class="pf-model"><div class="top"><b>${esc(localizeServerName(pr.name))}</b>
         <span>${byCost ? price + " · " + tokens : tokens + " · " + price}</span></div>
         <div class="track"><div style="width:${share}%;background:${byCost ? "var(--codex)" : a.color}"></div></div></div>`;
     }).join("") || `<p class="muted">${esc(t("pf.noProjectsPeriod"))}</p>`}</div>`;

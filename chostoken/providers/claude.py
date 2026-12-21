@@ -11,13 +11,13 @@ import json
 import os
 from pathlib import Path
 import re
-import subprocess
+import subprocess  # noqa: F401 — claude_auth lo usa desde aquí para que las pruebas puedan sustituirlo
 import threading
 import time
 import urllib.error
 import urllib.request
 
-from chostoken import impact, pricing, profile as profile_mod, state, utils
+from chostoken import impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
 from chostoken.providers.claude_auth import (  # noqa: F401
     _services_cache,
     claude_credentials,
@@ -70,10 +70,14 @@ def _claude_profiles() -> list[dict]:
             config = json.loads(file.read_text(encoding="utf-8")) if utils.local_source(file, root=root) else {}
         except (OSError, ValueError):
             config = {}
-        account = config.get("oauthAccount") or {}
-        prof["account"] = account.get("accountUuid")
-        prof["email"] = account.get("emailAddress")
-        prof["cache"] = config.get("cachedUsageUtilization") or {}
+        # Un .claude.json a medio escribir o editado («[]», «null») hacía desaparecer todos los datos de Claude.
+        config = config if isinstance(config, dict) else {}
+        account, cache = config.get("oauthAccount"), config.get("cachedUsageUtilization")
+        account = account if isinstance(account, dict) else {}
+        for field, source in (("account", "accountUuid"), ("email", "emailAddress")):
+            value = account.get(source)
+            prof[field] = value if isinstance(value, str) and value else None
+        prof["cache"] = cache if isinstance(cache, dict) else {}
         prof["label"] = state.profile_label(prof["dir"], "claude")
         if prof["label"] and not prof["account"]:
             prof["account"] = state.profile_key(prof["dir"])
@@ -165,7 +169,10 @@ def _ingest_claude_activity(row: dict, message: dict | None, uid: str | None, ep
                 if name in utils.EDIT_TOOLS and isinstance(block.get("input"), dict):
                     values = block["input"]
                     target = utils.file_mark(values.get("file_path") or values.get("notebook_path"))
-                events[("t", tool_id)] = (epoch, (label, server, (target,) if target else ()))
+                extra = (label, server, (target,) if target else ())
+                if server:  # la carpeta solo hace falta para contar los MCP de cada proyecto
+                    extra += (utils.safe_label(row.get("cwd")) or "",)
+                events[("t", tool_id)] = (epoch, extra)
     return session, agent
 
 
@@ -224,9 +231,10 @@ def parse_claude_activity(path: str):
     return result[1] if result is not None else None
 
 
-claude_session_files = utils.FileCache(parse_claude_session, version=1)
-claude_files = utils.FileCache(parse_claude_file, version=1)
-claude_activity_files = utils.FileCache(parse_claude_activity, version=1)
+# version=2: las llamadas a MCP llevan la carpeta del proyecto.
+claude_session_files = utils.FileCache(parse_claude_session, version=2)
+claude_files = utils.FileCache(parse_claude_file, version=2)
+claude_activity_files = utils.FileCache(parse_claude_activity, version=2)
 
 
 def parse_desktop_session(path: str) -> tuple | None:
@@ -280,7 +288,9 @@ def account_timeline(profiles: list) -> dict:
     global _timeline
     if _timeline is None:
         saved = state.load_state().get("claudeTimeline")
-        _timeline = {k: [[int(t), a] for t, a in v if isinstance(a, str)]
+        # Una anotación con otra forma (estado editado o a medias) dejaba a Claude sin historial en cada lectura.
+        _timeline = {k: [[int(e[0]), e[1]] for e in v if isinstance(e, list) and len(e) == 2
+                         and quota.is_number(e[0]) and isinstance(e[1], str)]
                      for k, v in (saved.items() if isinstance(saved, dict) else ()) if isinstance(v, list)}
     changed, now = False, int(time.time())
     for prof in profiles:
@@ -559,6 +569,7 @@ def claude_profile_info(token: str) -> dict:
 
 
 PLAN_NAMES = {"pro": "Pro", "max": "Max", "team": "Team", "enterprise": "Enterprise", "free": "Free"}
+_TOO_MANY = "Demasiadas consultas, reintento en breve"
 _claude_tiles = {"at": 0.0, "key": None, "value": None}
 
 
@@ -634,8 +645,9 @@ def _query_claude_session(session: dict, profiles: list, free: set, force: bool)
     token_mark = utils.secret_mark(session["token"])
     with _claude_limits_lock:
         hit = _claude_cache.get(account)
-    if (not expired and hit and time.time() - hit[0] < (60 if force else 180)
-            and hit[1].get("status") == "ok" and hit[2] == token_mark):
+    # Tras un 429 se espera lo mismo que tras una lectura buena: insistir cada 30 s alargaba el bloqueo.
+    if (not expired and hit and 0 <= time.time() - hit[0] < (60 if force else 180) and hit[2] == token_mark
+            and (hit[1].get("status") == "ok" or hit[1].get("error") == _TOO_MANY)):
         return account, False, dict(hit[1], name=name)
     plan = session.get("plan") or ""
     plan = PLAN_NAMES.get(plan.lower(), plan.title()) if isinstance(plan, str) else ""
@@ -644,8 +656,11 @@ def _query_claude_session(session: dict, profiles: list, free: set, force: bool)
         plan += " 20x" if "20x" in tier else " 5x" if "5x" in tier else ""
     tile = {"name": name, "key": state.tile_key("claude", account), "status": "ok", "windows": [],
             "plan": plan or None}
+    opener = profiles_cli.tool_to_open("claude", (prof or {}).get("dir"))
+    if opener:
+        tile["open"] = opener
     if expired:
-        windows, message = None, "Sesión caducada. Abre Claude Code con este perfil."
+        windows, message = None, "Sesión caducada. Abre Claude Code con esta cuenta."
     else:
         windows, message = fetch_claude_usage(session["token"])
     if windows is not None:
@@ -655,8 +670,7 @@ def _query_claude_session(session: dict, profiles: list, free: set, force: bool)
         if copy:
             tile.update(copy)
         else:
-            tile.update(status="error", error="Demasiadas consultas, reintento en breve"
-                        if message == "429" else message)
+            tile.update(status="error", error=_TOO_MANY if message == "429" else message)
     with _claude_limits_lock:
         _claude_cache[account] = (time.time(), tile, token_mark)
     return account, False, tile
@@ -666,8 +680,10 @@ def claude_limits_uncached(profiles: list, force: bool) -> list[dict]:
     current_state = state.load_state()
     sessions = claude_credentials(profiles)
     if not sessions:
-        return [{"name": "Claude", "status": "error", "windows": [], "error": "Inicia sesión en Claude Code"}]
-    saved_free = {key for key in current_state.get("freeAccounts") or [] if isinstance(key, str)}
+        return [{"name": "Claude", "status": "error", "windows": [], "error": "Inicia sesión en Claude Code",
+                 "open": profiles_cli.tool_to_open("claude", utils.HOME / ".claude")}]
+    stored_free = current_state.get("freeAccounts")
+    saved_free = {key for key in (stored_free if isinstance(stored_free, list) else ()) if isinstance(key, str)}
     free = {claude_account_reference(key) for key in saved_free}
     tiles = {}
     with ThreadPoolExecutor(max_workers=min(len(sessions), 6)) as pool:

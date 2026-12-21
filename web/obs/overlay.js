@@ -9,14 +9,14 @@ const tools = {
 const defaultMetrics = ["short", "weekly", "tokens"];
 const metrics = [...defaultMetrics, "api", "reset"];
 const speeds = [5, 8, 12, 20];
-const validCurrencies = ["EUR", "USD", "GBP", "MXN", "BRL", "CAD", "CHF", "AUD", "JPY"];
+const validCurrencies = ["EUR", "USD", "GBP", "MXN", "BRL", "CAD", "CHF", "AUD", "JPY", "ARS", "COP", "CLP"];
 const validThemes = ["dark", "light", "transparent"];
 const validScales = ["sm", "md", "lg"];
 const params = new URLSearchParams(location.search);
 const obs = params.get("vista") === "obs";
 const embedded = !obs && params.get("integrado") === "1";
 if (embedded) {
-  const uiTheme = params.get("tema");
+  const uiTheme = params.get("interfaz") || params.get("tema");
   if (uiTheme === "light" || uiTheme === "dark") document.documentElement.dataset.theme = uiTheme;
 }
 let currency = validCurrencies.includes(params.get("moneda")) ? params.get("moneda") : "EUR";
@@ -61,7 +61,7 @@ const $ = selector => document.querySelector(selector);
 const number = new Intl.NumberFormat(getLocale(), { useGrouping: "always" });
 let money = new Intl.NumberFormat(getLocale(), { style: "currency", currency });
 const rebuildMoney = () => {
-  money = new Intl.NumberFormat(getLocale(), { style: "currency", currency, maximumFractionDigits: currency === "JPY" ? 0 : 2 });
+  money = new Intl.NumberFormat(getLocale(), { style: "currency", currency, maximumFractionDigits: ["JPY", "COP", "CLP"].includes(currency) ? 0 : 2 });
 };
 rebuildMoney();
 const percentage = new Intl.NumberFormat(getLocale(), { style: "percent", maximumFractionDigits: 1 });
@@ -561,8 +561,9 @@ reducedMotion.addEventListener("change", event => {
 applyI18n(document);
 if (!obs) $("#api-rate").textContent = t("obs.apiExplanation");
 const updateCountdowns = () => {
-  const active = output.querySelector(".overlay-card:not(.is-leaving)");
-  if (active && active.dataset.status !== getTool(selected[current]).state) render();
+  // En fila hay varias tarjetas: cada una se compara con su propia herramienta.
+  const cards = [...output.querySelectorAll(".overlay-card:not(.is-leaving)")];
+  if (cards.some(card => card.dataset.status !== getTool(card.dataset.tool).state)) render();
   for (const node of output.querySelectorAll("[data-reset-at]")) {
     const label = resetLabel(Number(node.dataset.resetAt));
     if (node.textContent !== label) node.textContent = label;
@@ -583,7 +584,7 @@ function clearData() {
 }
 function startCountdown() {
   clearInterval(countdown);
-  if (!closed && !revoked && capability && visibleMetrics.includes("reset")) {
+  if (!closed && !revoked && capability && visibleMetrics.some(metric => ["short", "weekly", "reset"].includes(metric))) {
     countdown = setInterval(updateCountdowns, 15_000);
   }
 }

@@ -392,10 +392,13 @@ def run_browser_checks(url: str, home: Path) -> None:
                 page.click(f'button[data-days="{days}"]')
                 assert page.get_attribute(f'button[data-days="{days}"]', "aria-pressed") == "true"
 
-            page.click('#currency button[data-currency="USD"]')
+            assert page.locator("#currency").count() == 0, "El cambio de moneda solo está en Preferencias"
+            page.click("#prefsOpen")
+            page.select_option("#prefCurrency", "USD")
             page.wait_for_function("() => document.getElementById('value').textContent.includes('$')", timeout=5000)
-            page.click('#currency button[data-currency="EUR"]')
+            page.select_option("#prefCurrency", "EUR")
             page.wait_for_function("() => document.getElementById('value').textContent.includes('€')", timeout=5000)
+            page.keyboard.press("Escape")
 
             _verify_responsive_dashboard(page)
             _verify_desktop_feedback(context, base, token)

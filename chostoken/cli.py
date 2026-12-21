@@ -12,22 +12,33 @@ import threading
 from chostoken import obs, pricing, runtime, state, updater, utils
 
 
+def _port(value: str) -> int:
+    port = int(value)
+    if not 0 <= port <= 65535:
+        raise argparse.ArgumentTypeError("el puerto debe estar entre 0 y 65535")
+    return port
+
+
 def main(server_mod=None):
     """Arranca el servidor HTTP local, ejecuta --json o gestiona --connect."""
     if server_mod is None:
         from chostoken import server as server_mod
 
     parser = argparse.ArgumentParser(description="Panel local de uso de IA")
-    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--port", type=_port, default=8787)
     parser.add_argument("--no-open", action="store_true", help="no abrir la ventana")
     parser.add_argument("--json", action="store_true", help="imprimir los datos y salir")
     parser.add_argument("--parent-stdin", action="store_true", help="cerrar al salir la aplicación")
-    parser.add_argument("--connect", choices=state.PROFILE_TYPES, help="asistente de perfil secundario")
+    parser.add_argument("--connect", choices=state.PROFILE_TYPES, help="asistente de cuenta secundaria")
     args = parser.parse_args()
 
     if args.connect:
         utils.DATA.mkdir(parents=True, exist_ok=True)
-        alias = input("Nombre corto para el perfil nuevo: ").strip().lower()
+        try:
+            alias = input("Nombre corto para la cuenta nueva: ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nNo se ha añadido ninguna cuenta.", file=sys.stderr)
+            return 1
         try:
             print(state.start_profile(args.connect, alias))
         except state.ProfileActionError as error:
@@ -61,7 +72,7 @@ def main(server_mod=None):
         return 1
     srv = None
     saved_overlay = obs.load_link() if args.port == 0 else None
-    ports = (saved_overlay[0], 0) if saved_overlay else range(args.port, args.port + 10)
+    ports = (saved_overlay[0], 0) if saved_overlay else range(args.port, min(args.port + 10, 65536))
     for port in ports:
         try:
             srv = server_mod.LocalHTTPServer(("127.0.0.1", port), server_mod.Handler)
@@ -69,7 +80,7 @@ def main(server_mod=None):
         except OSError:
             continue
     if srv is None:
-        print("No hay ningún puerto libre entre", args.port, "y", args.port + 9)
+        print("No hay ningún puerto libre entre", args.port, "y", ports[-1])
         instance.close()
         return 1
     srv.interactive = not args.parent_stdin

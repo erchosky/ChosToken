@@ -89,7 +89,7 @@ export function pfPlanPrice([, price, cur = "USD"]) {
 }
 
 export function pfSave(remote = false) {
-  try { localStorage.setItem("chostoken.perfil", JSON.stringify(state.pfState)); } catch { /* Solo en memoria. */ }
+  try { localStorage.setItem("chostoken.perfil", JSON.stringify({ ...state.pfState, range: state.pfCustomRange })); } catch { /* Solo en memoria. */ }
   if (remote && ["7", "30", "90", "365", "all"].includes(state.pfState.period)) {
     savePref("profilePeriod", state.pfState.period);
   }

@@ -39,6 +39,8 @@ export const paths = {
   pin: '<path d="M12 17v5M5 17h14v-2l-3-3V5h2V3H6v2h2v7l-3 3v2Z"/>',
   arrowLeft: '<path d="m15 18-6-6 6-6"/>',
   arrowRight: '<path d="m9 6 6 6-6 6"/>',
+  expand: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>',
+  screenOff: '<path d="M8.5 4H19a2 2 0 0 1 2 2v9.5M17 17H5a2 2 0 0 1-2-2V6a2 2 0 0 1 .7-1.5M8 21h8m-4-4v4M3 3l18 18"/>',
   shield: '<path d="M12 2 4 5v6c0 5 3.5 9.2 8 11 4.5-1.8 8-6 8-11V5l-8-3Z"/>',
   leaf: '<path d="M19 5c-7 0-12 4-13 11 4 1 11 0 13-11ZM6 16c2-3 5-5 9-7M6 16l-2 4"/>',
   claude: Array.from({ length: 14 }, (_, i) => '<path transform="rotate(' + i * 360 / 14 + ' 12 12)" stroke-width="2.3" d="M12 12V' + (i % 3 ? 1.5 : 3) + '"/>').join(""),

@@ -33,8 +33,8 @@ Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mi
 
 ## Qué puedes ver y hacer
 
-- **Resumen.** Mira el porcentaje que te queda y cuándo se reinicia cada ventana. Con suficientes lecturas, el panel te da una idea de cuándo se agotará la cuota o cuánto te quedará al reinicio. Puedes ocultar las tarjetas que no quieras ver.
-- **Consumo y proyectos.** Revisa los tokens de 7, 30 o 90 días o de todo el historial. En **Proyectos** puedes buscar y ordenar las carpetas con más uso en los últimos 30 días por tokens o valor de API.
+- **Resumen.** Mira el porcentaje que te queda y cuándo se reinicia cada ventana. Con suficientes lecturas, el panel te da una idea de cuándo se agotará la cuota o cuánto te quedará al reinicio, y te avisa si vas a perder cuota. Puedes renombrar las tarjetas y ocultar las que no quieras ver.
+- **Consumo y proyectos.** Revisa los tokens de 7, 30 o 90 días o de todo el historial y pulsa un día para ver sus proyectos, modelos y sesiones. En **Proyectos** puedes buscar y ordenar tus carpetas por tokens o valor de API en el periodo que elijas.
 - **Mi perfil.** Filtra por herramienta, cuenta y periodo. Puedes ver tus rachas, sesiones activas, herramientas y servidores MCP más usados, compactaciones, caché y modelos, según lo que registre cada herramienta. Si metes lo que pagas al mes, puedes compararlo con el valor estimado de API. También puedes exportar tu tarjeta en PNG.
 - **Cuentas.** Vincula varias sesiones de Codex, Claude Code o Gemini CLI y ponles nombres como «Trabajo» o «Personal» desde el panel. Puedes volver a abrir un perfil desde ahí.
 - **Preferencias.** Ponlo en español o inglés y elige tema claro, oscuro o del sistema. En Mac y Windows puedes activar avisos cuando te queda poca cuota y al recuperarla tras el reinicio.
@@ -62,7 +62,7 @@ Esta rama contiene el código de la **1.5.5**. Para instalar la última versión
 
 1. Mueve `macOS/ChosToken.app` a la carpeta Aplicaciones.
 2. Abre ChosToken.
-3. Pulsa el icono **CT** que aparece en la barra de menús para consultar el panel.
+3. Pulsa el icono **CT** que aparece en la barra de menús para consultar tus cuotas; **Ampliar** abre el panel.
 
 Compatible con Mac Intel y Apple Silicon a partir de macOS 12. La aplicación tiene firma local, pero no está notarizada por Apple, por lo que macOS puede mostrar un aviso o bloquear su apertura según la configuración del equipo.
 
@@ -94,13 +94,13 @@ Abre solo la dirección temporal completa que aparece en la terminal. No la comp
 
 Desde el propio panel, entra en **Cuentas → Añadir cuenta**, selecciona la herramienta que quieres conectar y sigue los pasos para iniciar sesión desde su herramienta oficial.
 
-Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada perfil —y renombrar cualquier cuenta en cualquier momento desde **Preferencias**— para distinguir tus cuentas personales o de trabajo sin mezclar sus datos. Desvincular una cuenta la oculta de ChosToken sin borrar los archivos o las credenciales de su herramienta.
+Necesitas tener instalada la herramienta correspondiente. Puedes ponerle un nombre a cada cuenta —y cambiarlo en cualquier momento desde su tarjeta o en **Preferencias**— para distinguir tus cuentas personales o de trabajo sin mezclar sus datos. Desvincular una cuenta la oculta de ChosToken sin borrar los archivos o las credenciales de su herramienta.
 
 ## ¿Dónde se guardan mis datos?
 
-ChosToken funciona en local. Lee los registros de uso que ya existen en tu ordenador y consulta a los proveedores por Internet para actualizar las cuotas. También realiza consultas para obtener precios de API y tipos de cambio.
+ChosToken funciona en local. Lee los registros de uso que ya existen en tu equipo y consulta a los proveedores por Internet para actualizar las cuotas. También realiza consultas para obtener precios de API y tipos de cambio.
 
-Los límites de uso pueden incluir lo que hayas consumido desde otros dispositivos, pero las estadísticas de tokens y proyectos se basan en los registros de este equipo.
+Los límites de uso pueden incluir lo que hayas consumido desde otros equipos, pero las estadísticas de tokens y proyectos se basan en los registros de este equipo.
 
 Entras con la herramienta oficial. Si caduca una sesión de Claude Code o Codex y su CLI está cerrada, ChosToken puede renovarla en el mismo sitio donde la guarda la CLI. Mientras la CLI se encarga, el panel puede mostrar la última lectura disponible. Los correos completos quedan fuera del panel y de sus archivos de datos.
 

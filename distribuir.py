@@ -147,16 +147,16 @@ WIZARD_ART = tuple(f"windows/{name}" for name in (
     "asistente-pequeno-55.png", "asistente-pequeno-110.png",
 ))
 _OPTIONAL_PROJECT_FILES = tuple(
-    name for name in ("README.md", "README.en.md", "CONTRIBUTING.md", "test_i18n.py",
+    name for name in ("CLAUDE.md", "README.md", "README.en.md", "CONTRIBUTING.md", "test_i18n.py",
                       "test_native_lifecycle.py", "tests/e2e/panel_perf.py")
     if (ROOT / name).is_file()
 )
 PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
-    ".gitignore", ".gitattributes", "CLAUDE.md", "assets/icon.png", "assets/original.png",
+    ".gitignore", ".gitattributes", "assets/icon.png", "assets/original.png",
     "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
     "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
-    "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py", "test_nuevas_funciones.py",
+    "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py", "test_nuevas_funciones.py", "test_auditoria.py", "test_robustez.py", "test_panel_mejoras.py",
     "test_qa_harness.py", "test_motor_incremental.py", "test_windows_console_startup.py", "test_js_imports.py", "tests/perf_motor.py", "tests/e2e/run_e2e.py", "tests/e2e/obs_fixture.py",
     "tests/e2e/obs_perf.cjs", "tests/e2e/obs_dom.cjs", "probar_offline.py",
 ) + _OPTIONAL_PROJECT_FILES

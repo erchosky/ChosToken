@@ -17,6 +17,7 @@ import threading
 import time
 
 from chostoken import impact, pricing, state, utils
+from chostoken.prefs import _has_control_chars
 
 ACTIVE_GAP_SECONDS = 30 * 60  # una pausa más larga no cuenta como tiempo activo de la sesión
 
@@ -56,7 +57,13 @@ def model_display(model: str) -> str:
     if " " in text or text[:1].isupper():
         return text  # ya es un nombre visible (Antigravity)
     low = text.lower().split("/")[-1]
-    found = re.match(r"claude-(?:(\d{1,2})(?:-(\d{1,2}))?-)?([a-z]+)(?:-(\d{1,2})(?!\d)(?:-(\d{1,2})(?!\d))?)?", low)
+    # Identificadores de Bedrock («us.anthropic.claude-…-v1:0») y fechas con guiones («-2024-08-06»,
+    # «-preview-05-06»): antes sus restos salían como parte del nombre y separaban el mismo modelo en varios.
+    low = re.sub(r"^(?:[a-z]{2,6}\.)?anthropic\.", "", low)
+    low = re.sub(r"-v\d+(?::\d+)?$", "", low) if low.startswith("claude") else low
+    low = re.sub(r"-20\d\d-\d\d-\d\d$|(?<=-preview)-\d\d-(?:\d\d|20\d\d)$|(?<=-exp)-\d\d-(?:\d\d|20\d\d)$", "", low)
+    # «claude-opus-4-5» o, en pasarelas como OpenRouter, «claude-opus-4.5».
+    found = re.match(r"claude-(?:(\d{1,2})(?:[-.](\d{1,2}))?-)?([a-z]+)(?:-(\d{1,2})(?!\d)(?:[-.](\d{1,2})(?!\d))?)?", low)
     if found:
         major, minor = (found[4], found[5]) if found[4] else (found[1], found[2])
         version = f"{major}.{minor}" if major and minor else major or ""
@@ -359,7 +366,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         if kind in ("p", "c"):
             acts[kind] += 1
         elif kind == "t" and extra:
-            label, server, targets = extra
+            label, server, targets = extra[:3]  # los MCP llevan además la carpeta del proyecto
             acts["t"] += 1
             atools = acts["tools"]
             atools[label] = atools.get(label, 0) + 1
@@ -456,7 +463,7 @@ def clean_profile_text(value, limit: int) -> str:
     if not isinstance(value, str):
         raise ValueError
     text = " ".join(value.split())
-    if len(text) > limit or "@" in text or any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 for c in text):
+    if len(text) > limit or "@" in text or _has_control_chars(text):
         raise ValueError
     return text
 
@@ -524,6 +531,19 @@ def clean_plans(value, strict: bool = True) -> dict:
     return out
 
 
+def _set_aside_damaged_profile() -> None:
+    """Antes de guardar encima de un perfil ilegible se aparta una copia, como con el estado."""
+    try:
+        if isinstance(json.loads(PROFILE_FILE.read_text(encoding="utf-8")), dict):
+            return
+    except FileNotFoundError:
+        return
+    except ValueError:
+        pass
+    # Un OSError (sin permiso, disco) sube: guardar ahora borraría un perfil que sí existe.
+    os.replace(PROFILE_FILE, PROFILE_FILE.with_name(PROFILE_FILE.name + ".danado"))
+
+
 def read_profile() -> dict:
     try:
         data = json.loads(PROFILE_FILE.read_text(encoding="utf-8"))
@@ -577,6 +597,7 @@ def validate_profile_patch(payload: dict) -> dict:
 
 
 def _save_profile(payload: dict) -> dict:
+    _set_aside_damaged_profile()
     return _save_profile_unlocked(_apply_profile_patch(read_profile(), payload))
 
 
@@ -635,9 +656,14 @@ def save_export(payload: dict) -> tuple[str, str]:
     for counter in range(1, 1000):
         target = folder / (f"{stem}.png" if counter == 1 else f"{stem}-{counter}.png")
         try:
-            with open(target, "xb") as handle:  # nunca sobrescribe un archivo existente
-                handle.write(raw)
+            handle = open(target, "xb")  # nunca sobrescribe un archivo existente
         except FileExistsError:
             continue
+        try:
+            with handle:
+                handle.write(raw)
+        except OSError:
+            target.unlink(missing_ok=True)  # disco lleno: no dejar un PNG a medias en Descargas
+            raise
         return target.name, folder.name
     raise OSError("No hay un nombre libre para la exportación.")

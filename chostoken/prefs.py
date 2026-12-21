@@ -14,6 +14,7 @@ PREFS = {
     "notifyEnabled": (True, False),
     "notifyLowPercent": (5, 10, 15, 20, 25, 30),
     "notifyReset": (True, False),
+    "notifySurplus": (True, False),
     "quietHoursEnabled": (True, False),
     "quietHoursStart": _HOURS_HHMM,
     "quietHoursEnd": _HOURS_HHMM,
@@ -36,6 +37,7 @@ PREFS_DEFAULTS = {
     "notifyEnabled": True,
     "notifyLowPercent": 20,
     "notifyReset": True,
+    "notifySurplus": True,
     "quietHoursEnabled": False,
     "quietHoursStart": "23:00",
     "quietHoursEnd": "08:00",
@@ -50,7 +52,8 @@ PREFS_DEFAULTS = {
 
 
 def _has_control_chars(text: str) -> bool:
-    return any(ord(ch) < 32 or 0x7F <= ord(ch) < 0xA0 for ch in text)
+    """Controles y medios emojis: un carácter cortado por la mitad (U+D800–DFFF) no se puede escribir en UTF-8."""
+    return any(ord(ch) < 32 or 0x7F <= ord(ch) < 0xA0 or 0xD800 <= ord(ch) <= 0xDFFF for ch in text)
 
 
 def valid_pref(name, value) -> bool:

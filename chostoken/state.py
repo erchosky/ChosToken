@@ -30,7 +30,8 @@ from chostoken.profiles_cli import (
 from chostoken.quota import (
     KEEP_TILE_DAYS, QUOTA_DAILY_KEEP_DAYS, QUOTA_KEEP_SECONDS, QUOTA_RESETS_MAX, QUOTA_SAMPLE_SECONDS,
     clean_hidden as _clean_hidden, clean_key_list as _clean_key_list,
-    clean_quota_daily as _clean_quota_daily, clean_quota_resets as _clean_quota_resets,
+    clean_quota_daily as _clean_quota_daily, clean_quota_history as _clean_quota_history,
+    clean_quota_resets as _clean_quota_resets, clean_tiles as _clean_tiles,
     clone_json as _clone_json, detached_tile, quota_forecast, quota_lookback,
     same_reset, stale_tile, tile_hidden, without_forecast,
 )
@@ -375,6 +376,8 @@ def update_hidden_tiles(action: str, name: str | None = None) -> list[str]:
         pass
     elif action == "hide" and isinstance(name, str) and 0 < len(name.strip()) <= 120:
         name = name.strip()
+        if "@" in name or _has_control_chars(name):
+            raise ValueError  # igual que al fijar: el estado nunca guarda un correo
     elif action == "show" and isinstance(name, str) and name.strip():
         name = name.strip()
     else:
@@ -433,10 +436,10 @@ def update_pinned_tiles(action: str, name: str | None = None) -> list[str]:
 
 
 def forget_profile_tiles(provider: str, alias: str):
-    """Retira las tarjetas recordadas de un perfil secundario desvinculado."""
+    """Retira las tarjetas recordadas de una cuenta secundaria desvinculada."""
     from chostoken.providers import claude, codex, gemini
     from chostoken import server
-    global _tile_buffer, _tile_dirty
+    global _tile_buffer, _tile_dirty, _quota_history
     service = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini CLI"}[provider]
     prefixes = (f"{service} · {alias[:1].upper() + alias[1:]}", f"{service} · {alias.capitalize()}")
     with _tile_lock:
@@ -453,9 +456,17 @@ def forget_profile_tiles(provider: str, alias: str):
             flush_tiles()
     if removed_keys:
         with _quota_lock:
-            daily = _load_quota_daily_locked()
-            if any(daily.pop(rkey, None) is not None for rkey in removed_keys):
-                save_state("quotaDaily", _clone_json(daily))
+            for section, table in (("quotaDaily", _load_quota_daily_locked()), ("quotaResets", _load_quota_resets_locked())):
+                # Lista, no any(): se detenía en la primera cuenta y dejaba las demás del perfil.
+                if [rkey for rkey in removed_keys if table.pop(rkey, None) is not None]:
+                    save_state(section, _clone_json(table))
+
+            def forget_samples(history):
+                return {k: v for k, v in (history or {}).items() if k.rpartition("|")[0] not in removed_keys}
+
+            if _quota_history is not None:
+                _quota_history = forget_samples(_quota_history)
+            update_state("quotaHistory", lambda saved: forget_samples(saved) if isinstance(saved, dict) else saved)
 
     def clean_hidden(stored):
         hidden = _clean_hidden(stored)
@@ -477,7 +488,7 @@ def forget_profile_tiles(provider: str, alias: str):
 def _own_tiles(saved) -> dict:
     """Copia propia de lastTiles: load_state() comparte sus objetos anidados con la caché del estado,
     y modificarlos en memoria hacía que otras lecturas vieran datos que aún no estaban guardados."""
-    return _clone_json(saved) if isinstance(saved, dict) else {}
+    return _clean_tiles(saved)
 
 
 def flush_tiles():
@@ -635,13 +646,13 @@ def forecast_windows(tiles: list, now: float | None = None) -> None:
     cutoff_day = (today_dt.astimezone().date() - dt.timedelta(days=QUOTA_DAILY_KEEP_DAYS)).isoformat()
     with _quota_lock:
         if _quota_history is None:
-            saved = load_state().get("quotaHistory")
-            _quota_history = _clone_json(saved) if isinstance(saved, dict) else {}
+            _quota_history = _clean_quota_history(load_state().get("quotaHistory"))
         for tile in tiles:
             live = tile.get("status") == "ok" and not (tile.get("cachedAt") or tile.get("stale") or tile.get("offline"))
             tkey = tile.get("key") or tile["name"]
             for w in tile.get("windows") or []:
                 w.pop("forecast", None)
+                w.pop("surplusPercent", None)
                 used, seconds = w.get("usedPercent"), w.get("windowSeconds") or 0
                 if not live or isinstance(used, bool) or not isinstance(used, (int, float)) or not math.isfinite(used) or seconds <= 0:
                     continue
@@ -649,22 +660,40 @@ def forecast_windows(tiles: list, now: float | None = None) -> None:
                 _record_daily_peak_locked(tkey, label, float(used), today_day)
                 key = f"{tkey}|{label}"
                 entry = _quota_history.get(key)
-                if (not isinstance(entry, dict) or not same_reset(entry.get("resetsAt"), w.get("resetsAt"))
-                        or (entry.get("samples") and used < entry["samples"][-1][1] - 0.5)):
-                    if isinstance(entry, dict) and entry.get("samples"):
-                        peak = max((float(s[1]) for s in entry["samples"] if isinstance(s, list) and len(s) >= 2), default=0.0)
+                known = isinstance(entry, dict) and bool(entry.get("samples") or entry.get("peak") is not None)
+                last = entry.get("last", entry["samples"][-1][1] if entry.get("samples") else None) if known else None
+                dropped = last is not None and used < last - 0.5
+                if not isinstance(entry, dict) or dropped or not same_reset(entry.get("resetsAt"), w.get("resetsAt")):
+                    fresh = {"resetsAt": w.get("resetsAt"), "samples": []}
+                    if known:
+                        # El máximo se lleva aparte: las muestras van cada minuto y un pico entre dos se perdía.
+                        peak = max([float(entry.get("peak") or 0.0), *(float(s[1]) for s in entry.get("samples") or ())])
                         prev_reset = utils.parse_time(entry.get("resetsAt"))
-                        _record_window_reset_locked(tkey, label, int(seconds), peak, utils.local_day(prev_reset) if prev_reset else today_day)
-                    entry = _quota_history[key] = {"resetsAt": w.get("resetsAt"), "samples": []}
+                        if dropped or (prev_reset and prev_reset.timestamp() <= now + 120):
+                            if peak > 0 or not entry.get("idle"):
+                                closed = min(prev_reset, today_dt) if prev_reset else today_dt
+                                _record_window_reset_locked(tkey, label, int(seconds), peak, utils.local_day(closed))
+                        else:
+                            # La hora cambia sin que la ventana haya terminado: sin uso se desliza en cada lectura,
+                            # y al empezar a usarla pasa de no tener hora a tenerla. No es un cierre.
+                            fresh.update(peak=peak, idle=peak == 0)
+                    entry = _quota_history[key] = fresh
+                entry["peak"] = max(float(entry.get("peak") or 0.0), round(float(used), 2))
+                entry["last"] = round(float(used), 2)
                 samples = entry["samples"]
                 if not samples or now - samples[-1][0] >= QUOTA_SAMPLE_SECONDS:
                     samples.append([int(now), round(float(used), 2)])
                 horizon = now - quota_lookback(seconds)
                 if forecast := quota_forecast([s for s in samples if s[0] >= horizon], float(used), w.get("resetsAt"), now):
                     w["forecast"] = forecast
+                if (surplus := _quota.surplus_percent(w, now)) is not None:
+                    w["surplusPercent"] = surplus
         for key in list(_quota_history):
             samples = [s for s in (_quota_history[key].get("samples") or []) if isinstance(s, list) and s and s[0] >= now - QUOTA_KEEP_SECONDS]
-            if samples:
+            reset = utils.parse_time(_quota_history[key].get("resetsAt"))
+            if samples or (_quota_history[key].get("peak") and reset and reset.timestamp() > now - 7 * 86400):
+                # Sin muestras recientes (equipo dormido o sin red) se conserva el máximo hasta poder anotar
+                # el cierre de esa ventana al volver.
                 _quota_history[key]["samples"] = samples[-400:]
             else:
                 del _quota_history[key]
@@ -751,7 +780,33 @@ def set_profile_linked(provider, alias, linked):
 
     with _profile_lock:
         if not update_state("unlinkedProfiles", transform):
-            raise ProfileActionError(503, "No se pudo guardar el cambio. El perfil no se ha modificado.")
+            raise ProfileActionError(503, "No se pudo guardar el cambio. La cuenta no se ha modificado.")
+
+
+def open_tool(provider, alias=""):
+    """Abre la herramienta oficial en la terminal para resolver el fallo de una tarjeta.
+
+    Sin alias es la cuenta principal. No crea carpetas ni toca credenciales: la sesión la renueva la herramienta."""
+    if alias:
+        return start_profile(provider, alias, "use")
+    if provider == "antigravity":
+        from chostoken.providers import antigravity
+        cli = antigravity.find_agy()
+        known = load_state().get("agyHasUsage")
+        # Las versiones sin «usage» no dan cuotas: lo que lo resuelve es actualizar.
+        command = "agy update" if isinstance(known, dict) and False in known.values() else "agy"
+        hint = "Instala Antigravity CLI para ver límites"
+    elif isinstance(provider, str) and provider in PROFILE_TYPES:
+        cli = find_profile_cli(provider) if utils.SYSTEM == "Windows" else None
+        command, hint = PROFILE_TYPES[provider][2].split()[0], PROFILE_INSTALL_HINTS[provider]
+    else:
+        raise ValueError
+    if utils.SYSTEM not in ("Windows", "Darwin"):
+        raise ProfileActionError(501, "El asistente no abre la terminal en este sistema. Usa el comando manual.")
+    if not cli and (utils.SYSTEM == "Windows" or provider == "antigravity"):
+        raise ProfileActionError(503, hint)
+    _pcli.launch_profile_terminal(provider, "", None, "", command, utils.HOME, cli)
+    return "Herramienta abierta en la terminal. Cuando termines, pulsa Reintentar."
 
 
 def start_profile(provider, alias, mode="login"):
@@ -767,11 +822,11 @@ def start_profile(provider, alias, mode="login"):
     detached = not profile_linked(provider, folder, unlinked_profiles())
     if mode in ("remove", "delete"):
         if detached:
-            return "El perfil ya estaba desvinculado. Sus archivos siguen intactos."
+            return "La cuenta ya estaba desvinculada. Sus archivos siguen intactos."
         if not folder.is_dir():
-            raise ProfileActionError(404, "No se encontró ese perfil secundario.")
+            raise ProfileActionError(404, "No se encontró esa cuenta secundaria.")
         if mode == "delete" and _profile_ready(provider, folder):
-            raise ProfileActionError(409, "Ese perfil ya tiene sesión. Usa «Desvincular».")
+            raise ProfileActionError(409, "Esa cuenta ya tiene sesión. Usa «Desvincular».")
         set_profile_linked(provider, alias, False)
         forget_profile_tiles(provider, alias)
         for cache in utils.CACHES.values():
@@ -781,24 +836,24 @@ def start_profile(provider, alias, mode="login"):
                         del cache.entries[path]
                         cache.pending.add(path)
                         cache.dirty = True
-        return "Perfil desvinculado de ChosToken. No se ha borrado ningún archivo ni historial."
+        return "Cuenta desvinculada de ChosToken. No se ha borrado ningún archivo ni historial."
     if detached and mode == "login" and _profile_ready(provider, folder):
         set_profile_linked(provider, alias, True)
-        return "Perfil vuelto a vincular. ChosToken usará la sesión existente."
+        return "Cuenta vuelta a vincular. ChosToken usará la sesión existente."
     if utils.SYSTEM not in ("Windows", "Darwin"):
         raise ProfileActionError(501, "El asistente no abre la terminal en este sistema. Usa el comando manual.")
     created = retrying = False
     cli = find_profile_cli(provider) if utils.SYSTEM == "Windows" else None
     if mode == "use":
         if {"alias": alias, "provider": provider} not in configured_profiles():
-            raise ProfileActionError(409, "El perfil no está vinculado o todavía no tiene una sesión.")
+            raise ProfileActionError(409, "La cuenta no está vinculada o todavía no tiene una sesión.")
         if utils.SYSTEM == "Windows" and not cli:
             raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
         command = command.split()[0]
     else:
         if folder.exists():
             if _profile_ready(provider, folder):
-                raise ProfileActionError(409, "Ese perfil ya existe. Comprueba la conexión o elige otro nombre.")
+                raise ProfileActionError(409, "Esa cuenta ya existe. Comprueba la conexión o elige otro nombre.")
             retrying = True
         if utils.SYSTEM == "Windows" and not cli:
             raise ProfileActionError(503, PROFILE_INSTALL_HINTS[provider])
@@ -817,7 +872,7 @@ def start_profile(provider, alias, mode="login"):
     if detached and mode == "login":
         set_profile_linked(provider, alias, True)
     if mode == "use":
-        return "Perfil abierto en la terminal."
+        return "Cuenta abierta en la terminal."
     if retrying:
-        return "Reintentando el inicio de sesión en este perfil. Termínalo en la herramienta y pulsa Comprobar."
+        return "Reintentando el inicio de sesión en esta cuenta. Termínalo en la herramienta y pulsa Comprobar."
     return "Termina el inicio de sesión en la herramienta y pulsa Comprobar."

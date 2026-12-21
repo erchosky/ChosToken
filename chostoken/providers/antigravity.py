@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import datetime as dt
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -464,11 +465,23 @@ def antigravity_limits(force: bool) -> list:
         cached = _agy_cache["value"]
         has_error = bool(cached and any(t.get("status") == "error" for t in cached))
         ttl = 30 if (force or has_error) else 300
-        if cached is not None and time.time() - _agy_cache["at"] < ttl:
+        if cached is not None and 0 <= time.time() - _agy_cache["at"] < ttl:
             return cached
         result = antigravity_limits_uncached()
         _agy_cache.update(at=time.time(), value=result)
         return result
+
+
+def _agy_groups(report: dict) -> list:
+    """Cubos de cada grupo de `agy usage --json`, descartando lo que no tenga la forma esperada."""
+    node = report
+    for name in ("command", "data"):
+        node = node.get(name) if isinstance(node, dict) else None
+    if not isinstance(node, dict):
+        return []
+    groups = node.get("groups")
+    found = [g.get("buckets") for g in groups if isinstance(g, dict)] if isinstance(groups, list) else []
+    return [[b for b in buckets if isinstance(b, dict)] for buckets in found if isinstance(buckets, list)]
 
 
 def antigravity_limits_uncached() -> list:
@@ -479,6 +492,8 @@ def antigravity_limits_uncached() -> list:
                     "error": "Instala Antigravity CLI para ver límites"}]
     if not binary:
         return unavailable
+    if utils.SYSTEM in ("Windows", "Darwin"):
+        unavailable[0]["open"] = {"provider": "antigravity", "alias": ""}
     options = dict(capture_output=True, text=True, cwd=str(utils.HOME), **utils.hidden_subprocess_kwargs())
     try:
         # Las versiones antiguas no tienen "usage": lo comprobamos una vez por versión instalada.
@@ -516,11 +531,15 @@ def antigravity_limits_uncached() -> list:
         return unavailable
     tiles: dict[str, dict] = {}
     now = time.time()
-    for group in ((report.get("command") or {}).get("data") or {}).get("groups") or []:
-        for bucket in group.get("buckets") or []:
-            spec = AGY_BUCKETS.get(bucket.get("id"))
+    # Un informe con otra forma (versión nueva de agy) lanzaba una excepción que no se guardaba en la caché:
+    # la consulta, de varios segundos, se repetía en cada lectura.
+    for group in _agy_groups(report):
+        for bucket in group:
+            bucket_id = bucket.get("id")
+            spec = AGY_BUCKETS.get(bucket_id) if isinstance(bucket_id, str) else None
             remaining = bucket.get("remaining_fraction")
-            if not spec or bucket.get("disabled") or isinstance(remaining, bool) or not isinstance(remaining, (int, float)):
+            if (not spec or bucket.get("disabled") or isinstance(remaining, bool)
+                    or not isinstance(remaining, (int, float)) or not math.isfinite(remaining)):
                 continue
             reset = utils.parse_time(bucket.get("reset_time"))
             used = (1 - remaining) * 100

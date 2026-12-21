@@ -1,6 +1,7 @@
 // Comunicación HTTP local con el motor (clave X-ChosToken por sesión).
 import { notify } from "./feedback.js";
 import { t } from "./i18n.js";
+import { engineMessage } from "./state.js";
 
 const CAP_STORAGE_KEY = "chostoken.localAccess";
 const CAP_PATTERN = /^[a-f0-9]{64}$/;
@@ -62,7 +63,7 @@ export function savePref(name, value) {
 export async function getAliases() {
   const res = await apiRequest("/api/aliases", { cache: "no-store" });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || t("prefs.aliasesLoadError"));
+  if (!res.ok) throw new Error(engineMessage(body?.message, "prefs.aliasesLoadError"));
   return body || { aliases: {}, accounts: [] };
 }
 
@@ -73,7 +74,7 @@ export async function saveAlias(key, name) {
     body: JSON.stringify({ key, name }),
   });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || t("prefs.aliasesSaveError"));
+  if (!res.ok) throw new Error(engineMessage(body?.message, "prefs.aliasesSaveError"));
   return body || { aliases: {}, accounts: [] };
 }
 
@@ -89,7 +90,7 @@ export async function postProfileInfo(patch) {
     body: JSON.stringify(patch),
   });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || t("pf.saveError"));
+  if (!res.ok) throw new Error(engineMessage(body?.message, "pf.saveError"));
   return body;
 }
 
@@ -100,7 +101,7 @@ export async function postProfileExport(imageDataUrl) {
     body: JSON.stringify({ image: imageDataUrl }),
   });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || t("pf.exportSaveError"));
+  if (!res.ok) throw new Error(engineMessage(body?.message, "pf.exportSaveError"));
   return body;
 }
 
@@ -148,7 +149,7 @@ export async function fetchExportBlob(kind, format, { from, to, currency, waterS
   const res = await apiRequest("/api/export?" + qs.toString(), { cache: "no-store" });
   if (!res.ok) {
     const err = await res.json().catch(() => null);
-    throw new Error(err?.message || t("prefs.exportError"));
+    throw new Error(engineMessage(err?.message, "prefs.exportError"));
   }
   const cd = res.headers.get("Content-Disposition") || "";
   const match = /filename="([^"]+)"/.exec(cd);
@@ -170,7 +171,7 @@ export async function uploadBackup(bundle) {
     body: JSON.stringify(bundle),
   });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.message || t("prefs.backupImportError"));
+  if (!res.ok) throw new Error(engineMessage(body?.message, "prefs.backupImportError"));
   return body;
 }
 
@@ -181,8 +182,8 @@ export async function postProfileOperation(provider, alias, mode) {
     body: JSON.stringify({ provider, alias, mode }),
   });
   const result = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(result?.message || t("connect.opFailed"));
-  return result?.message || "";
+  if (!res.ok) throw new Error(engineMessage(result?.message, "connect.opFailed"));
+  return result?.message ? engineMessage(result.message, "connect.done") : "";
 }
 
 export async function updateRequest(action) {

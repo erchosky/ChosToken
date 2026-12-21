@@ -36,7 +36,9 @@ def find_app_browser() -> list[str] | None:
                 os.path.join(base, "BraveSoftware", "Brave-Browser", "Application", "brave.exe"),
             ]
     else:
-        candidates += [shutil.which(n) or "" for n in ("google-chrome", "chromium", "brave", "microsoft-edge")]
+        candidates += [shutil.which(n) or "" for n in (
+            "google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "brave", "brave-browser",
+            "microsoft-edge", "microsoft-edge-stable")]
     for path in candidates:
         if path and os.path.exists(path):
             return [path]

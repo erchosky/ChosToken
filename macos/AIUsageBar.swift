@@ -41,6 +41,10 @@ private final class PanelWebView: WKWebView {
     }
 }
 
+/// Textos propios de la app (menús y avisos): español o, con macOS en otro idioma, inglés. Igual que en Windows.
+private let systemInSpanish = (Locale.preferredLanguages.first ?? "es").lowercased().hasPrefix("es")
+private func tr(_ spanish: String, _ english: String) -> String { systemInSpanish ? spanish : english }
+
 private struct PendingAlert {
     let id: String
     let title: String
@@ -50,6 +54,8 @@ private struct PendingAlert {
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
+    private var popoverExpanded = false
+    private let quickWidth: CGFloat = 350
     private var webView: WKWebView?
     private var releaseTimer: Timer?
     private var updatingTitle = false
@@ -83,8 +89,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
     private var engineOutput: FileHandle?
     private var engineProblem: String?
     private var seenAlertIds = Set<String>()
+    private var downloadTargets: [ObjectIdentifier: URL] = [:]
     private var notificationsAuthRequested = false
-    private var notificationsAuthorized: Bool?
     private var pendingAlerts: [PendingAlert] = []
     private lazy var localSession: URLSession = {
         let config = URLSessionConfiguration.ephemeral
@@ -111,20 +117,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         // siguen funcionando en la ventana y en el popover.
         let main = NSMenu()
         let appMenu = NSMenu(title: "ChosToken")
-        appMenu.addItem(withTitle: "Actualizar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
-        appMenu.addItem(withTitle: "Cerrar ventana", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(withTitle: tr("Actualizar ahora", "Refresh now"), action: #selector(refreshNow), keyEquivalent: "r").target = self
+        appMenu.addItem(withTitle: tr("Cerrar ventana", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "Salir de ChosToken", action: #selector(quit), keyEquivalent: "q").target = self
+        appMenu.addItem(withTitle: tr("Salir de ChosToken", "Quit ChosToken"), action: #selector(quit), keyEquivalent: "q").target = self
         main.addItem(withTitle: "ChosToken", action: nil, keyEquivalent: "").submenu = appMenu
-        let edit = NSMenu(title: "Edición")
-        edit.addItem(withTitle: "Deshacer", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Rehacer", action: Selector(("redo:")), keyEquivalent: "Z")
+        let edit = NSMenu(title: tr("Edición", "Edit"))
+        edit.addItem(withTitle: tr("Deshacer", "Undo"), action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: tr("Rehacer", "Redo"), action: Selector(("redo:")), keyEquivalent: "Z")
         edit.addItem(.separator())
-        edit.addItem(withTitle: "Cortar", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copiar", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Pegar", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Seleccionar todo", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        main.addItem(withTitle: "Edición", action: nil, keyEquivalent: "").submenu = edit
+        edit.addItem(withTitle: tr("Cortar", "Cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: tr("Copiar", "Copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: tr("Pegar", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: tr("Seleccionar todo", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        main.addItem(withTitle: tr("Edición", "Edit"), action: nil, keyEquivalent: "").submenu = edit
         NSApp.mainMenu = main
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -211,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 self.server = nil
                 self.baseURL = nil
                 self.updatingTitle = false
-                self.retry(self.engineProblem ?? "El motor se ha cerrado.")
+                self.retry(self.engineProblem ?? tr("El motor se ha cerrado.", "The engine has closed."))
             }
         }
         do {
@@ -219,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             server = process
         } catch {
             closeEngineInput()
-            retry("No se pudo iniciar el motor incluido.")
+            retry(tr("No se pudo iniciar el motor incluido.", "Couldn't start the bundled engine."))
             return
         }
 
@@ -237,7 +243,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let deadline = DispatchWorkItem { [weak self, weak process] in
             guard let self, let process, self.server === process, self.baseURL == nil,
                   !self.stopping else { return }
-            self.stopEngine(process, message: "El motor no anunció su puerto a tiempo.")
+            self.stopEngine(process, message: tr("El motor no anunció su puerto a tiempo.", "The engine didn't announce its port in time."))
         }
         startupDeadline = deadline
         DispatchQueue.main.asyncAfter(deadline: .now() + startupTimeoutSeconds, execute: deadline)
@@ -245,20 +251,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func readStartup(_ bytes: Data, from process: Process) {
         guard !bytes.isEmpty else {
-            stopEngine(process, message: "El motor cerró la conexión de arranque.")
+            stopEngine(process, message: tr("El motor cerró la conexión de arranque.", "The engine closed the startup connection."))
             return
         }
         startupBytes.append(bytes.prefix(maxStartupLineBytes + 1 - startupBytes.count))
         guard let end = startupBytes.firstIndex(of: 10) else {
             if startupBytes.count > maxStartupLineBytes {
-                stopEngine(process, message: "La respuesta de arranque no es válida.")
+                stopEngine(process, message: tr("La respuesta de arranque no es válida.", "The startup response isn't valid."))
             }
             return
         }
         guard end <= maxStartupLineBytes,
               let line = String(data: startupBytes[..<end], encoding: .utf8),
               let url = startupURL(from: line) else {
-            stopEngine(process, message: "La respuesta de arranque no es válida.")
+            stopEngine(process, message: tr("La respuesta de arranque no es válida.", "The startup response isn't valid."))
             return
         }
         startupDeadline?.cancel()
@@ -270,6 +276,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         reloadPopoverOnPresent = webView != nil
         if reloadPopoverOnPresent && popover.isShown, let embedded = embedURL(from: url) {
             reloadPopoverOnPresent = false
+            popoverExpanded = false  // la página nueva vuelve a ser la vista rápida
             webView?.load(URLRequest(url: embedded))
         }
         if reloadWindowOnPresent { syncPresentation(force: true) }
@@ -299,7 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func embedURL(from url: URL) -> URL? {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        parts?.queryItems = [URLQueryItem(name: "embed", value: "1")]
+        parts?.queryItems = [URLQueryItem(name: "embed", value: "1"), URLQueryItem(name: "rapida", value: "1")]
         return parts?.url
     }
 
@@ -338,7 +345,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func retry(_ reason: String) {
         guard retries < retryLimit else {
-            showProblem(reason + " Usa «Actualizar ahora» para reintentar.")
+            showProblem(reason + tr(" Usa «Actualizar ahora» para reintentar.", " Use “Refresh now” to try again."))
             return
         }
         retries += 1
@@ -378,10 +385,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                     if self.pollFailures >= 2 || self.server?.isRunning != true {
                         self.pollFailures = 0
                         if let process = self.server {
-                            self.stopEngine(process, message: "El motor no responde.")
+                            self.stopEngine(process, message: tr("El motor no responde.", "The engine isn't responding."))
                         }
                     } else {
-                        self.showProblem("El motor tarda en responder. Reintentando…")
+                        self.showProblem(tr("El motor tarda en responder. Reintentando…", "The engine is taking a while to respond. Retrying…"))
                         DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
                             if self.baseURL == base { self.updateTitle() }
                         }
@@ -393,16 +400,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 if let data, let json = try? JSONSerialization.jsonObject(with: data) {
                     if let payload = json as? [String: Any], let rows = payload["bar"] as? [[String: Any]] {
                         self.retries = 0
+                        if let low = payload["notifyLowPercent"] as? Double { self.lowPercent = low }
                         self.displayLimits(rows, barText: payload["barText"] as? String, barDisplay: payload["barDisplay"] as? String)
                         self.handleAlerts(from: payload)
                     } else if let rows = json as? [[String: Any]] {
                         self.retries = 0
                         self.displayLimits(rows)
                     } else if !pending {
-                        self.showProblem("No se pudieron leer los límites")
+                        self.showProblem(tr("No se pudieron leer los límites", "Couldn't read the limits"))
                     }
                 } else if !pending {
-                    self.showProblem("No se pudieron leer los límites")
+                    self.showProblem(tr("No se pudieron leer los límites", "Couldn't read the limits"))
                 }
                 if self.manual {
                     self.updateTitle()
@@ -421,6 +429,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }.resume()
     }
 
+    /// Umbral de aviso de Preferencias: con él se colorean también las tarjetas, OBS y Stream Deck.
+    private var lowPercent = 20.0
+
+    private func limitColor(_ left: Double) -> NSColor {
+        if left.rounded() <= max(5, lowPercent / 2) { return .systemRed }
+        return left.rounded() <= lowPercent ? .systemOrange : .labelColor
+    }
+
     private func displayLimits(_ rows: [[String: Any]], barText: String? = nil, barDisplay: String? = nil) {
         guard let button = statusItem.button else { return }
         func percentage(_ left: Double) -> String {
@@ -432,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             guard let name = row["name"] as? String, let left = row["remaining"] as? Double else { continue }
             let offline = row["offline"] as? Bool == true
             let stale = row["stale"] as? Bool == true
-            lines.append("\(name): \(percentage(left)) %" + (offline ? " (sin conectar)" : stale ? " (última lectura)" : ""))
+            lines.append("\(name): \(percentage(left)) %" + (offline ? tr(" (sin conectar)", " (offline)") : stale ? tr(" (última lectura)", " (last reading)") : ""))
             if !offline && !stale && left < (lowest?.0 ?? .infinity) { lowest = (left, name) }
         }
         if let custom = barText, !custom.isEmpty, let mode = barDisplay, mode != "min" {
@@ -441,22 +457,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
             ])
             if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
-            let header = lowest.map { "Lo más ajustado: \($0.1)" } ?? "ChosToken"
+            let header = lowest.map { tr("Lo más ajustado: \($0.1)", "Tightest: \($0.1)") } ?? "ChosToken"
             button.toolTip = ([header, ""] + lines).joined(separator: "\n")
             return
         }
         guard let (left, name) = lowest else {
             button.title = lines.isEmpty ? "" : " —"
-            button.toolTip = (["ChosToken · Sin cuotas actuales"] + lines).joined(separator: "\n")
+            button.toolTip = ([tr("ChosToken · Sin cuotas actuales", "ChosToken · No current quotas")] + lines).joined(separator: "\n")
             return
         }
-        let color: NSColor = left.rounded() <= 10 ? .systemRed : left.rounded() <= 30 ? .systemOrange : .labelColor
         let title = NSAttributedString(string: " \(percentage(left))%", attributes: [
-            .foregroundColor: color,
+            .foregroundColor: limitColor(left),
             .font: NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .medium),
         ])
         if !button.attributedTitle.isEqual(to: title) { button.attributedTitle = title }
-        button.toolTip = "Lo más ajustado: \(name)\n\n" + lines.joined(separator: "\n")
+        button.toolTip = tr("Lo más ajustado: ", "Tightest: ") + "\(name)\n\n" + lines.joined(separator: "\n")
     }
 
     // MARK: - Notificaciones
@@ -521,29 +536,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
         guard !fresh.isEmpty else { return }
 
-        if notificationsAuthorized == true {
-            for alert in fresh { deliverNotification(alert, center: center) }
-            return
-        }
-        if notificationsAuthorized == false {
-            return
-        }
         pendingAlerts.append(contentsOf: fresh)
-        guard !notificationsAuthRequested else { return }
-        notificationsAuthRequested = true
         center.delegate = self
-        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+        // El permiso se consulta cada vez: puede cambiar en Ajustes del Sistema con ChosToken abierto.
+        center.getNotificationSettings { [weak self] settings in
+            let status = settings.authorizationStatus
             DispatchQueue.main.async {
                 guard let self else { return }
-                self.notificationsAuthorized = granted
-                let queued = self.pendingAlerts
-                self.pendingAlerts.removeAll()
-                guard granted, let center = self.notificationCenter() else { return }
-                for alert in queued {
-                    self.deliverNotification(alert, center: center)
+                if status == .notDetermined {
+                    self.requestNotifications(center)
+                } else {
+                    self.flushPendingAlerts(granted: status != .denied, center: center)
                 }
             }
         }
+    }
+
+    private func requestNotifications(_ center: UNUserNotificationCenter) {
+        guard !notificationsAuthRequested else { return }  // los avisos pendientes esperan a la respuesta
+        notificationsAuthRequested = true
+        center.requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.notificationsAuthRequested = false
+                self.flushPendingAlerts(granted: granted, center: center)
+            }
+        }
+    }
+
+    private func flushPendingAlerts(granted: Bool, center: UNUserNotificationCenter) {
+        let queued = pendingAlerts
+        pendingAlerts.removeAll()
+        guard granted else { return }
+        for alert in queued { deliverNotification(alert, center: center) }
     }
 
     private func deliverNotification(_ alert: PendingAlert, center: UNUserNotificationCenter) {
@@ -583,8 +608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         releaseTimer?.invalidate()
         // No arrancar WebKit para quien solo consulta el porcentaje de la barra.
         if webView == nil {
-            let frame = sender.window?.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 820)
-            let size = NSSize(width: min(1180, frame.width - 30), height: min(780, frame.height - 44))
+            let size = NSSize(width: quickWidth, height: 320)
             let view = makeWebView(frame: NSRect(origin: .zero, size: size))
             view.navigationDelegate = self
             view.uiDelegate = self
@@ -602,8 +626,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             reloadPopoverOnPresent = false
             webView?.load(URLRequest(url: url))
         } else {
-            webView?.evaluateJavaScript("typeof setPanelOpen === 'function' && setPanelOpen(true)")
+            webView?.evaluateJavaScript("typeof setMiniView === 'function' && setMiniView(true);"
+                + "typeof setPanelOpen === 'function' && setPanelOpen(true)")
         }
+        popoverExpanded = false
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         // Cerrar al pulsar fuera, como cualquier menú de la barra.
@@ -612,7 +638,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         }
     }
 
+    private func screenLimit() -> NSSize {
+        let frame = statusItem.button?.window?.screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 820)
+        return NSSize(width: min(1180, frame.width - 30), height: min(780, frame.height - 44))
+    }
+
+    /// La vista rápida pide su altura según las cuentas que haya; ampliada ocupa lo que ocupaba el panel.
+    private func resizePopover(quickHeight: CGFloat? = nil) {
+        let limit = screenLimit()
+        if let height = quickHeight {
+            guard !popoverExpanded else { return }
+            popover.contentSize = NSSize(width: quickWidth, height: min(max(140, height), limit.height))
+        } else {
+            popoverExpanded = true
+            popover.contentSize = limit
+        }
+    }
+
     func popoverDidClose(_ notification: Notification) {
+        if popoverExpanded {
+            // Al volver a abrirla empieza otra vez en pequeño.
+            popoverExpanded = false
+            popover.contentSize = NSSize(width: quickWidth, height: 320)
+        }
         if let monitor = eventMonitor { NSEvent.removeMonitor(monitor) }
         eventMonitor = nil
         webView?.evaluateJavaScript("typeof setPanelOpen === 'function' && setPanelOpen(false)")
@@ -725,22 +773,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func showMenu() {
         let menu = NSMenu()
-        menu.addItem(withTitle: "Abrir en ventana", action: #selector(openWindow), keyEquivalent: "o").target = self
-        menu.addItem(withTitle: "Actualizar ahora", action: #selector(refreshNow), keyEquivalent: "r").target = self
+        menu.addItem(withTitle: tr("Abrir en ventana", "Open in window"), action: #selector(openWindow), keyEquivalent: "o").target = self
+        menu.addItem(withTitle: tr("Actualizar ahora", "Refresh now"), action: #selector(refreshNow), keyEquivalent: "r").target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Abrir carpeta de datos", action: #selector(openFolder), keyEquivalent: "").target = self
+        menu.addItem(withTitle: tr("Abrir carpeta de datos", "Open data folder"), action: #selector(openFolder), keyEquivalent: "").target = self
         if updateReady() {
-            menu.addItem(withTitle: "Instalar actualización…", action: #selector(confirmMenuUpdate), keyEquivalent: "").target = self
+            menu.addItem(withTitle: tr("Instalar actualización…", "Install update…"), action: #selector(confirmMenuUpdate), keyEquivalent: "").target = self
         }
         // El inicio automático necesita macOS 13: en versiones anteriores no se ofrece.
         if #available(macOS 13.0, *) {
             menu.addItem(.separator())
-            let login = menu.addItem(withTitle: "Abrir al iniciar sesión", action: #selector(toggleLogin), keyEquivalent: "")
+            let login = menu.addItem(withTitle: tr("Abrir al iniciar sesión", "Open at login"), action: #selector(toggleLogin), keyEquivalent: "")
             login.target = self
             login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         }
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Salir de ChosToken", action: #selector(quit), keyEquivalent: "q").target = self
+        menu.addItem(withTitle: tr("Salir de ChosToken", "Quit ChosToken"), action: #selector(quit), keyEquivalent: "q").target = self
         statusItem.menu = menu
         statusItem.button?.performClick(nil)
         statusItem.menu = nil  // el clic izquierdo vuelve a abrir el panel
@@ -821,8 +869,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             }
         } catch {
             let alert = NSAlert()
-            alert.messageText = "No se pudo cambiar el inicio automático"
-            alert.informativeText = "Añádela a mano en Ajustes del Sistema → General → Ítems de inicio.\n\n\(error.localizedDescription)"
+            alert.messageText = tr("No se pudo cambiar el inicio automático", "Couldn't change automatic startup")
+            alert.informativeText = tr("Añádela a mano en Ajustes del Sistema → General → Ítems de inicio.\n\n\(error.localizedDescription)", "Add it manually in System Settings → General → Login Items.\n\n\(error.localizedDescription)")
             alert.runModal()
         }
     }
@@ -881,8 +929,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 let on = SMAppService.mainApp.status == .enabled
                 message.webView?.evaluateJavaScript("typeof setAutostartState === 'function' && setAutostartState(\(on ? "true" : "false"))")
             }
+        case "vista-rapida:ampliar":
+            guard message.webView === webView else { return }
+            resizePopover()
         default:
-            break
+            let prefix = "vista-rapida:alto:"
+            guard message.webView === webView, action.hasPrefix(prefix),
+                  let height = Double(action.dropFirst(prefix.count)), height.isFinite else { return }
+            resizePopover(quickHeight: CGFloat(height))
         }
     }
 
@@ -917,7 +971,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     private func updateProblem(_ text: String) {
         let alert = NSAlert()
-        alert.messageText = "No se puede instalar la actualización"
+        alert.messageText = tr("No se puede instalar la actualización", "The update can't be installed")
         alert.informativeText = text
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
@@ -925,10 +979,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
 
     @objc private func confirmMenuUpdate() {
         let alert = NSAlert()
-        alert.messageText = "¿Reiniciar e instalar la actualización?"
-        alert.informativeText = "ChosToken se cerrará. Guarda los cambios pendientes antes de continuar."
-        alert.addButton(withTitle: "Cancelar")
-        alert.addButton(withTitle: "Reiniciar e instalar")
+        alert.messageText = tr("¿Reiniciar e instalar la actualización?", "Restart and install the update?")
+        alert.informativeText = tr("ChosToken se cerrará. Guarda los cambios pendientes antes de continuar.", "ChosToken will close. Save pending changes before continuing.")
+        alert.addButton(withTitle: tr("Cancelar", "Cancel"))
+        alert.addButton(withTitle: tr("Reiniciar e instalar", "Restart and install"))
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertSecondButtonReturn { installUpdate() }
     }
@@ -938,16 +992,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         let app = Bundle.main.bundleURL.standardizedFileURL
         let parent = app.deletingLastPathComponent()
         guard updateReady() else {
-            updateProblem("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.")
+            updateProblem(tr("No hay ninguna versión nueva descargada. Búscala otra vez desde el panel.", "There is no new version downloaded. Check for it again from the panel."))
             return
         }
         // macOS abre las apps recién descargadas desde una copia temporal de solo lectura.
         guard app.pathExtension == "app", !app.path.contains("/AppTranslocation/") else {
-            updateProblem("Mueve ChosToken a la carpeta Aplicaciones, ábrelo desde allí y vuelve a intentarlo.")
+            updateProblem(tr("Mueve ChosToken a la carpeta Aplicaciones, ábrelo desde allí y vuelve a intentarlo.", "Move ChosToken to the Applications folder, open it from there and try again."))
             return
         }
         guard FileManager.default.isWritableFile(atPath: parent.path) else {
-            updateProblem("No tienes permiso para cambiar ChosToken en \(parent.path). Muévelo a una carpeta tuya o a Aplicaciones.")
+            updateProblem(tr("No tienes permiso para cambiar ChosToken en \(parent.path). Muévelo a una carpeta tuya o a Aplicaciones.", "You don't have permission to replace ChosToken in \(parent.path). Move it to a folder you own or to Applications."))
             return
         }
         verifyingUpdate = true
@@ -966,7 +1020,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 guard let self, !self.stopping else { return }
                 defer { self.verifyingUpdate = false }
                 guard valid && self.updateReady() else {
-                    self.updateProblem("No se pudo verificar la actualización. Busca la actualización otra vez desde el panel.")
+                    self.updateProblem(tr("No se pudo verificar la actualización. Busca la actualización otra vez desde el panel.", "The update couldn't be verified. Check for updates again from the panel."))
                     return
                 }
                 self.launchVerifiedUpdate(app: app, parent: parent)
@@ -1008,7 +1062,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         do {
             try helper.run()
         } catch {
-            updateProblem("No se pudo iniciar el instalador: \(error.localizedDescription)")
+            updateProblem(tr("No se pudo iniciar el instalador: \(error.localizedDescription)", "Couldn't start the installer: \(error.localizedDescription)"))
             return
         }
         NSApp.terminate(nil)
@@ -1036,14 +1090,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             decisionHandler(.allow)
             return
         }
+        // Exportaciones CSV/JSON y copia de seguridad: el panel las crea como blob: de su propio origen.
+        if action.shouldPerformDownload, let url = action.request.url, isOwnBlob(url) {
+            decisionHandler(.download)
+            return
+        }
         if action.navigationType == .linkActivated, let url = action.request.url, isAllowedExternalURL(url) {
             NSWorkspace.shared.open(url)
         }
         decisionHandler(.cancel)
     }
+
+    private func isOwnBlob(_ url: URL) -> Bool {
+        guard let base = baseURL, let scheme = base.scheme, let host = base.host, let port = base.port else { return false }
+        return url.absoluteString.hasPrefix("blob:\(scheme)://\(host):\(port)/")
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = self
+    }
 }
 
-// El panel solo abre selectores de imágenes (la foto del perfil) y enlaces permitidos del repositorio.
+// Las descargas del panel van a Descargas sin sobrescribir nada y se enseñan en el Finder.
+extension AppDelegate: WKDownloadDelegate {
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let files = FileManager.default
+        guard let folder = files.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
+            completionHandler(nil)
+            return
+        }
+        let name = (suggestedFilename as NSString).lastPathComponent
+        let base = (name as NSString).deletingPathExtension, ext = (name as NSString).pathExtension
+        var target = folder.appendingPathComponent(name)
+        var copy = 2
+        while files.fileExists(atPath: target.path) {
+            target = folder.appendingPathComponent("\(base) (\(copy))" + (ext.isEmpty ? "" : ".\(ext)"))
+            copy += 1
+        }
+        downloadTargets[ObjectIdentifier(download)] = target
+        completionHandler(target)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let target = downloadTargets.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([target])
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        downloadTargets.removeValue(forKey: ObjectIdentifier(download))
+        let alert = NSAlert()
+        alert.messageText = tr("No se pudo guardar el archivo", "Couldn't save the file")
+        alert.informativeText = error.localizedDescription
+        alert.runModal()
+    }
+}
+
+// El panel solo abre selectores de imágenes o copias .json y enlaces permitidos del repositorio.
 extension AppDelegate: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
@@ -1057,8 +1160,9 @@ extension AppDelegate: WKUIDelegate {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
-        panel.allowedContentTypes = [.jpeg, .png, .webP, .heic]
-        panel.message = "Elige una foto para tu perfil"
+        // WebKit no dice qué campo lo pide: vale para la foto del perfil y para importar una copia (.json).
+        panel.allowedContentTypes = [.jpeg, .png, .webP, .heic, .json]
+        panel.message = tr("Elige una foto o una copia de seguridad (.json)", "Choose a photo or a backup (.json)")
         NSApp.activate(ignoringOtherApps: true)
         panel.begin { result in completionHandler(result == .OK ? panel.urls : nil) }
     }

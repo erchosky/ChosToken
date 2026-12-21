@@ -82,7 +82,7 @@ def claude_credentials(profiles: list) -> list[dict]:
                              ("file", str(file))))
             except OSError:
                 continue
-    sessions, seen = [], set()
+    sessions: dict[str, dict] = {}
     for raw, source, owner, store in raws:
         try:
             parsed_raw = json.loads(raw)
@@ -91,15 +91,19 @@ def claude_credentials(profiles: list) -> list[dict]:
             continue
         if not isinstance(oauth, dict):
             continue
-        account = oauth.get("accountUuid") or owner or state.profile_key(source)
-        if not oauth.get("accessToken") or account in seen:
+        uuid = oauth.get("accountUuid")
+        account = (uuid if isinstance(uuid, str) else None) or owner or state.profile_key(source)
+        if not oauth.get("accessToken"):
             continue
-        seen.add(account)
-        sessions.append({"token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
-                         "account": account, "plan": oauth.get("subscriptionType"),
-                         "tier": oauth.get("rateLimitTier") if isinstance(oauth.get("rateLimitTier"), str) else None,
-                         "refresh": oauth.get("refreshToken"), "store": store})
-    return sessions
+        previous = sessions.get(account)
+        # La misma cuenta en dos perfiles: gana la primera salvo que haya caducado y la otra siga vigente.
+        if previous and (_still_valid({"expiresAt": previous["expires"]}) or not _still_valid(oauth)):
+            continue
+        sessions[account] = {"token": oauth["accessToken"], "expires": oauth.get("expiresAt"),
+                             "account": account, "plan": oauth.get("subscriptionType"),
+                             "tier": oauth.get("rateLimitTier") if isinstance(oauth.get("rateLimitTier"), str) else None,
+                             "refresh": oauth.get("refreshToken"), "store": store}
+    return list(sessions.values())
 
 
 def keychain_account(attributes: str) -> str | None:
@@ -175,7 +179,7 @@ def read_claude_store(store) -> tuple[str | None, dict | None]:
     else:
         try:
             account, raw = None, Path(where).read_text(encoding="utf-8")
-        except OSError:
+        except (OSError, UnicodeError):
             return None, None
     try:
         data = json.loads(raw or "")
@@ -198,6 +202,11 @@ def write_claude_store(store, account, data: dict) -> bool:
     return utils.write_secret_file(Path(store[1]), content)
 
 
+def _still_valid(oauth: dict) -> bool:
+    expires = oauth.get("expiresAt")  # en texto o ausente cuenta como caducada, sin fallar
+    return isinstance(expires, (int, float)) and expires / 1000 > time.time() + 60
+
+
 def renew_claude(session: dict) -> bool:
     """Renueva una sesión caducada de Claude y la guarda donde la guarda Claude Code."""
     c = _claude()
@@ -210,7 +219,7 @@ def renew_claude(session: dict) -> bool:
         oauth = (data or {}).get("claudeAiOauth")
         if not isinstance(oauth, dict) or not oauth.get("accessToken"):
             return False
-        if (oauth.get("expiresAt") or 0) / 1000 > time.time() + 60:
+        if _still_valid(oauth):
             # Claude Code ya la renovó: se usa la suya.
             session.update(token=oauth["accessToken"], expires=oauth["expiresAt"], refresh=oauth.get("refreshToken"))
             return True
@@ -238,7 +247,7 @@ def renew_claude(session: dict) -> bool:
         latest_account, latest = c.read_claude_store(store)
         current = latest.get("claudeAiOauth") if isinstance(latest, dict) else None
         if isinstance(current, dict) and current.get("refreshToken") not in (None, used):
-            if current.get("accessToken") and (current.get("expiresAt") or 0) / 1000 > time.time() + 60:
+            if current.get("accessToken") and _still_valid(current):
                 session.update(token=current["accessToken"], expires=current["expiresAt"],
                                refresh=current["refreshToken"])
             else:

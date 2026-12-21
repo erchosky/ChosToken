@@ -1,6 +1,7 @@
 // Vista de Proyectos: periodo flexible (7d/30d/90d/Todo), Ver todos, filtro Gemini CLI y drill-down.
 import { searchTerms } from "./feedback.js";
-import { t, getLocale, formatShortDate } from "./i18n.js";
+import { dailyBars, sessionRow } from "./day-detail.js";
+import { t, getLocale, formatShortDate, integerFormat } from "./i18n.js";
 import {
   state,
   hooks,
@@ -12,9 +13,7 @@ import {
   toolColor,
   dot,
   compact,
-  money,
   costText,
-  duration,
   dateKey,
   formatPct,
   localizeServerName,
@@ -44,6 +43,29 @@ function periodCutoff(period) {
 function periodLabel(period) {
   if (period === "all") return t("chart.periodAll");
   return t("impact.lastDays", { days: Number(period) || 30 });
+}
+
+// «los últimos 7 días» o «todo el historial», para meterlo dentro de una frase.
+const periodPhrase = period => period === "all" ? t("chart.periodAll") : t("chart.periodDays", { days: Number(period) || 30 });
+
+// El motor solo manda la lista de un periodo si es distinta de la del siguiente más amplio.
+const SESSION_PERIODS = ["7", "30", "90", "all"];
+export function sessionsFor(sessions, period, toolFilter) {
+  const from = Math.max(0, SESSION_PERIODS.indexOf(String(period)));
+  const key = SESSION_PERIODS.slice(from).find(name => Array.isArray(sessions?.[name]));
+  return (key ? sessions[key] : []).filter(s => !toolFilter || serviceMatches(s[6], toolFilter));
+}
+
+function mcpFor(byDayMcp, cutoff, toolFilter) {
+  const counts = new Map();
+  for (const [day, tools] of Object.entries(byDayMcp || {})) {
+    if (cutoff && day < cutoff) continue;
+    for (const [tool, servers] of Object.entries(tools)) {
+      if (toolFilter && !serviceMatches(tool, toolFilter)) continue;
+      for (const [server, count] of Object.entries(servers)) counts.set(server, (counts.get(server) || 0) + count);
+    }
+  }
+  return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
 function aggregateProject(entry, cutoff, toolFilter, todayIso) {
@@ -137,7 +159,8 @@ function aggregateProject(entry, cutoff, toolFilter, todayIso) {
     outputTokens: outTok,
     cacheRead: crTok,
     cacheWrite: cwTok,
-    sessions: (entry.sessions || []).filter(s => (!cutoff || s[0] >= cutoff) && (!toolFilter || serviceMatches(s[6], toolFilter))),
+    sessions: sessionsFor(entry.sessions, state.projectPeriod, toolFilter),
+    mcp: mcpFor(entry.byDayMcp, cutoff, toolFilter),
   };
 }
 
@@ -175,14 +198,13 @@ function openProjectDetail(name, opener) {
       <b>${esc(formatShortDate(project.last))}</b>
     </div>`;
 
-  // Gráfica diaria del proyecto
+  // Gráfica diaria del proyecto: todos los días del periodo, también los que no tienen uso
+  const cutoff = periodCutoff(state.projectPeriod);
   const daily = project.daily || [];
-  const peak = Math.max(1, ...daily.map(d => d.tokens));
+  const today = dateKey(new Date(state.data?.refreshedAt || Date.now()));
   byId("projectDetailDaily").innerHTML = daily.length
-    ? `<div class="proj-detail-bars" role="img" aria-label="${esc(t("projects.detailDaily"))}">${daily.map(d =>
-      `<i style="height:${Math.max(4, Math.round(100 * d.tokens / peak))}%" title="${esc(formatShortDate(d.day))}: ${compact(d.tokens)} tok · ${esc(money(d.cost))}"></i>`
-    ).join("")}</div>`
-    : `<p class="muted">${esc(t("projects.none"))}</p>`;
+    ? dailyBars(daily, cutoff || daily[0].day, today)
+    : `<p class="muted">${esc(t("projects.nonePeriod", { period: periodPhrase(state.projectPeriod) }))}</p>`;
 
   // Reparto de modelos
   const modelTotal = Math.max(1, project.modelBreakdown.reduce((s, [, v]) => s + v, 0));
@@ -190,39 +212,22 @@ function openProjectDetail(name, opener) {
     `<div class="part"><span>${esc(m)}</span><b>${compact(tok)} · ${esc(formatPct(100 * tok / modelTotal, 0))}</b></div>`
   ).join("") || `<p class="muted">—</p>`;
 
-  // Herramientas y servidores MCP activos en el periodo (si hay datos de perfil cargados)
+  // Herramientas y servidores MCP usados en este proyecto
   const toolsHtml = project.tools.map(item =>
     `<div class="part"><span>${dot(toolColor(item.tool))}${esc(localizeServerName(item.tool))}</span><b>${compact(item.tokens)}</b></div>`
   ).join("");
-  const mcpCounts = new Map();
-  const cutoff = periodCutoff(state.projectPeriod);
-  const projectToolNames = new Set(project.tools.map(x => x.tool));
-  for (const stream of (state.data?.profile?.streams || [])) {
-    if (!projectToolNames.has(stream.name)) continue;
-    for (const [day, act] of Object.entries(stream.acts || {})) {
-      if (cutoff && day < cutoff) continue;
-      for (const [srv, cnt] of Object.entries(act?.mcp || {})) {
-        mcpCounts.set(srv, (mcpCounts.get(srv) || 0) + cnt);
-      }
-    }
-  }
-  const mcpList = [...mcpCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const mcpList = project.mcp.slice(0, 6);
   const mcpHtml = mcpList.length
-    ? `<p class="muted" style="margin:10px 0 4px">${esc(t("projects.detailMcp"))}</p>` +
-      mcpList.map(([srv, cnt]) => `<div class="part"><span>${esc(srv)}</span><b>${cnt}</b></div>`).join("")
+    ? `<p class="muted mcp-title">${esc(t("projects.detailMcp"))}</p>` +
+      mcpList.map(([srv, cnt]) => `<div class="part"><span>${esc(srv)}</span><b>${integerFormat.format(cnt)}</b></div>`).join("")
     : "";
   byId("projectDetailTools").innerHTML = (toolsHtml || `<p class="muted">—</p>`) + mcpHtml;
 
-  // Sesiones más largas del proyecto
-  const sessions = project.sessions || [];
-  byId("projectDetailSessions").innerHTML = sessions.length
-    ? sessions.slice(0, 6).map(([day, , activeSec, toks, msgs, mainModel, toolName]) =>
-      `<div class="proj-detail-session">
-        <span><b>${esc(formatShortDate(day))}</b> · ${esc(mainModel || "—")} <small class="muted">(${esc(localizeServerName(toolName || ""))})</small></span>
-        <span>${activeSec > 0 ? esc(duration(activeSec * 1000)) + " · " : ""}<b>${compact(toks)}</b> tok (${msgs})</span>
-      </div>`
-    ).join("")
-    : `<p class="muted">${esc(t("projects.detailNoSessions"))}</p>`;
+  // Sesiones más largas del proyecto en el periodo
+  byId("projectDetailSessions").innerHTML = project.sessions.slice(0, 6)
+    .map(([day, , active, tokens, messages, model, tool]) =>
+      sessionRow({ when: formatShortDate(day), active, tokens, messages, model, tool })).join("")
+    || `<p class="muted">${esc(t("projects.detailNoSessions"))}</p>`;
 
   showChosDialog(dialog, opener);
 }
@@ -260,6 +265,7 @@ export function renderProjects() {
       cacheRead: 0,
       cacheWrite: 0,
       sessions: [],
+      mcp: [],
     }));
   }
 
@@ -285,7 +291,8 @@ export function renderProjects() {
       : t(`projects.period${state.projectPeriod}`);
   }
   byId("projectCount").textContent = !projects.length
-    ? (state.projectTool ? t("projects.noneTool") : t("ui.missing"))
+    ? (!data.projectsIndex?.length && !data.projects?.length ? t("ui.missing")
+      : t(state.projectTool ? "projects.noneToolPeriod" : "projects.nonePeriod", { period: periodPhrase(state.projectPeriod) }))
     : !list.length
       ? t("projects.noMatch")
       : t("projects.countPeriod", { shown: visible.length, total: list.length, period: periodLabel(state.projectPeriod) });

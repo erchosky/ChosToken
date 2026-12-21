@@ -13,9 +13,10 @@ CURRENCY_SYMBOLS = {
 
 
 def format_bar_compact_tokens(n: int) -> str:
-    if n >= 1_000_000_000:
+    # Los umbrales cuentan el redondeo: 999 950 es «1.0M», no «1000.0k».
+    if n >= 999_950_000:
         return f"{n / 1_000_000_000:.1f}G"
-    if n >= 1_000_000:
+    if n >= 999_950:
         return f"{n / 1_000_000:.1f}M"
     if n >= 1_000:
         return f"{n / 1_000:.1f}k"
@@ -87,7 +88,7 @@ class Block:
             return self.raw
 
 class Document:
-    HISTORY = ("spend", "models", "tools", "cost", "impact", "projects", "projectsByTool", "projectsIndex", "streak", "antigravity")
+    HISTORY = ("spend", "models", "tools", "cost", "impact", "projects", "projectsByTool", "projectsIndex", "daySessions", "streak", "antigravity")
     def __init__(self, data, previous=None):
         self.blocks = {}
         for key in (*self.HISTORY, "profile"):

@@ -1,4 +1,4 @@
-"""Motor de notificaciones proactivas (cuota baja y reinicio recuperado)."""
+"""Motor de avisos proactivos (cuota baja, reinicio recuperado y cuota que se va a perder) y su historial."""
 
 from __future__ import annotations
 
@@ -10,6 +10,9 @@ import time
 from chostoken import state, utils
 
 MAX_SESSION_ALERTS = 20
+MAX_HISTORY = 50
+HISTORY_DAYS = 30
+_HISTORY_KEY = "alertHistory"
 
 _WINDOW_LABELS_ES = {
     "5 hours": "de 5 h",
@@ -52,6 +55,19 @@ def _format_minutes_en(minutes: int) -> str:
     return f"{minutes}m"
 
 
+def _format_wait(minutes: int, lang: str) -> str:
+    """Como el reloj de la tarjeta: horas redondas a partir de 10 h y días a partir de 24."""
+    if minutes < 600:
+        return _format_minutes_es(minutes) if lang == "es" else _format_minutes_en(minutes)
+    hours = int(round(minutes / 60))
+    if hours < 24:
+        return f"{hours} h" if lang == "es" else f"{hours}h"
+    days, rest = divmod(hours, 24)
+    if lang == "es":
+        return f"{days} d {rest} h" if rest else f"{days} d"
+    return f"{days}d {rest}h" if rest else f"{days}d"
+
+
 def _build_alert(
     alert_type: str,
     tile_key: str,
@@ -61,6 +77,8 @@ def _build_alert(
     reset_bucket: str,
     exhausts_in_minutes: int | None,
     created_at: int,
+    sequence: int = 0,
+    resets_in_minutes: int | None = None,
 ) -> dict:
     safe_provider = str(utils.private_text(provider or ""))
     safe_window = str(utils.private_text(window_label or ""))
@@ -81,6 +99,16 @@ def _build_alert(
                 "es": f"Queda un {remaining_pct} % en la ventana {win_es}.",
                 "en": f"{remaining_pct}% remaining in the {win_en} window.",
             }
+    elif alert_type == "surplus":
+        wait = resets_in_minutes or 1
+        title = {
+            "es": f"{safe_provider}: te sobra un {remaining_pct} %",
+            "en": f"{safe_provider}: {remaining_pct}% to spare",
+        }
+        body = {
+            "es": f"La ventana {win_es} se reinicia en {_format_wait(wait, 'es')} y lo que no uses se pierde.",
+            "en": f"The {win_en} window resets in {_format_wait(wait, 'en')}, and what you don't use is lost.",
+        }
     else:
         title = {
             "es": f"{safe_provider}: cuota reiniciada",
@@ -91,7 +119,9 @@ def _build_alert(
             "en": f"The {win_en} window is available again ({remaining_pct}% remaining).",
         }
     return {
-        "id": _alert_id(tile_key, safe_window, reset_bucket, alert_type),
+        # Sin hora de reinicio todos los avisos de una ventana tenían el mismo id y los lanzadores, que recuerdan
+        # los ya enseñados, solo mostraban el primero de la sesión.
+        "id": _alert_id(tile_key, safe_window, reset_bucket or f"{created_at}#{sequence}", alert_type),
         "type": alert_type,
         "tileKey": str(utils.private_text(tile_key)),
         "provider": safe_provider,
@@ -169,6 +199,7 @@ class NotificationEngine:
         # Dict ordenado como conjunto: permite olvidar lo más antiguo y no crecer sin límite en sesiones largas.
         self._emitted: dict[tuple[str, str, str, str], None] = {}
         self._alerts: list[dict] = []
+        self._sequence = 0
 
     def reset(self):
         with self._lock:
@@ -184,7 +215,7 @@ class NotificationEngine:
             return bucket
         number = int(bucket)
         for near in (str(number - 1), str(number + 1)):
-            if any((tkey, wlabel, near, kind) in self._emitted for kind in ("low", "reset")):
+            if any((tkey, wlabel, near, kind) in self._emitted for kind in ("low", "reset", "surplus")):
                 return near
         return bucket
 
@@ -206,16 +237,20 @@ class NotificationEngine:
         notify_enabled: bool | None = None,
         low_percent: int | None = None,
         notify_reset: bool | None = None,
+        notify_surplus: bool | None = None,
         quiet_enabled: bool | None = None,
         quiet_start: str | None = None,
         quiet_end: str | None = None,
         now: float | None = None,
         settling: bool = False,
+        known_ids=(),
     ) -> list[dict]:
         """Evalúa las tarjetas en vivo y devuelve la lista actual de alertas de sesión.
 
         `settling`: aún faltan proveedores de la primera lectura. La pasada solo fija la línea
-        base y la siguiente también lo hará, para no avisar de una cuota que ya estaba baja."""
+        base y la siguiente también lo hará, para no avisar de una cuota que ya estaba baja.
+        `known_ids`: avisos ya guardados en el historial. El de cuota sobrante sale una vez por ventana
+        aunque ChosToken se cierre y se vuelva a abrir."""
         now = time.time() if now is None else float(now)
         if notify_enabled is None:
             notify_enabled = bool(state.get_pref("notifyEnabled"))
@@ -223,6 +258,8 @@ class NotificationEngine:
             low_percent = int(state.get_pref("notifyLowPercent"))
         if notify_reset is None:
             notify_reset = bool(state.get_pref("notifyReset"))
+        if notify_surplus is None:
+            notify_surplus = bool(state.get_pref("notifySurplus"))
         if quiet_enabled is None:
             quiet_enabled = bool(state.get_pref("quietHoursEnabled"))
         if quiet_start is None:
@@ -264,12 +301,26 @@ class NotificationEngine:
                             self._remember((tkey, wlabel, reset_bucket, "low"))
                         continue
 
+                    surplus = w.get("surplusPercent")
+                    if can_emit and notify_surplus and not is_low and reset_bucket and isinstance(surplus, int):
+                        dedup = (tkey, wlabel, reset_bucket, "surplus")
+                        reset_at = utils.parse_time(w.get("resetsAt"))
+                        if dedup not in self._emitted and reset_at is not None:
+                            self._remember(dedup)
+                            alert = _build_alert("surplus", tkey, provider_name, wlabel, surplus, reset_bucket, None,
+                                                 int(now), 0, max(1, int(round((reset_at.timestamp() - now) / 60))))
+                            if alert["id"] not in known_ids:
+                                self._alerts.append(alert)
+
                     if is_low:
                         self._was_low.add(win_key)
+                        if not reset_bucket:
+                            self._emitted.pop((tkey, wlabel, "", "reset"), None)  # el próximo reinicio es otro
                         if can_emit:
                             dedup = (tkey, wlabel, reset_bucket, "low")
                             if dedup not in self._emitted:
                                 self._remember(dedup)
+                                self._sequence += 1
                                 alert = _build_alert(
                                     "low",
                                     tkey,
@@ -279,6 +330,7 @@ class NotificationEngine:
                                     reset_bucket,
                                     _exhausts_in_minutes(w, now),
                                     int(now),
+                                    self._sequence,
                                 )
                                 self._alerts.append(alert)
                     else:
@@ -292,6 +344,7 @@ class NotificationEngine:
                                 dedup = (tkey, wlabel, reset_bucket, "reset")
                                 if dedup not in self._emitted:
                                     self._remember(dedup)
+                                    self._sequence += 1
                                     alert = _build_alert(
                                         "reset",
                                         tkey,
@@ -301,6 +354,7 @@ class NotificationEngine:
                                         reset_bucket,
                                         None,
                                         int(now),
+                                        self._sequence,
                                     )
                                     self._alerts.append(alert)
 
@@ -319,24 +373,58 @@ def evaluate_notifications(
     notify_enabled: bool | None = None,
     low_percent: int | None = None,
     notify_reset: bool | None = None,
+    notify_surplus: bool | None = None,
     quiet_enabled: bool | None = None,
     quiet_start: str | None = None,
     quiet_end: str | None = None,
     now: float | None = None,
     settling: bool = False,
 ) -> list[dict]:
-    return _engine.evaluate(
+    known = {item["id"] for item in alert_history()}
+    alerts = _engine.evaluate(
         providers,
         hidden_tiles,
         notify_enabled=notify_enabled,
         low_percent=low_percent,
         notify_reset=notify_reset,
+        notify_surplus=notify_surplus,
         quiet_enabled=quiet_enabled,
         quiet_start=quiet_start,
         quiet_end=quiet_end,
         now=now,
         settling=settling,
+        known_ids=known,
     )
+    fresh = [alert for alert in alerts if alert["id"] not in known]
+    if fresh:
+        state.update_state(_HISTORY_KEY, lambda saved: _merge_history(saved, fresh))
+    return alerts
+
+
+def _clean_history(raw) -> list[dict]:
+    """Avisos guardados con la forma esperada, del más reciente al más antiguo."""
+    out = []
+    for item in raw if isinstance(raw, list) else ():
+        if (isinstance(item, dict) and isinstance(item.get("id"), str) and item.get("type") in ("low", "reset", "surplus")
+                and isinstance(item.get("createdAt"), int) and not isinstance(item["createdAt"], bool)
+                and all(isinstance(item.get(part), dict) and all(isinstance(item[part].get(lang), str) for lang in ("es", "en"))
+                        for part in ("title", "body"))):
+            out.append(item)
+    return sorted(out, key=lambda item: -item["createdAt"])
+
+
+def _merge_history(saved, fresh: list[dict]) -> list[dict]:
+    fields = ("id", "type", "title", "body", "createdAt")
+    merged = {item["id"]: item for item in _clean_history(saved)}
+    merged.update({alert["id"]: {name: alert[name] for name in fields} for alert in fresh})
+    items = _clean_history(list(merged.values()))
+    oldest = items[0]["createdAt"] - HISTORY_DAYS * 86400
+    return [item for item in items if item["createdAt"] >= oldest][:MAX_HISTORY]
+
+
+def alert_history(current: dict | None = None) -> list[dict]:
+    """Avisos de los últimos días para el panel, también los de sesiones anteriores."""
+    return _clean_history((state.load_state() if current is None else current).get(_HISTORY_KEY))
 
 
 def current_alerts() -> list[dict]:

@@ -33,8 +33,8 @@ I built ChosToken because I use Codex, Claude, and Gemini for my projects and ke
 
 ## What you can do
 
-- **Overview.** Check how much quota is left and when each window resets. Once it has enough readings, ChosToken estimates when you could run out or how much you'll have left at reset. You can hide cards you don't need.
-- **Usage and projects.** View tokens for the last 7, 30, or 90 days or all time. In **Projects**, search and sort your most-used folders over the last 30 days by tokens or API value.
+- **Overview.** Check how much quota is left and when each window resets. Once it has enough readings, ChosToken estimates when you could run out or how much you'll have left at reset, and tells you when quota is about to go to waste. You can rename cards and hide the ones you don't need.
+- **Usage and projects.** View tokens for the last 7, 30, or 90 days or all time, and select a day to see its projects, models, and sessions. In **Projects**, search and sort your folders by tokens or API value over the period you choose.
 - **My profile.** Filter by tool, account, and period. See streaks, active sessions, your most-used tools and MCP servers, compactions, cache usage, and models, depending on what each tool records. Enter your monthly plan cost to compare it with the estimated API value. You can also export your card as a PNG.
 - **Accounts.** Link multiple Codex, Claude Code, or Gemini CLI sessions and use names like “Work” and “Personal.” You can open a linked profile from within the dashboard.
 - **Preferences.** Choose English or Spanish and a light, dark, or system theme. On Mac and Windows, you can get native alerts when quota is low or recovers after a reset.
@@ -62,7 +62,7 @@ This branch contains the source for **1.5.5**. To install the latest published v
 
 1. Move `macOS/ChosToken.app` into your `Applications` folder.
 2. Open ChosToken.
-3. Click the **CT** icon in the menu bar to open the dashboard.
+3. Click the **CT** icon in the menu bar to check your quotas; **Expand** opens the dashboard.
 
 Supports Apple Silicon and Intel Macs running macOS 12 or later. The app is ad-hoc signed locally and not notarized by Apple, so macOS may ask for confirmation on first launch depending on your security settings.
 
@@ -94,7 +94,7 @@ Open only the full temporary URL printed in the terminal. Do not share it—its 
 
 Open **Accounts → Add account** inside the dashboard, pick the tool you want to connect, and follow the guided steps to sign in using its official CLI.
 
-You need the official tool installed locally. You can give each profile a short alias—and rename any account anytime in **Preferences**—to keep work and personal accounts clearly separated. Unlinking an account hides it from ChosToken without deleting its local folders, logs, or credentials.
+You need the official tool installed locally. You can give each account a short name—and change it anytime from its card or in **Preferences**—to keep work and personal accounts clearly separated. Unlinking an account hides it from ChosToken without deleting its local folders, logs, or credentials.
 
 ## Privacy and where your data lives
 

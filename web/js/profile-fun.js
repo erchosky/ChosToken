@@ -4,6 +4,7 @@ import {
   integerFormat,
   decimalFormat,
   formatTime,
+  formatHourLabel,
 } from "./i18n.js";
 import { state, byId, compact, dateKey } from "./state.js";
 import {
@@ -339,6 +340,7 @@ function pfHourFacts(a) {
   if (!(total > 0)) return [];
   const share = (from, to) => 100 * ht.slice(from, to).reduce((x, y) => x + y, 0) / total;
   const facts = [];
+  const peak = formatHourLabel(a.peak);
   const night = Math.round(share(0, 6));
   if (night >= 35) {
     facts.push(t("pf.hour.n35a", { night }), t("pf.hour.n35b", { night }), t("pf.hour.n35c", { night }), t("pf.hour.n35d", { night }));
@@ -358,7 +360,7 @@ function pfHourFacts(a) {
     [t("pf.block.evening"), 18, 24],
   ];
   const block = blocks.map(([name, from, to]) => [name, from, to, share(from, to)]).sort((x, y) => y[3] - x[3])[0];
-  facts.push(t("pf.hour.block", { block: block[0], from: block[1], to: block[2], pct: pfPct(block[3]) }));
+  facts.push(t("pf.hour.block", { block: block[0], from: formatHourLabel(block[1]), to: formatHourLabel(block[2]), pct: pfPct(block[3]) }));
   if (block[3] >= 55) facts.push(t("pf.hour.blockDom", { pct: pfPct(block[3]), block: block[0] }));
   const sorted = [...ht].sort((x, y) => y - x);
   let half = 0, acc = 0;
@@ -368,17 +370,17 @@ function pfHourFacts(a) {
   else if (half >= 9) facts.push(t("pf.hour.half9", { half }));
   else if (half >= 8) facts.push(t("pf.hour.half8", { half }));
   const top = Math.round(100 * sorted[0] / total);
-  if (top >= 25) facts.push(t("pf.hour.top25", { peak: a.peak, top }));
-  else if (top >= 12) facts.push(t("pf.hour.top12", { peak: a.peak, top }));
-  else facts.push(t("pf.hour.topLow", { peak: a.peak, top }));
+  if (top >= 25) facts.push(t("pf.hour.top25", { peak, top }));
+  else if (top >= 12) facts.push(t("pf.hour.top12", { peak, top }));
+  else facts.push(t("pf.hour.topLow", { peak, top }));
 
   if (a.sum[0] >= 5e8 && (a.peak < 6 || a.peak >= 22)) {
-    facts.push(t("pf.hour.heavyNight1", { tokens: compact(a.sum[0]), peak: a.peak }));
-    facts.push(t("pf.hour.heavyNight2", { tokens: compact(a.sum[0]), peak: a.peak }));
+    facts.push(t("pf.hour.heavyNight1", { tokens: compact(a.sum[0]), peak }));
+    facts.push(t("pf.hour.heavyNight2", { tokens: compact(a.sum[0]), peak }));
   } else if (a.sum[0] < 1e6 && (a.peak < 6 || a.peak >= 22)) {
-    facts.push(t("pf.hour.lightNight", { tokens: compact(a.sum[0]), peak: a.peak }));
+    facts.push(t("pf.hour.lightNight", { tokens: compact(a.sum[0]), peak }));
   } else if (a.sum[0] >= 5e8 && a.peak >= 9 && a.peak < 18) {
-    facts.push(t("pf.hour.heavyDay", { tokens: compact(a.sum[0]), peak: a.peak }));
+    facts.push(t("pf.hour.heavyDay", { tokens: compact(a.sum[0]), peak }));
   }
 
   let gap = null;
@@ -389,22 +391,22 @@ function pfHourFacts(a) {
     if (!gap || n > gap.n) gap = { h, n };
   }
   if (gap && gap.n >= 9) {
-    const to = (gap.h + gap.n) % 24;
-    facts.push(t("pf.hour.gap9a", { from: gap.h, to, n: gap.n }), t("pf.hour.gap9b", { from: gap.h, to }));
+    const to = formatHourLabel(gap.h + gap.n);
+    facts.push(t("pf.hour.gap9a", { from: formatHourLabel(gap.h), to, n: gap.n }), t("pf.hour.gap9b", { from: formatHourLabel(gap.h), to }));
   } else if (gap && gap.n >= 5) {
-    const to = (gap.h + gap.n) % 24;
-    facts.push(t("pf.hour.gap5a", { from: gap.h, to, n: gap.n }), t("pf.hour.gap5b", { from: gap.h, to }));
+    const to = formatHourLabel(gap.h + gap.n);
+    facts.push(t("pf.hour.gap5a", { from: formatHourLabel(gap.h), to, n: gap.n }), t("pf.hour.gap5b", { from: formatHourLabel(gap.h), to }));
   } else if (gap && gap.n >= 2) {
-    const to = (gap.h + gap.n) % 24;
-    facts.push(t("pf.hour.gap2a", { from: gap.h, to, n: gap.n }), t("pf.hour.gap2b", { from: gap.h, to, n: gap.n }));
+    const to = formatHourLabel(gap.h + gap.n);
+    facts.push(t("pf.hour.gap2a", { from: formatHourLabel(gap.h), to, n: gap.n }), t("pf.hour.gap2b", { from: formatHourLabel(gap.h), to, n: gap.n }));
   } else if (gap && gap.n === 1) {
-    facts.push(t("pf.hour.gap1", { from: gap.h }));
+    facts.push(t("pf.hour.gap1", { from: formatHourLabel(gap.h) }));
   } else if (ht.every(Boolean)) {
     facts.push(t("pf.hour.all24a"), t("pf.hour.all24b"), t("pf.hour.all24c"), t("pf.hour.all24d"));
   }
   const msgPeak = a.hours.some(Boolean) ? a.hours.indexOf(Math.max(...a.hours)) : null;
   if (msgPeak !== null && msgPeak !== a.peak) {
-    facts.push(t("pf.hour.msgPeak1", { msgPeak, peak: a.peak }), t("pf.hour.msgPeak2", { msgPeak, peak: a.peak }));
+    facts.push(t("pf.hour.msgPeak1", { msgPeak: formatHourLabel(msgPeak), peak }), t("pf.hour.msgPeak2", { msgPeak: formatHourLabel(msgPeak), peak }));
   }
   const week = new Array(7).fill(0);
   for (const [key, d] of a.days) if (key >= a.range.start && key <= a.range.end) week[pfDate(key).getDay()] += d.v[0];
@@ -427,7 +429,7 @@ function pfHourFacts(a) {
       facts.push(t("pf.hour.quietDay", { day: dayNames[quiet], pct: pfPct(100 * week[quiet] / weekTotal) }));
     }
   }
-  if (a.longest) {
+  if (a.longest && a.longest.s[2] >= 60) {  // sin duración la frase salía con un guion en su sitio
     const dur = pfDuration(a.longest.s[2]), time = pfClockTime(a.longest.s[1]);
     if (a.longest.s[2] >= 6 * 3600) facts.push(t("pf.hour.sess6", { dur, time }));
     else if (a.longest.s[2] >= 4 * 3600) facts.push(t("pf.hour.sess4", { dur, time }));
@@ -447,7 +449,7 @@ function pfHourFacts(a) {
 export function pfHourLine(a) {
   if (a.peak === null) return "";
   const [until, count] = PF_CHRONO_SPEC.find(([u]) => a.peak < u);
-  const titles = Array.from({ length: count }, (_, idx) => t(`pf.chrono.${until}.${idx}`, { h: `${a.peak}:00` }));
+  const titles = Array.from({ length: count }, (_, idx) => t(`pf.chrono.${until}.${idx}`, { h: formatHourLabel(a.peak) }));
   const title = pfPick(titles, a);
   const fact = pfPick(pfHourFacts(a), a, 3);
   return fact ? `${title} ${fact}` : title;

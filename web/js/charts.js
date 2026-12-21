@@ -5,9 +5,12 @@ import {
   integerFormat,
   chartDateFormat,
   chartTipFormat,
+  axisDayFormat,
   formatShortDate,
 } from "./i18n.js";
 import { savePref } from "./api.js";
+import { notify } from "./feedback.js";
+import { dateKeysBetween, openDayDetail } from "./day-detail.js";
 import {
   state,
   hooks,
@@ -32,23 +35,8 @@ import {
   currencyRate,
 } from "./state.js";
 
-const FAMILY_LABELS = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini" };
+const FAMILY_LABELS = { anthropic: "Claude", openai: "Codex", gemini: "Gemini" };
 const FAMILY_ORDER = { anthropic: 0, openai: 1, gemini: 2 };
-
-function dateKeysBetween(fromIso, toIso) {
-  const start = new Date(fromIso + "T12:00:00");
-  const end = new Date(toIso + "T12:00:00");
-  if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime())) return [];
-  const [a, b] = start <= end ? [start, end] : [end, start];
-  const out = [];
-  const cursor = new Date(a);
-  let guard = 0;
-  while (cursor <= b && guard++ < 4000) {
-    out.push(dateKey(cursor));
-    cursor.setDate(cursor.getDate() + 1);
-  }
-  return out;
-}
 
 export function spanDays(spend) {
   if (state.period === "custom" && state.customRange?.from && state.customRange?.to) {
@@ -371,8 +359,8 @@ export function renderChart() {
     labelled.add(i);
     const date = new Date(c.days[i].key + "T12:00:00");
     // «Hoy» solo si ese día es hoy: un rango propio puede terminar antes.
-    const label = n === 6 && c.days[i].key === todayKey ? t("common.today") : date.toLocaleDateString(locale,
-      c.n > 330 ? { month: "short", year: "2-digit" } : { day: "numeric", month: "short" });
+    const label = n === 6 && c.days[i].key === todayKey ? t("common.today") : c.n > 330
+      ? date.toLocaleDateString(locale, { month: "short", year: "2-digit" }) : axisDayFormat.format(date);
     axes += `<span class="axis x${n % 2 ? " minor" : ""}" data-index="${i}" style="left:${x(i) / 10}%">${esc(label)}</span>`;
   }
   byId("axes").innerHTML = axes;
@@ -397,7 +385,7 @@ function drawLayers(c, grid, max, width) {
   const layers = [];
   for (let si = c.series.length - 1; si >= 0; si--) {
     const color = graphColorOf(c.series[si].label);
-    if (chartMode === "bars") {
+    if (chartMode === "bars" || c.n === 1) {  // un solo día no da para un área: se dibuja su barra
       // Un único trazado por proveedor, incluso con varios años de historial.
       const half = Math.min(26, 390 / c.n);
       const path = drawn.map((d, i) => {
@@ -451,7 +439,8 @@ export function showDay(index, visible = true) {
   tip.hidden = byId("cursor").hidden = false;
   tip.innerHTML = `<b>${esc(date)}</b><div>${d.total.toLocaleString(locale)} tokens <span class="money">${esc(value)}</span></div>` +
     parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
-    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>${esc(t("chart.tipEco"))}</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "");
+    (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>${esc(t("chart.tipEco"))}</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "") +
+    (d.total ? `<div class="tip-hint">${esc(t("chart.dayHint"))}</div>` : "");
   const plotWidth = plot.clientWidth;
   const x = dayPosition(i, c.n) * plotWidth;
   const cursor = byId("cursor");
@@ -497,6 +486,14 @@ export function initCharts() {
   document.querySelectorAll('[data-dialog="impactHelp"]').forEach(btn => {
     btn.addEventListener("click", () => renderImpactRef());
   });
+  // Pulsar un día abre sus proyectos, modelos y sesiones. Con el dedo, el primer toque enseña sus cifras y el
+  // segundo sobre el mismo día lo abre: si no, no habría forma de leerlas.
+  let touched = null, openOnClick = false;
+  const openSelected = () => {
+    const day = state.chart?.days[state.selectedDay ?? state.chart.n - 1];
+    if (day?.total && openDayDetail(day.key, plot)) hideDay();
+  };
+  plot.addEventListener("pointerdown", e => { touched = e.pointerType === "touch" ? state.selectedDay : null; });
   for (const event of ["pointermove", "pointerdown"]) {
     plot.addEventListener(event, e => {
       if (!state.chart) return;
@@ -509,6 +506,10 @@ export function initCharts() {
       if (day !== state.selectedDay) showDay(day);
     });
   }
+  plot.addEventListener("pointerdown", e => {
+    openOnClick = e.button === 0 && (e.pointerType !== "touch" || touched === state.selectedDay);
+  });
+  plot.addEventListener("click", () => { if (openOnClick) openSelected(); });
   plot.addEventListener("pointerleave", e => { if (e.pointerType !== "touch") hideDay(); });
   document.addEventListener("pointerdown", e => { if (!plot.contains(e.target)) hideDay(); });
   plot.addEventListener("focus", () => showDay(state.selectedDay ?? (state.chart?.n || 1) - 1));
@@ -528,6 +529,7 @@ export function initCharts() {
     const i = state.selectedDay ?? last;
     const keys = { ArrowLeft: i - 1, ArrowDown: i - 1, ArrowRight: i + 1, ArrowUp: i + 1, Home: 0, End: last };
     if (e.key === "Escape") hideDay();
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSelected(); }
     if (Number.isInteger(keys[e.key])) { e.preventDefault(); showDay(keys[e.key]); }
   });
   document.querySelectorAll("[data-days]").forEach(b => b.addEventListener("click", () => {
@@ -564,7 +566,11 @@ export function initCharts() {
   byId("rangeApply")?.addEventListener("click", () => {
     const from = byId("rangeFrom")?.value;
     const to = byId("rangeTo")?.value;
-    if (!from || !to) return;
+    const cmpWanted = byId("rangeCompareToggle")?.checked;
+    if (!from || !to || (cmpWanted && (!byId("compareFrom")?.value || !byId("compareTo")?.value))) {
+      notify("chart.rangeIncomplete", true);
+      return;
+    }
     state.periodChosen = true;
     state.period = "custom";
     state.customRange = from <= to ? { from, to } : { from: to, to: from };

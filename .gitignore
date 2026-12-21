@@ -4,6 +4,7 @@
 .ai-usage-state.json
 .ai-usage-state.json.danado
 .perfil.json
+.perfil.json.danado
 .ai-usage-state.lock
 .motor.lock
 .motor.json

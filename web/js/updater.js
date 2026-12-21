@@ -2,7 +2,7 @@
 import { t, getLocale, formatShortDate } from "./i18n.js";
 import { confirmAction } from "./feedback.js";
 import { updateRequest } from "./api.js";
-import { state, byId, showChosDialog } from "./state.js";
+import { state, byId, updateText, showChosDialog, engineMessage } from "./state.js";
 
 const updateBridge = () => window.webkit?.messageHandlers?.chostoken
   ? m => window.webkit.messageHandlers.chostoken.postMessage(m)
@@ -14,8 +14,6 @@ let updateTimer = null;
 let updateSearch = null;
 let updateCheckTimer = null;
 let nextAutoCheckAt = 0;
-let pendingUpdate = null;
-const announcedUpdates = new Set();
 
 const updateMB = n => (n / 1048576).toLocaleString(getLocale(), { maximumFractionDigits: 1 }) + " MB";
 const updateName = (version, revision) => "v" + version + (revision && revision !== "local" ? " · " + revision : "");
@@ -78,6 +76,7 @@ export function renderUpdateNotes(box, markdown) {
 export function renderUpdate(s = updateState) {
   if (!s) return;
   updateState = s;
+  renderStrip();
   const updateDialog = byId("updateDialog");
   const latest = s.latest, staged = s.staged;
   const target = staged || latest;
@@ -125,7 +124,7 @@ export function renderUpdate(s = updateState) {
       hint.textContent = t("update.menuHint");
     }
   } else if (s.state === "error") {
-    text.textContent = s.message || t("update.error");
+    text.textContent = engineMessage(s.message, "update.error");
   } else if (!latest) {
     text.textContent = installed + " " + t("update.promptCheck");
   } else if (!s.available) {
@@ -183,16 +182,30 @@ function searchUpdate() {
   return updateSearch;
 }
 
-export function showPendingUpdate() {
-  if (!state.panelActive || !pendingUpdate || document.querySelector("dialog[open]")) return;
-  const status = pendingUpdate;
-  pendingUpdate = null;
-  if (status !== updateState || announcedUpdates.has(status.latest.tag)) return;
-  announcedUpdates.add(status.latest.tag);
-  const updateDialog = byId("updateDialog");
-  updateDialog.setAttribute("data-notice", "");
-  renderUpdate(status);
-  showChosDialog(updateDialog, document.activeElement);
+// Franja discreta sobre el contenido: avisa sin tapar las cuotas. «Más tarde» la cierra para esa versión.
+const DISMISSED_KEY = "chostoken.updateDismissed";
+let dismissed = "";
+try { dismissed = localStorage.getItem(DISMISSED_KEY) || ""; } catch { /* Solo para esta ventana. */ }
+
+const stripId = s => s?.state === "ready" ? "ready:" + (s.staged?.tag || s.staged?.version || "")
+  : s?.state === "idle" && s.available && s.latest ? s.latest.tag : "";
+
+function renderStrip() {
+  const id = stripId(updateState);
+  const strip = byId("updateStrip");
+  strip.hidden = !id || id === dismissed;
+  if (strip.hidden) return;
+  const ready = updateState.state === "ready";
+  const target = ready ? updateState.staged || updateState.latest : updateState.latest;
+  const version = target?.version || target?.tag || "";
+  updateText(byId("updateStripText"), t(ready ? "update.ready" : "update.stripText", { version }));
+  updateText(byId("updateStripOpen"), t(ready ? "update.restartInstall" : "update.stripOpen"));
+}
+
+function dismissStrip() {
+  dismissed = stripId(updateState) || dismissed;
+  try { localStorage.setItem(DISMISSED_KEY, dismissed); } catch { /* Solo para esta ventana. */ }
+  renderStrip();
 }
 
 async function checkUpdateAutomatically() {
@@ -202,8 +215,6 @@ async function checkUpdateAutomatically() {
     const status = await updateRequest("auto");
     if (byId("updateDialog").open) return;
     renderUpdate(status);
-    pendingUpdate = status.state === "idle" && status.available && status.latest ? status : null;
-    showPendingUpdate();
   } catch { /* La comprobación automática se reintentará mientras se use el panel. */ }
 }
 
@@ -222,20 +233,23 @@ export function clearUpdateCheckTimer() {
 }
 
 function checkUpdateManually() {
-  pendingUpdate = null;
   byId("updateCheck").disabled = true;
   byId("updateText").textContent = t("update.checking");
-  searchUpdate().then(status => {
-    if (status.state === "idle" && status.available && status.latest && byId("updateDialog").open) {
-      announcedUpdates.add(status.latest.tag);
-    }
-    renderUpdate(status);
-  }).catch(updateFailed);
+  searchUpdate().then(renderUpdate).catch(updateFailed);
 }
 
 export function initUpdater() {
   const updateDialog = byId("updateDialog");
-  byId("updateLater").addEventListener("click", () => updateDialog.close());
+  byId("updateLater").addEventListener("click", () => { dismissStrip(); updateDialog.close(); });
+  byId("updateStripClose").addEventListener("click", () => {
+    dismissStrip();
+    byId("updateOpen").focus({ preventScroll: true });
+  });
+  byId("updateStripOpen").addEventListener("click", e => {
+    updateDialog.setAttribute("data-notice", "");
+    renderUpdate(updateState);
+    showChosDialog(updateDialog, e.currentTarget);
+  });
   updateDialog.addEventListener("close", () => updateDialog.removeAttribute("data-notice"));
   byId("updateOpen").addEventListener("click", e => {
     showChosDialog(updateDialog, e.currentTarget);

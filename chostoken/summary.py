@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import collections
 import datetime as dt
-from itertools import chain
+from itertools import chain, groupby
 import os
 
 from chostoken import impact, pricing, profile as profile_mod, utils
 
 # Orden canónico de familias en todo el panel (Anthropic primero).
 _FAMILY_ORDER = {"anthropic": 0, "openai": 1, "gemini": 2}
+SESSIONS_SHOWN = 6  # sesiones que enseña el panel en el detalle de un proyecto o de un día
 
 
 def _group_rows(sources, today: str):
@@ -64,18 +65,13 @@ def _group_rows(sources, today: str):
             ps_map = project_sessions.get(pkey_m)
             if ps_map is None:
                 ps_map = project_sessions[pkey_m] = {}
-            s_entry = ps_map.get(sess_key)
             disp_m = model_names.get(model)
             if disp_m is None:
                 disp_m = model_names[model] = _model_disp(model)
-            if s_entry is None:
-                ps_map[sess_key] = [day, [meta[0]], tokens, 1, {disp_m: tokens}, tool]
-            else:
-                s_entry[1].append(meta[0])
-                s_entry[2] += tokens
-                s_entry[3] += 1
-                mods = s_entry[4]
-                mods[disp_m] = mods.get(disp_m, 0) + tokens
+            rows = ps_map.get(sess_key)
+            if rows is None:
+                rows = ps_map[sess_key] = []
+            rows.append((meta[0], day, tokens, disp_m))
     return groups, folders_meta, project_sessions, model_names, activity
 
 
@@ -113,7 +109,7 @@ def _disambiguate_projects(projects: dict, all_projects: dict) -> None:
         still = collections.Counter(p["name"] for p in group.values())
         for pkey, item in group.items():
             if still[item["name"]] > 1:
-                item["name"] += " · " + utils.file_mark(item["path"])[:4]
+                item["name"] += " · " + (utils.file_mark(item["path"] or pkey) or "0000")[:4]
     for pkey, item in all_projects.items():
         if pkey in projects:
             item["name"] = projects[pkey]["name"]
@@ -128,14 +124,100 @@ def _project_row(project: dict) -> dict:
     )
 
 
-def _project_index_row(pkey: str, project: dict, project_sessions: dict) -> dict:
-    sess_out = []
-    for day_s, moments, toks, msgs, mods, tool_name in (project_sessions.get(pkey) or {}).values():
-        moments.sort()
-        active_s = sum(b - a for a, b in zip(moments, moments[1:]) if b - a <= profile_mod.ACTIVE_GAP_SECONDS)
-        main_m = max(mods, key=mods.get) if mods else ""
-        sess_out.append([day_s, moments[0], active_s, toks, msgs, main_m, tool_name])
-    sess_out.sort(key=lambda s: (-s[2], -s[3]))
+def _session_row(rows: list, tool: str) -> list:
+    """[día, inicio, segundos activos, tokens, mensajes, modelo principal, herramienta] de unas filas ya ordenadas."""
+    active, tokens, models = 0, 0, {}
+    previous = None
+    for moment, _, toks, model in rows:
+        if previous is not None and moment - previous <= profile_mod.ACTIVE_GAP_SECONDS:
+            active += moment - previous
+        previous = moment
+        tokens += toks
+        models[model] = models.get(model, 0) + toks
+    return [rows[0][1], rows[0][0], active, tokens, len(rows), max(models, key=models.get), tool]
+
+
+def _longest_by_service(rows: list) -> list:
+    """Las más largas de cada servicio: el panel filtra por herramienta después y no puede quedarse sin ninguna."""
+    rows.sort(key=lambda s: (-s[2], -s[3]))
+    taken: collections.Counter = collections.Counter()
+    out = []
+    for row in rows:
+        service = profile_mod.service_of(row[6])
+        if taken[service] < SESSIONS_SHOWN:
+            taken[service] += 1
+            out.append(row)
+    return out
+
+
+def _project_session_rows(sessions: dict, today: str) -> dict:
+    """Sesiones más largas de cada periodo del panel, contando solo lo que pasó dentro de él.
+
+    Antes se guardaban las 8 más largas de todo el historial y el panel las filtraba por fecha: con «7 d»
+    podía decir que no había ninguna. Un periodo igual que el siguiente más amplio no se repite."""
+    if not sessions:
+        return {}
+    whole = []
+    for (_, tool), rows in sessions.items():
+        rows.sort()
+        whole.append((rows, tool, _session_row(rows, tool)))
+    out = {"all": _longest_by_service([row for _, _, row in whole])}
+    end = dt.date.fromisoformat(today)
+    wider = out["all"]
+    for days in (90, 30, 7):
+        cutoff = (end - dt.timedelta(days=days - 1)).isoformat()
+        inside = []
+        for rows, tool, row in whole:
+            if row[0] >= cutoff:
+                inside.append(row)
+            elif rows[-1][1] >= cutoff:
+                inside.append(_session_row([r for r in rows if r[1] >= cutoff], tool))
+        found = _longest_by_service(inside)
+        if found != wider:
+            out[str(days)] = found
+        wider = found
+    return out
+
+
+def _day_sessions(project_sessions: dict, positions: dict) -> dict:
+    """Por día: cuántas sesiones hubo y las que más tokens gastaron, con la posición de su proyecto en el índice."""
+    counted: dict[str, set] = {}
+    found: dict[str, list] = {}
+    for pkey, sessions in project_sessions.items():
+        position = positions.get(pkey)
+        if position is None:
+            continue
+        for key, rows in sessions.items():
+            rows.sort()
+            for day, chunk in groupby(rows, key=lambda r: r[1]):
+                counted.setdefault(day, set()).add(key)
+                found.setdefault(day, []).append([position, *_session_row(list(chunk), key[1])[1:]])
+    return {day: {"count": len(counted[day]),
+                  "top": sorted(rows, key=lambda s: (-s[3], -s[2]))[:SESSIONS_SHOWN]}
+            for day, rows in sorted(found.items())}
+
+
+def _project_mcp(activity, today: str) -> dict:
+    """Llamadas a servidores MCP por proyecto, día y herramienta. Los eventos repetidos cuentan una vez."""
+    out: dict[str, dict] = {}
+    seen, keys = set(), {}
+    for tool, kind, epoch, extra, uid, _ in chain.from_iterable(activity):
+        if kind != "t" or not epoch or not extra or not extra[1] or len(extra) < 4 or (tool, uid) in seen:
+            continue
+        seen.add((tool, uid))
+        day = utils.local_day_epoch(epoch)
+        if day > today:
+            continue
+        folder = extra[3]
+        pkey = keys.get(folder)
+        if pkey is None:
+            pkey = keys[folder] = utils.project_key(utils.normalize_project_path(folder))
+        servers = out.setdefault(pkey, {}).setdefault(day, {}).setdefault(tool, {})
+        servers[extra[1]] = servers.get(extra[1], 0) + 1
+    return out
+
+
+def _project_index_row(pkey: str, project: dict, project_sessions: dict, project_mcp: dict, today: str) -> dict:
     return {
         "name": project["name"],
         "tokens": project["tokens"],
@@ -163,7 +245,8 @@ def _project_index_row(pkey: str, project: dict, project_sessions: dict) -> dict
         "outputTokens": project["outputTokens"],
         "cacheRead": project["cacheRead"],
         "cacheWrite": project["cacheWrite"],
-        "sessions": sess_out[:8],
+        "byDayMcp": dict(sorted((project_mcp.get(pkey) or {}).items())),
+        "sessions": _project_session_rows(project_sessions.get(pkey) or {}, today),
     }
 
 
@@ -188,8 +271,10 @@ def _build_projects_by_tool(ranked_projects: list[dict]) -> dict[str, list[dict]
     return out
 
 
-def usage_summary(sources) -> dict:
-    """Agrega totales diarios, modelos, herramientas, costes, huella ambiental y proyectos."""
+def usage_summary(sources, events=()) -> dict:
+    """Agrega totales diarios, modelos, herramientas, costes, huella ambiental y proyectos.
+
+    `events` son las listas de actividad de cada lector (`utils._activity`): dan los MCP de cada proyecto."""
     cutoff = utils.period_start()
     today = dt.datetime.now().strftime("%Y-%m-%d")
     groups, folders, project_sessions, model_names, activity = _group_rows(sources, today)
@@ -369,6 +454,7 @@ def usage_summary(sources) -> dict:
     ranked_projects = sorted(projects.values(), key=lambda p: -p["tokens"])
     ranked_all_projects = sorted(all_projects.items(), key=lambda kv: (-kv[1]["tokens"], -kv[1]["total"]))
 
+    project_mcp = _project_mcp(events, today)
     return {
         "spend": {
             "providers": [{"provider": f, "label": utils.LABELS.get(f, f.title()), "tokens": t}
@@ -403,5 +489,7 @@ def usage_summary(sources) -> dict:
         "streak": streak,
         "projects": [_project_row(p) for p in ranked_projects[:12]],
         "projectsByTool": _build_projects_by_tool(ranked_projects),
-        "projectsIndex": [_project_index_row(pk, p, project_sessions) for pk, p in ranked_all_projects],
+        "projectsIndex": [_project_index_row(pk, p, project_sessions, project_mcp, today)
+                          for pk, p in ranked_all_projects],
+        "daySessions": _day_sessions(project_sessions, {pk: i for i, (pk, _) in enumerate(ranked_all_projects)}),
     }

@@ -43,12 +43,12 @@ def profile_label(folder, provider):
 
 
 def profile_key(source):
-    return "local-" + hashlib.sha256(str(source).encode()).hexdigest()[:16]
+    return "local-" + hashlib.sha256(str(source).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
 def tile_key(service: str, identity) -> str:
     """Identificador estable y anónimo de una tarjeta (nunca el id de la cuenta ni el correo)."""
-    return f"{service}:" + hashlib.sha256(str(identity).encode()).hexdigest()[:12]
+    return f"{service}:" + hashlib.sha256(str(identity).encode("utf-8", "surrogatepass")).hexdigest()[:12]
 
 
 def disambiguate(tiles):

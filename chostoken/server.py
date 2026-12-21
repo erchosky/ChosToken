@@ -98,7 +98,8 @@ def merged_profile(parts, plans, quota_peaks=None, quota_resets=None):
     resets = quota_resets or {}
     peaks_key = tuple((name, tuple((day, tuple(sorted(wins.items()))) for day, wins in sorted(days.items())))
                       for name, days in sorted(peaks.items()))
-    resets_key = tuple((name, len(items), items[-1]["day"] if items else "", items[-1]["used"] if items else -1)
+    # El contenido entero: con el tope de cierres lleno, uno nuevo no cambia ni la longitud ni, a veces, el último.
+    resets_key = tuple((name, tuple((i.get("day"), i.get("window"), i.get("used")) for i in items))
                        for name, items in sorted(resets.items()))
     key = (dt.date.today(), pricing.PRICES["version"], tuple(sorted(plans.items())), peaks_key, resets_key, tuple(parts))
     if before and key[:5] == before[:5] and all(x is y for x, y in zip(key[5], before[5])):
@@ -261,6 +262,8 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             tiles = [dict(tile, status="error", error="Actualizando…")
                      if isinstance(tile, dict) and str(tile.get("key") or "").startswith("codex:")
                      and tile.get("status") == "paused" else tile for tile in tiles]
+        # Qué abre el botón de una tarjeta con fallos. Va aparte para no guardarlo con la última lectura buena.
+        openers = {(tile.get("key") or tile.get("name")): tile.pop("open", None) for tile in tiles if isinstance(tile, dict)}
         ready_profiles, waiting_profiles = utils.safe("perfiles locales", ([], []), state._scan_profiles)
         utils.safe("previsión de cuotas", None, state.forecast_windows, tiles)
         providers = utils.safe("historial de cuotas", tiles, state.remember_tiles, tiles) + gemini_app_tiles
@@ -269,9 +272,14 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             providers = [dict(tile, offline=False, stale=True, note="Actualizando…")
                          if tile.get("offline") and str(tile.get("key") or "").startswith(late_keys) else tile
                          for tile in providers]
+        providers = [dict(tile, open=openers[tile.get("key") or tile.get("name")])
+                     if (tile.get("status") != "ok" or tile.get("note")) and openers.get(tile.get("key") or tile.get("name"))
+                     else tile for tile in providers]
         providers = utils.safe("alias de tarjetas", providers, state.apply_tile_aliases, providers, current_state)
         sources = (records, codex_records, antigravity_records, gemini_records)
-        summary = _summary_memo.get(sources, lambda: usage_summary(sources))
+        # Cada lector rehace su lista de actividad a la vez que sus registros: si no cambian, son los mismos objetos.
+        events = tuple(utils._activity.get(name, ()) for name in ("claude", "codex", "gemini"))
+        summary = _summary_memo.get((sources, events), lambda: usage_summary(sources, events))
         parts = (("claude", records), ("codex", codex_records), ("antigravity", antigravity_records),
                  ("gemini", gemini_records))
         plans = {tile.get("name"): tile.get("plan") for tile in providers
@@ -303,6 +311,7 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             "tileOrder": state.tile_order(current_state),
             "pinnedTiles": state.pinned_tiles(current_state),
             "alerts": notifications.current_alerts(),
+            "alertHistory": utils.safe("historial de avisos", [], notifications.alert_history, current_state),
             "notifyEnabled": bool(state.get_pref("notifyEnabled", current_state)),
             "lang": state.get_pref("lang", current_state),
         }
@@ -346,6 +355,10 @@ def refresh(force: bool = False):
     _scrub_in_refresh.limits_wait = first_limits_wait() if first else \
         FIRST_LIMITS_WAIT_SAVED if not force and late_limits_pending() else None
     _late_limits.clear()
+    with _refresh_lock:
+        # Lo cambiado hasta aquí ya está en el estado que va a leer collect(). Solo hay que volver a aplicar
+        # lo que se cambie mientras dura esta lectura.
+        SNAPSHOT["pref_edits"], SNAPSHOT["meta_edits"] = {}, {}
     try:
         data = collect(force=force)
         missing = list(_late_limits)
@@ -355,7 +368,6 @@ def refresh(force: bool = False):
         _scrub_in_refresh.limits_wait = None
     hidden = set(data.get("hiddenTiles") or [])
     with _refresh_lock:
-        pref_revision = SNAPSHOT.get("pref_revision", 0)
         previous = SNAPSHOT.get("document")
     current_state = state.load_state()
     notify_enabled = bool(state.get_pref("notifyEnabled", current_state))
@@ -365,13 +377,15 @@ def refresh(force: bool = False):
         data["providers"], hidden, notify_enabled=notify_enabled,
         low_percent=low_percent,
         notify_reset=state.get_pref("notifyReset", current_state),
+        notify_surplus=state.get_pref("notifySurplus", current_state),
         quiet_enabled=bool(state.get_pref("quietHoursEnabled", current_state)),
         quiet_start=state.get_pref("quietHoursStart", current_state),
         quiet_end=state.get_pref("quietHoursEnd", current_state),
         # Mientras quede alguna consulta lenta de la primera lectura, cada pasada solo fija la línea base:
         # si llegaban en publicaciones distintas, la última avisaba de una cuota que ya estaba baja al abrir.
         settling=bool(missing or late_limits_pending())))
-    data = dict(data, alerts=alerts, notifyEnabled=notify_enabled, lang=lang)
+    data = dict(data, alerts=alerts, notifyEnabled=notify_enabled, lang=lang,
+                alertHistory=utils.safe("historial de avisos", [], notifications.alert_history))
     document = snapshots.Document(data, previous)
     bar, bar_with_keys = _build_bar_rows(data["providers"], hidden)
     bar_body = snapshots.encode(bar)
@@ -396,18 +410,26 @@ def refresh(force: bool = False):
         "refreshInterval": state.get_pref("refreshInterval", current_state) or "60",
         "batterySaver": bool(state.get_pref("batterySaver", current_state)),
         "notifyEnabled": notify_enabled,
+        "notifyLowPercent": int(low_percent),
         "lang": lang,
         "alerts": alerts,
     }
     compact_body = snapshots.encode(compact_values)
     overlay = utils.safe("overlay OBS", obs.empty("unavailable"), obs.project, data, int(low_percent))
     with _overlay_changed:
-        if SNAPSHOT.get("pref_revision", 0) != pref_revision:
-            edits = SNAPSHOT.get("pref_edits", {})
-            compact_values.update(edits)
+        edits = SNAPSHOT.get("pref_edits") or {}
+        if edits:
+            compact_values.update({k: v for k, v in edits.items() if k in _COMPACT_PREFS})
+            compact_values["barText"] = _bar_text_of(compact_values, bar_with_keys)
             compact_body = None
-            document.update_meta(edits)
-        SNAPSHOT.update(body=None, document=document, bar=bar_body, compact=compact_body,
+            if "notifyLowPercent" in edits:
+                overlay = dict(overlay, lowPercent=int(edits["notifyLowPercent"]))
+        # Orden, fijadas y ocultas cambiadas durante la lectura: si no, se publicaban las de antes.
+        meta_edits = {**{k: v for k, v in edits.items() if k in ("notifyEnabled", "lang")},
+                      **(SNAPSHOT.get("meta_edits") or {})}
+        if meta_edits:
+            document.update_meta(meta_edits)
+        SNAPSHOT.update(body=None, document=document, bar=bar_body, compact=compact_body, bar_keys=bar_with_keys,
                         compact_values=compact_values, overlay=overlay,
                         overlay_version=SNAPSHOT.get("overlay_version", 0) + 1, overlay_day=local_day,
                         at=time.monotonic(), wall=time.time(), refreshed=data.get("refreshedAt"))
@@ -517,24 +539,38 @@ _ALLOWED_POST_ROUTES = (
 )
 
 
+_COMPACT_PREFS = ("notifyEnabled", "notifyLowPercent", "lang", "barDisplay", "currency", "refreshInterval", "batterySaver")
+
+
+def _bar_text_of(values: dict, rows: list | None = None) -> str | None:
+    """Texto de la barra con las filas que llevan clave: sin ella, «tile:<clave>» enseñaba el mínimo global."""
+    return _compute_bar_text(
+        rows if rows is not None else values.get("bar") or [],
+        values.get("barDisplay") or "min",
+        int(values.get("todayTokens") or 0),
+        values.get("todayCostUsd"),
+        values.get("currency") or "EUR",
+        pricing.PRICES.get("fx_rates") or pricing.DEFAULT_FX_RATES,
+    )
+
+
+def _apply_meta_to_snapshot(**edits) -> None:
+    """Publica ya un cambio de tarjetas y lo conserva si hay una lectura en curso que empezó antes."""
+    with _refresh_lock:
+        SNAPSHOT.setdefault("meta_edits", {}).update(edits)
+        if (doc := SNAPSHOT.get("document")) is not None:
+            doc.update_meta(edits)
+
+
 def _apply_pref_to_snapshot(name: str, actual) -> None:
     with _refresh_lock:
-        SNAPSHOT["pref_revision"] = SNAPSHOT.get("pref_revision", 0) + 1
-        if name in ("notifyEnabled", "lang", "barDisplay", "currency", "refreshInterval", "batterySaver"):
-            SNAPSHOT.setdefault("pref_edits", {})[name] = actual
+        SNAPSHOT.setdefault("pref_edits", {})[name] = actual
         if "compact_values" in SNAPSHOT:
             cv = dict(SNAPSHOT["compact_values"])
-            if name in ("notifyEnabled", "lang", "barDisplay", "currency", "refreshInterval", "batterySaver"):
+            if name in _COMPACT_PREFS:
                 cv[name] = actual
             if name in ("barDisplay", "currency"):
-                cv["barText"] = _compute_bar_text(
-                    cv.get("bar") or [],
-                    cv.get("barDisplay") or "min",
-                    int(cv.get("todayTokens") or 0),
-                    cv.get("todayCostUsd"),
-                    cv.get("currency") or "EUR",
-                    pricing.PRICES.get("fx_rates") or pricing.DEFAULT_FX_RATES,
-                )
+                cv["barText"] = _bar_text_of(cv, SNAPSHOT.get("bar_keys"))
             SNAPSHOT["compact_values"] = cv
             SNAPSHOT["compact"] = None
         doc = SNAPSHOT.get("document")
@@ -552,6 +588,7 @@ def _apply_pref_to_snapshot(name: str, actual) -> None:
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     timeout = 10
+    body_pending = False
 
     def handle(self):
         try:
@@ -585,6 +622,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", f"frame-ancestors {frame_ancestors}; connect-src 'self'; base-uri 'none'")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("Referrer-Policy", "no-referrer")
+        if getattr(self, "body_pending", False):
+            self.send_header("Connection", "close")
         if extra_headers:
             for hk, hv in extra_headers.items():
                 self.send_header(hk, hv)
@@ -648,12 +687,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
             if not state.save_state(name, value):
                 return self.send(503, b"Sin acceso al estado", "text/plain")
-            if name in ("notifyEnabled", "lang", "barDisplay", "currency", "refreshInterval", "batterySaver", "notifyLowPercent"):
+            if name in _COMPACT_PREFS:
                 _apply_pref_to_snapshot(name, state.get_pref(name))
             return self.send(200, b"{}", "application/json")
         if self.path == "/api/backup":
             summary = exports.import_backup(payload)
-            refresh_in_background()
+            refresh_again()
             return self.send(200, json.dumps({"ok": True, "imported": summary}).encode(), "application/json")
         if self.path == "/api/autostart":
             return self.send(200, json.dumps(exports.set_autostart(payload.get("enabled"))).encode(), "application/json")
@@ -661,7 +700,7 @@ class Handler(BaseHTTPRequestHandler):
             if "key" not in payload:
                 raise state.AliasValidationError("Falta la clave de la cuenta.")
             result = state.set_tile_alias(payload["key"], payload.get("name"))
-            refresh_in_background()
+            refresh_again()  # si ya había una lectura en curso, empezó con el nombre anterior
             return self.send(200, json.dumps(result).encode(), "application/json")
         if self.path == "/api/actualizacion":
             action = payload.get("action")
@@ -679,27 +718,48 @@ class Handler(BaseHTTPRequestHandler):
             action = payload.get("action", "")
             if action == "reorder":
                 order = state.set_tile_order(payload.get("order"))
-                with _refresh_lock:
-                    if (doc := SNAPSHOT.get("document")) is not None:
-                        doc.update_meta({"tileOrder": order})
+                _apply_meta_to_snapshot(tileOrder=order)
                 return self.send(200, json.dumps({"tileOrder": order}).encode(), "application/json")
             if action in ("pin", "unpin"):
                 pinned = state.update_pinned_tiles(action, payload.get("name"))
-                with _refresh_lock:
-                    if (doc := SNAPSHOT.get("document")) is not None:
-                        doc.update_meta({"pinnedTiles": pinned})
+                _apply_meta_to_snapshot(pinnedTiles=pinned)
                 return self.send(200, json.dumps({"pinnedTiles": pinned}).encode(), "application/json")
             hidden = state.update_hidden_tiles(action, payload.get("name"))
-            refresh_in_background()
+            _apply_meta_to_snapshot(hiddenTiles=hidden)
+            refresh_again()
             return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
         mode = payload.get("mode", "login")
         with utils._lock:
-            message = state.start_profile(payload["provider"], payload["alias"], mode)
-        if mode != "use":
+            message = (state.open_tool(payload["provider"], payload["alias"]) if mode == "open"
+                       else state.start_profile(payload["provider"], payload["alias"], mode))
+        if mode not in ("use", "open"):
             refresh_in_background(force=True)
         return self.send(200, json.dumps({"message": message}).encode(), "application/json")
 
+    def _discard_body(self, limit: int) -> None:
+        """Tras rechazar una petición: vacía lo que quede de su cuerpo para que el cliente llegue a leer la
+        respuesta (cerrar con datos sin leer la corta) y cierra la conexión."""
+        self.close_connection = True
+        try:
+            left = min(int(self.headers.get("Content-Length") or 0), limit)
+            self.connection.settimeout(1)
+            while left > 0 and (chunk := self.rfile.read1(min(left, 65536))):
+                left -= len(chunk)
+        except (AttributeError, OSError, ValueError):
+            pass  # AttributeError: sin conexión real (la petición no llegó por un socket)
+
     def do_POST(self):
+        # Mientras el cuerpo no se haya leído entero, la conexión no se puede reutilizar: esos bytes se
+        # interpretarían como la siguiente petición (así una web podía colar otra con sus propias cabeceras).
+        self.body_pending = True
+        try:
+            self._do_post()
+        finally:
+            if self.body_pending:
+                self._discard_body(16 * 1024 * 1024 if self.allowed(True) else 64 * 1024)
+                self.body_pending = False
+
+    def _do_post(self):
         if self.path == "/api/ventana":
             if not self.allowed() or self.headers.get("X-ChosToken-Ventana") != "1" \
                     or not getattr(self.server, "interactive", False):
@@ -715,12 +775,13 @@ class Handler(BaseHTTPRequestHandler):
         limit = _POST_LIMITS.get(self.path, 512)
         try:
             size = int(self.headers.get("Content-Length", 0))
-            if not 0 < size <= limit:
+            if not 0 < size <= limit or self.headers.get("Transfer-Encoding"):
                 raise ValueError
             try:
                 body = self.rfile.read(size)
             except OSError:
                 return self.send(408, b"Tiempo de espera agotado", "text/plain")
+            self.body_pending = len(body) != size
             payload = json.loads(body)
             if not isinstance(payload, dict):
                 raise ValueError
@@ -729,9 +790,16 @@ class Handler(BaseHTTPRequestHandler):
             return self.error_message(400, str(error))
         except state.ProfileActionError as error:
             return self.error_message(error.status, str(error))
-        except (ValueError, KeyError, TypeError):
+        except exports.BackupError as error:
+            return self.error_message(400, str(error))
+        except (ValueError, KeyError, TypeError, RecursionError):
+            # RecursionError: un JSON con miles de niveles cortaba la conexión sin respuesta.
             return self.error_message(400, "Solicitud no permitida.")
         except (OSError, subprocess.SubprocessError):
+            if self.path == "/api/backup":
+                return self.error_message(503, "Sin acceso al estado.")
+            if self.path == "/api/autostart":
+                return self.error_message(503, "No se pudo cambiar el inicio automático.")
             if self.path in ("/api/tiles", "/api/aliases"):
                 return self.error_message(503, "Sin acceso al estado.")
             if self.path.startswith("/api/perfil"):
@@ -852,6 +920,9 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(200, body, "application/json")
 
     def do_GET(self):
+        if (self.headers.get("Content-Length") or "0").strip() != "0" or self.headers.get("Transfer-Encoding"):
+            self.body_pending = True  # un GET con cuerpo tampoco puede dejar bytes para la siguiente petición
+            self.close_connection = True
         try:
             target = urllib.parse.urlsplit(self.path)
             route = target.path
@@ -893,10 +964,11 @@ class Handler(BaseHTTPRequestHandler):
             if not self.server.overlay_link.accepts(capability, scope):
                 return self.error_message(403, denied)
             with _overlay_changed:
-                view, status, _, revision = self._overlay_status_revision(time.monotonic(), dt.datetime.now())
+                now = dt.datetime.now()
+                view, status, _, revision = self._overlay_status_revision(time.monotonic(), now)
                 current_view = dict(view or obs.empty(status), status=status, revision=revision)
             LAST_SEEN[0] = time.monotonic()
-            info = exports.streamdeck_payload(current_view, scope, tool=tool_arg, window=win_arg)
+            info = exports.streamdeck_payload(current_view, scope, tool=tool_arg, window=win_arg, now=now.astimezone())
             if route == "/api/streamdeck/icon.svg":
                 return self.send(200, exports.streamdeck_svg(info), "image/svg+xml; charset=utf-8")
             return self.send(200, snapshots.encode(info), "application/json")
@@ -911,7 +983,7 @@ class Handler(BaseHTTPRequestHandler):
         if route == "/api/autostart":
             return self.send(200, json.dumps(exports.get_autostart()).encode(), "application/json")
         if route == "/api/backup":
-            body = json.dumps(exports.export_backup(), ensure_ascii=False, indent=2).encode("utf-8")
+            body = json.dumps(exports.export_backup(), ensure_ascii=False, indent=2).encode("utf-8", "replace")
             fname = f"chostoken-backup-{dt.date.today().isoformat()}.json"
             return self.send(200, body, "application/json; charset=utf-8",
                              extra_headers={"Content-Disposition": f'attachment; filename="{fname}"'})
@@ -943,7 +1015,11 @@ class Handler(BaseHTTPRequestHandler):
                 LAST_SEEN[0] = time.monotonic()
             return self.send(200, b"chostoken", "text/plain")
         if route in ("/", "/index.html"):
-            return self.send(200, versioned_html(utils.HERE / "dashboard.html"), "text/html; charset=utf-8")
+            try:
+                page = versioned_html(utils.HERE / "dashboard.html")
+            except OSError:
+                return self.send(503, "No se pudo leer el panel. Vuelve a instalar ChosToken.".encode(), "text/plain; charset=utf-8")
+            return self.send(200, page, "text/html; charset=utf-8")
         if route == "/api/usage-profile":
             with _refresh_lock:
                 document = SNAPSHOT.get("document")

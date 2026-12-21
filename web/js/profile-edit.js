@@ -32,6 +32,7 @@ export function pfToast(text) {
 
 export async function pfStore(patch) {
   state.pfInfo = await postProfileInfo(patch);
+  state.pfInfoLoaded = true;
   rendered.delete(renderProfile);
   hooks.renderView();
 }
@@ -126,7 +127,10 @@ function pfReadPlans() {
   return plans;
 }
 
-export function pfOpenEdit(opener, focusPlans = false) {
+export async function pfOpenEdit(opener, focusPlans = false) {
+  // Sin lo guardado, el formulario saldría vacío y al guardarlo se borrarían nombre, alias y planes.
+  if (!state.pfInfoLoaded) await pfLoadInfo();
+  if (!state.pfInfoLoaded) { pfToast(t("pf.loadInfoError")); return; }
   byId("pfNameInput").value = state.pfInfo.name || "";
   byId("pfHandleInput").value = state.pfInfo.handle || "";
   byId("pfRemovePhoto").hidden = !state.pfInfo.avatar;
@@ -160,6 +164,7 @@ export function pfLoadInfo() {
   return fetchProfileInfo().then(info => {
     if (!info) return;
     state.pfInfo = { plans: {}, ...info };
+    state.pfInfoLoaded = true;
     if (state.view === "perfil") { rendered.delete(renderProfile); hooks.renderView(); }
   }).catch(() => {});
 }

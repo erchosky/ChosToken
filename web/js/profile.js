@@ -225,9 +225,10 @@ function initProfileFilterEvents() {
   byId("pfCustomApply")?.addEventListener("click", () => {
     const from = byId("pfFrom")?.value;
     const to = byId("pfTo")?.value;
-    if (!from || !to) return;
+    if (!from || !to) { pfToast(t("chart.rangeIncomplete")); return; }
     state.pfState.period = "custom";
     state.pfCustomRange = { from, to };
+    pfSave();
     hooks.renderView();
   });
   byId("pfCompareToggle")?.addEventListener("change", e => {

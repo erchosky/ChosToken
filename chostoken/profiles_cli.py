@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import time
@@ -81,6 +82,19 @@ def profile_linked(provider, folder, detached):
     return True
 
 
+def tool_to_open(provider: str, folder: Path | None) -> dict | None:
+    """Qué abre el botón «Abrir terminal» de una tarjeta: la cuenta principal (alias vacío) o la de una carpeta
+    secundaria. None si esa carpeta no la sabe abrir el asistente o el sistema no abre terminales."""
+    if folder is None or utils.SYSTEM not in ("Windows", "Darwin"):
+        return None
+    prefix = PROFILE_TYPES[provider][1]
+    name = Path(folder).name
+    if Path(folder).parent == utils.HOME and name.startswith(prefix):
+        alias = name[len(prefix):]
+        return {"provider": provider, "alias": alias} if re.fullmatch("[a-z0-9][a-z0-9_-]{0,23}", alias) else None
+    return {"provider": provider, "alias": ""}
+
+
 def unlinked_cache_path(path, detached):
     if not detached:
         return False
@@ -107,20 +121,21 @@ def remove_old_launchers(max_age: float = 3600):
             continue
 
 
-def launch_profile_terminal(provider: str, alias: str, variable: str, prefix: str,
+def launch_profile_terminal(provider: str, alias: str, variable: str | None, prefix: str,
                             command: str, folder: Path, cli: str | None) -> None:
-    """Abre el lanzador nativo de Terminal (macOS) o consola (Windows) para iniciar sesión."""
+    """Abre el lanzador nativo de Terminal (macOS) o consola (Windows). Sin `variable`, con la cuenta principal."""
     if utils.SYSTEM == "Darwin":
-        launcher = utils.DATA / f"conectar-{provider}-{alias}.command"
+        launcher = utils.DATA / f"conectar-{provider}-{alias or 'principal'}.command"
         remove_old_launchers()
-        script = (f'#!/bin/zsh -il\nrm -f -- "$0"\ncd "$HOME"\nexport {variable}="$HOME/{prefix}{alias}"\n'
+        export = f'export {variable}="$HOME/{prefix}{alias}"\n' if variable else ""
+        script = (f'#!/bin/zsh -il\nrm -f -- "$0"\ncd "$HOME"\n{export}'
                   'export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"\n'
                   f'{command}\n')
         utils.atomic_write(launcher, lambda f: f.write(script.encode()))
         launcher.chmod(0o700)
         subprocess.run(["/usr/bin/open", "-a", "Terminal", str(launcher)], check=True, timeout=5)
         return
-    env = dict(os.environ, **{variable: str(folder)})
+    env = dict(os.environ, **({variable: str(folder)} if variable else {}))
     if cli:
         cli_dir = os.path.dirname(cli)
         env["PATH"] = cli_dir + os.pathsep + env.get("PATH", "")

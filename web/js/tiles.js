@@ -1,7 +1,7 @@
 // Tarjetas de límites de uso, creaciones, reordenación, fijación, vista compacta y tarjetas ocultas.
 import { t, getLocale, decimalFormat, formatDateTime } from "./i18n.js";
-import { notify } from "./feedback.js";
-import { postTileAction, postTileOrder, savePref } from "./api.js";
+import { notify, notifyText } from "./feedback.js";
+import { postTileAction, postTileOrder, postProfileOperation, getAliases, saveAlias, savePref } from "./api.js";
 import {
   state,
   hooks,
@@ -9,6 +9,7 @@ import {
   byId,
   esc,
   updateText,
+  showChosDialog,
   markButtons,
   renderFocusedMarkup,
   css,
@@ -111,16 +112,24 @@ export function arc(cx, r, th, remaining, windowInfo, color) {
   return out;
 }
 
-function keyRow(w, i, color) {
+// La ventana que antes te puede frenar: la que menos margen tiene y, si empatan, la que tarda más en reiniciarse.
+// Es la misma cuenta que hace la barra de menús, así que el número grande de la tarjeta y el suyo coinciden.
+export function tightestWindow(windows) {
+  const margin = w => remainingOf(w) ?? Infinity;
+  const reset = w => Date.parse(w.resetsAt || "") || 0;
+  return [...windows].sort((a, b) => margin(a) - margin(b) || reset(b) - reset(a))[0];
+}
+
+function keyRow(w, lead, color) {
   const rem = remainingOf(w);
   const label = slotLabel(w);
   const time = w.resetsAt ? formatDateTime(w.resetsAt) : t("tiles.noResetDate");
-  return `<span class="slot"><i class="sw" style="height:${i === 0 ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
+  return `<span class="slot${lead ? " is-lead" : ""}"><i class="sw" style="height:${lead ? 5 : 3}px;background:${color}"></i>${esc(label)}</span>
     <span class="pct" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
     <span class="reset" title="${esc(time)}">${icon("clock")}<span data-reset-at="${esc(w.resetsAt || "")}">${compactReset(w)}</span></span>`;
 }
 
-function forecastLine(windows) {
+export function forecastLine(windows) {
   const named = w => windows.length > 1 ? slotLabel(w) + ": " : "";
   const rate = w => t("tiles.ratePerHour", { rate: decimalFormat.format(w.forecast.ratePerHour || 0) });
   const soon = windows.filter(w => w.forecast?.exhaustsAt && Date.parse(w.forecast.exhaustsAt) > state.now)
@@ -130,6 +139,13 @@ function forecastLine(windows) {
     const time = duration(Date.parse(soon.forecast.exhaustsAt) - state.now);
     const body = prefix ? prefix + t("tiles.exhaustsIn", { time }) : t("tiles.exhaustsInCap", { time });
     return `<div class="forecast warn" title="${esc(rate(soon))}">${esc(body)}</div>`;
+  }
+  // Cuota larga a punto de perderse: el motor decide cuándo merece la pena decirlo (`surplus_percent`).
+  const spare = windows.find(w => typeof w.surplusPercent === "number" && Date.parse(w.resetsAt) > state.now);
+  if (spare) {
+    const prefix = named(spare);
+    const body = t(prefix ? "tiles.surplus" : "tiles.surplusCap", { pct: spare.surplusPercent, time: compactReset(spare) });
+    return `<div class="forecast spare">${esc(prefix + body)}</div>`;
   }
   const calm = windows.find(w => typeof w.forecast?.leftAtReset === "number");
   if (calm) {
@@ -147,17 +163,41 @@ function cachedAgo(when) {
   return ago(when);
 }
 
-function tileControls(id, name, pinned, index, total) {
-  const pinLabel = pinned ? t("tiles.unpin") : t("tiles.pin");
-  return `<div class="tile-controls">
-    ${total > 1 ? `<button type="button" class="tile-act" data-move-tile="prev" data-tile-key="${esc(id)}" ${index === 0 ? "disabled" : ""} aria-label="${esc(t("tiles.moveLeft"))}" title="${esc(t("tiles.moveLeft"))}">${icon("arrowLeft")}</button>
-    <button type="button" class="tile-act" data-move-tile="next" data-tile-key="${esc(id)}" ${index === total - 1 ? "disabled" : ""} aria-label="${esc(t("tiles.moveRight"))}" title="${esc(t("tiles.moveRight"))}">${icon("arrowRight")}</button>` : ""}
-    <button type="button" class="tile-act${pinned ? " is-pinned" : ""}" data-pin-tile="${esc(id)}" aria-pressed="${pinned}" aria-label="${esc(pinLabel)}" title="${esc(pinLabel)}">${icon("pin")}</button>
-    <button type="button" class="tile-act tile-hide" data-hide-tile="${esc(id)}" aria-label="${esc(t("tiles.hideAria", { name }))}" title="${esc(t("tiles.hideTitle"))}">${icon("eyeOff")}</button>
+// Qué puede hacer la persona con cada fallo del motor (textos exactos). Lo que no está aquí se reintenta.
+const TERMINAL_ERRORS = new Set([
+  "Inicia sesión en Claude Code", "Sesión caducada: abre Claude Code", "Sesión caducada. Abre Claude Code con esta cuenta.",
+  "Usa Codex con esta cuenta para ver sus límites", "Abre «gemini» en la terminal e inicia sesión con Google",
+  "Inicia sesión en Antigravity CLI", "Actualiza Antigravity CLI: agy update",
+]);
+const FINAL_ERRORS = new Set([
+  "El plan gratuito no incluye cuotas de Claude Code.", "Tu cuenta no permite consultar límites",
+  "Esta cuenta no informa de cuotas de Gemini CLI", "Esta cuenta no tiene licencia de Gemini Code Assist",
+  "Esta cuenta no informa de cuotas de Gemini en Antigravity",
+]);
+
+function tileActions(p) {
+  const problem = p.error || p.note;
+  if (!problem || problem === "Actualizando…" || FINAL_ERRORS.has(problem)) return "";
+  const id = p.key || p.name;
+  const terminal = TERMINAL_ERRORS.has(problem) && p.open;
+  return `<div class="tile-actions">
+    ${terminal ? `<button type="button" class="primary" data-tile-terminal="${esc(id)}" data-tile-focus="${esc("terminal:" + id)}" aria-label="${esc(t("tiles.openTerminalAria", { name: p.name }))}">${esc(t("tiles.openTerminal"))}</button>` : ""}
+    <button type="button" data-tile-retry="${esc(id)}" data-tile-focus="${esc("retry:" + id)}" aria-label="${esc(t("tiles.retryAria", { name: p.name }))}">${esc(t("ui.retry"))}</button>
   </div>`;
 }
 
-function tileHeading(p, subtitle, warning = false, { pinned = false, index = 0, total = 1 } = {}) {
+function tileControls(id, name, { pinned, total, canPrev, canNext, canRename }) {
+  const pinLabel = pinned ? t("tiles.unpin") : t("tiles.pin");
+  return `<div class="tile-controls">
+    ${total > 1 ? `<button type="button" class="tile-act" data-move-tile="prev" data-tile-key="${esc(id)}" data-tile-focus="${esc("prev:" + id)}" ${canPrev ? "" : "disabled"} aria-label="${esc(t("tiles.moveLeft"))}" title="${esc(t("tiles.moveLeft"))}">${icon("arrowLeft")}</button>
+    <button type="button" class="tile-act" data-move-tile="next" data-tile-key="${esc(id)}" data-tile-focus="${esc("next:" + id)}" ${canNext ? "" : "disabled"} aria-label="${esc(t("tiles.moveRight"))}" title="${esc(t("tiles.moveRight"))}">${icon("arrowRight")}</button>` : ""}
+    ${canRename ? `<button type="button" class="tile-act" data-rename-tile="${esc(id)}" data-tile-focus="${esc("rename:" + id)}" aria-label="${esc(t("tiles.renameAria", { name }))}" title="${esc(t("tiles.rename"))}">${icon("edit")}</button>` : ""}
+    <button type="button" class="tile-act${pinned ? " is-pinned" : ""}" data-pin-tile="${esc(id)}" data-tile-focus="${esc("pin:" + id)}" aria-pressed="${pinned}" aria-label="${esc(pinLabel)}" title="${esc(pinLabel)}">${icon("pin")}</button>
+    <button type="button" class="tile-act tile-hide" data-hide-tile="${esc(id)}" data-tile-focus="${esc("hide:" + id)}" aria-label="${esc(t("tiles.hideAria", { name }))}" title="${esc(t("tiles.hideTitle"))}">${icon("eyeOff")}</button>
+  </div>`;
+}
+
+function tileHeading(p, subtitle, warning = false, { pinned = false, total = 1, canPrev = false, canNext = false, canRename = false } = {}) {
   const id = p.key || p.name;
   const missing = p.layout !== "app" && !p.windows?.some(w => remainingOf(w) !== null);
   const fromSession = p.source === "session" && !p.offline && !p.stale;
@@ -169,7 +209,7 @@ function tileHeading(p, subtitle, warning = false, { pinned = false, index = 0, 
   const kind = missing || p.status === "paused" ? "missing" : (old || fromSession) ? "old" : previous ? "live previous" : "live";
   const cachedHtml = p.cachedAt ? `<span data-cached-at="${esc(p.cachedAt)}">${esc(cachedAgo(p.cachedAt))}</span>` : "";
   const subText = [subtitle ? esc(subtitle) : "", cachedHtml].filter(Boolean).join(" · ");
-  return `${tileControls(id, p.name, pinned, index, total)}
+  return `${tileControls(id, p.name, { pinned, total, canPrev, canNext, canRename })}
     <h2 class="name">${brandIcon(p.name)}<span class="acct-mask">${esc(p.name)}</span></h2>
     <div class="sub" title="${esc(localizeServerError(p.note) || subtitle)}"><span class="reading ${kind}">${esc(label)}</span>
       ${subText ? `<span class="${warning ? "warning" : ""}">${subText}</span>` : ""}</div>`;
@@ -244,7 +284,8 @@ export async function changeHiddenTile(action, name) {
     rendered.delete(renderTiles);
     hooks.renderView();
     if (dialog.open && (action === "show_all" || byId("hiddenBtn").hidden)) dialog.close();
-    notify(action === "hide" ? "ui.hidden" : "ui.shown");
+    if (action === "hide") notify("ui.hidden", false, { key: "ui.undo", run: () => changeHiddenTile("show", name) });
+    else notify("ui.shown");
   } catch {
     const error = dialog.open ? byId("hiddenTilesError") : byId("tileError");
     updateText(error, t("tiles.visibilityError"));
@@ -254,7 +295,7 @@ export async function changeHiddenTile(action, name) {
   }
 }
 
-function sortProviders(list) {
+export function sortProviders(list) {
   const pinned = new Set(state.data?.pinnedTiles || []);
   const order = state.data?.tileOrder || [];
   const orderIndex = new Map(order.map((k, i) => [k, i]));
@@ -270,8 +311,17 @@ function sortProviders(list) {
   });
 }
 
-async function saveTileOrderKeys(keys) {
+// Orden completo con las visibles recolocadas: las ocultas y las que no están ahora conservan su sitio.
+export function mergeTileOrder(visible, all, saved = []) {
+  const shown = new Set(visible), queue = [...visible];
+  const base = [...all, ...saved.filter(key => !all.includes(key))];
+  return [...base.map(key => shown.has(key) ? queue.shift() : key), ...queue];
+}
+
+async function saveTileOrderKeys(visible) {
   if (!state.data) return;
+  const before = state.data.tileOrder || [];
+  const keys = mergeTileOrder(visible, sortProviders(state.data.providers || []).map(p => p.key || p.name), before);
   state.data.tileOrder = keys;
   rendered.delete(renderTiles);
   hooks.renderView();
@@ -280,6 +330,12 @@ async function saveTileOrderKeys(keys) {
     if (state.data && Array.isArray(out.tileOrder)) state.data.tileOrder = out.tileOrder;
     notify("tiles.orderSaved");
   } catch {
+    // Sin guardar, la tarjeta vuelve a su sitio (si no ha llegado ya otra lectura con otro orden).
+    if (state.data?.tileOrder === keys) {
+      state.data.tileOrder = before;
+      rendered.delete(renderTiles);
+      hooks.renderView();
+    }
     notify("ui.saveFailed", true);
   }
 }
@@ -302,6 +358,83 @@ async function toggleTilePin(key) {
   }
 }
 
+// Grupo de cada tarjeta visible (fijada y con datos): moverla entre grupos no tendría efecto.
+let tileGroups = new Map();
+const sameGroup = (a, b) => tileGroups.has(a) && tileGroups.get(a) === tileGroups.get(b);
+
+function neighbour(key, step) {
+  const group = [...tileGroups.keys()].filter(other => sameGroup(other, key));
+  return group[group.indexOf(key) + step];
+}
+
+// ---- Cambiar el nombre desde la tarjeta
+let renaming = null;
+
+function renameError(message = "") {
+  updateText(byId("renameError"), message);
+  byId("renameError").hidden = !message;
+}
+
+async function openRename(key, opener) {
+  const tile = state.data?.providers?.find(p => p.key === key);
+  if (!tile) return;
+  const input = byId("renameInput");
+  const session = renaming = { key };
+  renameError();
+  input.value = "";
+  input.placeholder = tile.name;
+  byId("renameReset").disabled = true;
+  showChosDialog(byId("renameDialog"), opener);
+  input.focus();
+  try {
+    const account = (await getAliases()).accounts?.find(item => item.key === key);
+    if (renaming !== session || !account) return;
+    input.placeholder = account.defaultName || tile.name;
+    byId("renameReset").disabled = !account.customName;
+    if (!input.value && account.customName) { input.value = account.customName; input.select(); }
+  } catch {
+    if (renaming === session) renameError(t("prefs.aliasesLoadError"));
+  }
+}
+
+async function submitRename(name) {
+  const session = renaming;
+  if (!session || session.busy) return;
+  if (name.includes("@")) { renameError(t("prefs.aliasesNoEmail")); return; }
+  session.busy = true;
+  renameError();
+  try {
+    await saveAlias(session.key, name);
+    if (renaming === session) byId("renameDialog").close();
+    notify(name ? "tiles.renamed" : "tiles.renameReset");
+    hooks.load(true);
+  } catch (error) {
+    if (renaming === session) renameError(error instanceof TypeError ? t("prefs.aliasesSaveError") : error.message);
+  } finally {
+    session.busy = false;
+  }
+}
+
+async function openTileTerminal(key, button) {
+  const tile = state.data?.providers?.find(p => (p.key || p.name) === key);
+  if (!tile?.open || button.getAttribute("aria-disabled") === "true") return;
+  button.setAttribute("aria-disabled", "true");
+  try {
+    notifyText(await postProfileOperation(tile.open.provider, tile.open.alias, "open"));
+  } catch (error) {
+    notifyText(error instanceof TypeError ? t("connect.opRetry") : error.message, true);
+  } finally {
+    button.removeAttribute("aria-disabled");
+  }
+}
+
+async function retryTile(button) {
+  if (button.getAttribute("aria-disabled") === "true") return;
+  button.setAttribute("aria-disabled", "true");
+  if (await hooks.load(true)) notify("ui.updated");
+  button.removeAttribute("aria-disabled");
+}
+
 export function renderTiles() {
   const data = state.data;
   const all = sortProviders(data.providers || []);
@@ -320,11 +453,17 @@ export function renderTiles() {
   const container = byId("tiles");
   container.hidden = !all.length;
   container.classList.toggle("is-compact", state.tileView === "compact");
-  container.style.setProperty("--columns", count > 6 ? Math.ceil(count / Math.ceil(count / 6)) : Math.max(1, count));
+  // Las tarjetas sin datos van aparte, en una fila más baja: no ocupan lo mismo que las que sí informan.
+  const isIdle = p => p.layout !== "app" && !p.windows?.length;
+  const full = providers.filter(p => !isIdle(p));
+  tileGroups = new Map(providers.map(p => [p.key || p.name, `${pinnedSet.has(p.key || p.name)}:${isIdle(p)}`]));
+  const columns = full.length;
+  container.style.setProperty("--columns", columns > 6 ? Math.ceil(columns / Math.ceil(columns / 6)) : Math.max(1, columns));
   const secondaryMixTarget = isLightTheme() ? "#151824" : "#ffffff";
-  const markup = providers.map((p, index) => {
+  const card = p => {
     const id = p.key || p.name;
-    const ctrl = { pinned: pinnedSet.has(id), index, total: count };
+    const ctrl = { pinned: pinnedSet.has(id), total: count, canRename: Boolean(p.key) && p.layout !== "app",
+      canPrev: Boolean(neighbour(id, -1)), canNext: Boolean(neighbour(id, 1)) };
     if (p.layout === "app") return appTile(p, ctrl);
     const brand = colorOf(p.name);
     const shades = [brand, mix(brand, secondaryMixTarget, isLightTheme() ? .35 : .48), css("--dim")];
@@ -344,24 +483,30 @@ export function renderTiles() {
     const style = `--brand:${brand};--wash:${alpha(brand, windows.length ? .085 : .03)}`;
     if (!windows.length) {
       return `<article class="tile inactive${ctrl.pinned ? " is-pinned" : ""}" draggable="true" data-tile-card="${esc(id)}" style="${style}"><div class="tile-body">${head}
-        <div class="ring">${icon(paused ? "pause" : "info")}<small>${esc(paused ? t("tiles.paused") : t("status.noData"))}</small></div>
-        <div class="err">${esc(localizeServerError(p.error) || t("tiles.noLimits"))}</div></div></article>`;
+        <div class="err">${icon(paused ? "pause" : "info")}<span>${esc(localizeServerError(p.error) || t("tiles.noLimits"))}</span></div>
+        ${tileActions(p)}</div></article>`;
     }
-    const rem = remainingOf(windows[0]);
+    const lead = tightestWindow(windows);
+    const inner = windows.find(w => w !== lead);
+    const rem = remainingOf(lead);
+    const colorFor = w => w === lead ? brand : w === inner ? shades[1] : windows.length > 2 ? shades[2] : brand;
+    const leadName = windows.length > 1 && slotOf(lead) ? slotLabel(lead) : "";
     return `<article class="tile${ctrl.pinned ? " is-pinned" : ""}" draggable="true" data-tile-card="${esc(id)}" style="${style}"><div class="tile-body">${head}
       <div class="ring">
         <svg viewBox="0 0 112 112" aria-hidden="true">
-          ${arc(56, 47, 9, rem, windows[0], brand)}
-          ${windows[1] ? arc(56, 35, 5, remainingOf(windows[1]), windows[1], shades[1]) : ""}
+          ${arc(56, 47, 9, rem, lead, brand)}
+          ${inner ? arc(56, 35, 5, remainingOf(inner), inner, shades[1]) : ""}
         </svg>
         <span class="value${rem === 100 ? " full" : ""}" style="color:${tone(rem) || "inherit"}">${formatQuota(rem)}</span>
-        <small>${esc(t("tiles.left"))}</small>
+        <small${leadName ? ` title="${esc(t("tiles.leadTitle", { window: leadName }))}"` : ""}>${esc(leadName || t("tiles.left"))}${leadName ? `<span class="sr-only"> ${esc(t("tiles.left"))}</span>` : ""}</small>
       </div>
-      <div class="keys">${windows.map((w, i) => keyRow(w, i, shades[i] || brand)).join("")}</div>
-      ${p.offline || p.stale ? "" : forecastLine(windows)}</div></article>`;
-  }).join("") || (all.length ? `<p class="empty">${esc(t("tiles.allHidden"))}</p>` :
+      <div class="keys">${windows.map(w => keyRow(w, w === lead, colorFor(w))).join("")}</div>
+      ${p.offline || p.stale ? tileActions(p) : forecastLine(windows)}</div></article>`;
+  };
+  const idle = providers.filter(isIdle);
+  const markup = (full.map(card).join("") + (idle.length ? `<div class="tiles-idle">${idle.map(card).join("")}</div>` : "")) || (all.length ? `<p class="empty">${esc(t("tiles.allHidden"))}</p>` :
     `<p class="empty">${esc(t("tiles.noneFound"))}</p>`);
-  renderFocusedMarkup(container, markup, "data-hide-tile", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
+  renderFocusedMarkup(container, markup, "data-tile-focus", byId("hiddenBtn").hidden ? byId("addFirst") : byId("hiddenBtn"));
 }
 
 export function updateTileClock() {
@@ -381,17 +526,28 @@ export function initTiles() {
   container.addEventListener("click", e => {
     const hideBtn = e.target.closest("[data-hide-tile]");
     if (hideBtn) { changeHiddenTile("hide", hideBtn.dataset.hideTile); return; }
+    const renameBtn = e.target.closest("[data-rename-tile]");
+    if (renameBtn) { openRename(renameBtn.dataset.renameTile, renameBtn); return; }
+    const terminalBtn = e.target.closest("[data-tile-terminal]");
+    if (terminalBtn) { openTileTerminal(terminalBtn.dataset.tileTerminal, terminalBtn); return; }
+    const retryBtn = e.target.closest("[data-tile-retry]");
+    if (retryBtn) { retryTile(retryBtn); return; }
     const pinBtn = e.target.closest("[data-pin-tile]");
     if (pinBtn) { toggleTilePin(pinBtn.dataset.pinTile); return; }
     const moveBtn = e.target.closest("[data-move-tile]");
     if (moveBtn && !moveBtn.disabled) {
       const key = moveBtn.dataset.tileKey;
-      const cards = [...container.querySelectorAll("[data-tile-card]")].map(el => el.dataset.tileCard);
+      const cards = [...tileGroups.keys()];
       const idx = cards.indexOf(key);
-      const nextIdx = moveBtn.dataset.moveTile === "prev" ? idx - 1 : idx + 1;
-      if (idx >= 0 && nextIdx >= 0 && nextIdx < cards.length) {
+      const nextIdx = cards.indexOf(neighbour(key, moveBtn.dataset.moveTile === "prev" ? -1 : 1));
+      if (idx >= 0 && nextIdx >= 0) {
         [cards[idx], cards[nextIdx]] = [cards[nextIdx], cards[idx]];
         saveTileOrderKeys(cards);
+        // En el extremo su flecha queda desactivada: el foco pasa a la contraria.
+        const [same, other] = moveBtn.dataset.moveTile === "prev" ? ["prev:", "next:"] : ["next:", "prev:"];
+        const find = prefix => [...container.querySelectorAll("[data-tile-focus]")].find(el => el.dataset.tileFocus === prefix + key);
+        const target = [find(same), find(other)].find(el => el && !el.disabled);
+        target?.focus({ preventScroll: true });
       }
     }
   });
@@ -414,7 +570,7 @@ export function initTiles() {
   });
   container.addEventListener("dragover", e => {
     const card = e.target.closest("[data-tile-card]");
-    if (!card || !draggedKey || card.dataset.tileCard === draggedKey) return;
+    if (!card || !draggedKey || card.dataset.tileCard === draggedKey || !sameGroup(card.dataset.tileCard, draggedKey)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     container.querySelectorAll(".is-drop-target").forEach(el => el.classList.remove("is-drop-target"));
@@ -422,10 +578,10 @@ export function initTiles() {
   });
   container.addEventListener("drop", e => {
     const card = e.target.closest("[data-tile-card]");
-    if (!card || !draggedKey || card.dataset.tileCard === draggedKey) return;
+    if (!card || !draggedKey || card.dataset.tileCard === draggedKey || !sameGroup(card.dataset.tileCard, draggedKey)) return;
     e.preventDefault();
     const targetKey = card.dataset.tileCard;
-    const cards = [...container.querySelectorAll("[data-tile-card]")].map(el => el.dataset.tileCard);
+    const cards = [...tileGroups.keys()];
     const from = cards.indexOf(draggedKey);
     const to = cards.indexOf(targetKey);
     if (from >= 0 && to >= 0 && from !== to) {
@@ -452,4 +608,10 @@ export function initTiles() {
     if (btn) changeHiddenTile("show", btn.dataset.showTile);
   });
   byId("showAllTiles").addEventListener("click", () => changeHiddenTile("show_all"));
+  byId("renameForm").addEventListener("submit", event => {
+    event.preventDefault();
+    submitRename(byId("renameInput").value.trim());
+  });
+  byId("renameReset").addEventListener("click", () => submitRename(""));
+  byId("renameDialog").addEventListener("close", () => { renaming = null; });
 }

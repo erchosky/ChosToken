@@ -507,7 +507,7 @@ class Rendimiento(unittest.TestCase):
             self.assertEqual(popen.call_count, 1)
 
         msg = app.start_profile("gemini", "trabajo", mode="discard")
-        self.assertIn("desvinculado", msg)
+        self.assertIn("desvinculada", msg)
         self.assertTrue(incomplete.exists())
         self.assertEqual(app.pending_profiles(), [])
 
@@ -607,7 +607,7 @@ class Rendimiento(unittest.TestCase):
         history = sec.parent / "historial-ficticio.jsonl"
         history.write_bytes(b"registro local")
         msg = app.start_profile("codex", "extra", mode="unlink")
-        self.assertIn("desvinculado", msg)
+        self.assertIn("desvinculada", msg)
         self.assertEqual(history.read_bytes(), b"registro local")
         self.assertTrue(sec.exists())
         self.assertTrue(main_codex.exists())
@@ -615,7 +615,7 @@ class Rendimiento(unittest.TestCase):
         self.assertNotIn("Codex · Extra", app.load_state().get("lastTiles") or {})
         with patch.object(app, "CODEX_DIR", sec.parent):
             self.assertNotIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
-        self.assertIn("vuelto a vincular", app.start_profile("codex", "extra", mode="login"))
+        self.assertIn("vuelta a vincular", app.start_profile("codex", "extra", mode="login"))
         self.assertIn(sec.parent, [p["dir"] for p in app.codex_profiles()])
 
     def test_no_anuncia_desvinculacion_si_no_se_guarda(self):
@@ -1168,7 +1168,7 @@ class Incoherencias(unittest.TestCase):
         server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
         url = f"http://127.0.0.1:{server.server_port}/api/prefs"
         headers = {"X-ChosToken": server.capability, "Content-Type": "application/json"}
 

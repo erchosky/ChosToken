@@ -23,7 +23,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from chostoken import impact, pricing, profile as profile_mod, state, utils
+from chostoken import impact, pricing, profile as profile_mod, profiles_cli, quota as quota_mod, state, utils
 
 # ---------------------------------------------------------------- App de Gemini (macOS)
 #
@@ -245,7 +245,7 @@ def gemini_project(path: str) -> str:
     try:
         file = root / ".project_root"
         is_safe = utils.local_source(file, root=root)
-        return (file.read_text(encoding="utf-8").strip() or root.name) if is_safe else root.name
+        return (file.read_text(encoding="utf-8", errors="replace").strip() or root.name) if is_safe else root.name
     except OSError:
         return root.name
 
@@ -287,7 +287,8 @@ def _gemini_event(message, path, index, events, moment):
         content = " ".join(part["text"] for part in content if isinstance(part, dict) and isinstance(part.get("text"), str))
     if message.get("type") == "user" and utils.prompt_text(content):
         events[("p", uid)] = (epoch, None)
-    for number, call in enumerate(message.get("toolCalls") or ()):
+    calls = message.get("toolCalls")
+    for number, call in enumerate(calls if isinstance(calls, list) else ()):
         if not isinstance(call, dict):
             continue
         name = utils.safe_label(call.get("name")) or "herramienta"
@@ -533,6 +534,8 @@ def google_post(url: str, body: bytes, headers: dict) -> tuple[int, dict]:
             return error.code, as_dict(error.read())
         except (ValueError, OSError):
             return error.code, {}
+        finally:
+            error.close()
     except (urllib.error.URLError, http.client.HTTPException, OSError, ValueError):
         return 0, {}
 
@@ -584,6 +587,10 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
         return []
     tile = {"name": name, "key": state.tile_key("gemini-cli", creds_file.parent), "status": "error", "windows": [],
             "layout": "models"}
+    opener = profiles_cli.tool_to_open("gemini", creds_file.parent.parent if creds_file.parent != utils.GEMINI_DIR
+                                       else utils.GEMINI_DIR)
+    if opener:
+        tile["open"] = opener
     login_hint = "Abre «gemini» en la terminal e inicia sesión con Google"
     try:
         if not utils.local_source(creds_file, root=creds_file.parent):
@@ -594,7 +601,8 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
     if not isinstance(creds, dict):
         return [dict(tile, error=login_hint)]
     token = creds.get("access_token")
-    if not token or (creds.get("expiry_date") or 0) / 1000 < time.time() + 60:
+    expiry = creds.get("expiry_date")
+    if not token or not quota_mod.is_number(expiry) or expiry / 1000 < time.time() + 60:
         # Renovamos solo en memoria: el archivo de Gemini CLI no se toca.
         if cache.get("token") and cache["expires"] > time.time() + 60:
             token = cache["token"]
@@ -629,7 +637,8 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
         project = assist.get("cloudaicompanionProject") if status == 200 else None
         if isinstance(project, dict):
             project = project.get("id") or project.get("projectId")
-        tier = ((assist.get("currentTier") or {}).get("id") or "") if status == 200 else ""
+        current = assist.get("currentTier") if status == 200 else None
+        tier = current.get("id") if isinstance(current, dict) and isinstance(current.get("id"), str) else ""
         if project:
             cache.update(project=project, tier=tier, projectAt=time.monotonic())
     status, quota = google_post("https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota",
@@ -643,15 +652,18 @@ def gemini_cli_limits_uncached(package, creds_file, cache, name) -> list:
         cache.clear()
         return [dict(tile, error=login_hint)]
     no_quota = dict(tile, status="paused", error="Esta cuenta no informa de cuotas de Gemini CLI")
-    if status == 200 and not quota.get("buckets"):
+    # Un cubo con otra forma lanzaba una excepción: la tarjeta desaparecía y la consulta se repetía en cada lectura.
+    raw_buckets = quota.get("buckets")
+    buckets = [b for b in raw_buckets if isinstance(b, dict)] if isinstance(raw_buckets, list) else []
+    if status == 200 and not buckets:
         return [no_quota]  # la sesión es válida: no hay que pedir que vuelva a entrar
     if status != 200:
         return [dict(tile, error="Sin conexión" if not status else f"HTTP {status}")]
     lowest: dict[str, dict] = {}
-    for bucket in quota.get("buckets") or []:
+    for bucket in buckets:
         model = str(bucket.get("modelId") or "").lower()
         fraction = bucket.get("remainingFraction")
-        if not model or isinstance(fraction, bool) or not isinstance(fraction, (int, float)):
+        if not model or not quota_mod.is_number(fraction):
             continue
         kind = "Flash Lite" if "flash-lite" in model else "Flash" if "flash" in model else "Pro" if "pro" in model else None
         if kind and (kind not in lowest or fraction < lowest[kind]["fraction"]):

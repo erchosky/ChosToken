@@ -153,6 +153,11 @@ function syncNotifyControls() {
     resetToggle.checked = Boolean(state.notifyReset);
     resetToggle.disabled = !enabled;
   }
+  const surplusToggle = byId("prefNotifySurplus");
+  if (surplusToggle) {
+    surplusToggle.checked = Boolean(state.notifySurplus);
+    surplusToggle.disabled = !enabled;
+  }
   if (quietToggle) {
     quietToggle.checked = Boolean(state.quietHoursEnabled);
     quietToggle.disabled = !enabled;
@@ -320,7 +325,6 @@ export function applySavedPrefs(saved, { onLanguageChanged } = {}) {
   let redraw = false;
   if (!state.currencyChosen && SUPPORTED_CURRENCIES.includes(saved.currency) && saved.currency !== state.currency) {
     state.currency = saved.currency;
-    markButtons("currency", state.currency);
     redraw = true;
   }
   if (!state.periodChosen && ["7", "30", "90", "all"].includes(saved.period) && saved.period !== String(state.period)) {
@@ -346,10 +350,13 @@ export function applySavedPrefs(saved, { onLanguageChanged } = {}) {
     redraw = true;
   }
   if (typeof saved.notifyEnabled === "boolean") state.notifyEnabled = saved.notifyEnabled;
-  if (typeof saved.notifyLowPercent === "number" && VALID_THRESHOLDS.includes(saved.notifyLowPercent)) {
+  if (typeof saved.notifyLowPercent === "number" && VALID_THRESHOLDS.includes(saved.notifyLowPercent)
+      && saved.notifyLowPercent !== state.notifyLowPercent) {
     state.notifyLowPercent = saved.notifyLowPercent;
+    redraw = true;  // las tarjetas ya pintadas siguen este umbral
   }
   if (typeof saved.notifyReset === "boolean") state.notifyReset = saved.notifyReset;
+  if (typeof saved.notifySurplus === "boolean") state.notifySurplus = saved.notifySurplus;
   if (typeof saved.quietHoursEnabled === "boolean") state.quietHoursEnabled = saved.quietHoursEnabled;
   if (VALID_HOURS.includes(saved.quietHoursStart)) state.quietHoursStart = saved.quietHoursStart;
   if (VALID_HOURS.includes(saved.quietHoursEnd)) state.quietHoursEnd = saved.quietHoursEnd;
@@ -554,8 +561,10 @@ export function initPrefs({ onLanguageChanged } = {}) {
     const url = new URL("/overlay-obs" + uiSearch, location.origin);
     url.searchParams.set("integrado","1");
     url.searchParams.set("lang", getLang());
-    url.searchParams.set("moneda", state.currency);
-    url.searchParams.set("tema", state.theme);
+    // «interfaz» es el tema del configurador; tema y moneda de la fuente solo se proponen la primera vez.
+    url.searchParams.set("interfaz", state.theme);
+    if (!url.searchParams.has("moneda")) url.searchParams.set("moneda", state.currency);
+    if (!url.searchParams.has("tema")) url.searchParams.set("tema", state.theme);
     overlayRotate.disabled = true;
     showOverlayNotice("prefs.overlayLoading");
     overlayFrame.src = url.href; // El frame solicita solo la clave de su selección.
@@ -626,6 +635,11 @@ export function initPrefs({ onLanguageChanged } = {}) {
     savePref("notifyReset", state.notifyReset);
   });
 
+  byId("prefNotifySurplus")?.addEventListener("change", e => {
+    state.notifySurplus = Boolean(e.currentTarget.checked);
+    savePref("notifySurplus", state.notifySurplus);
+  });
+
   byId("prefQuietEnabled")?.addEventListener("change", e => {
     state.quietHoursEnabled = Boolean(e.currentTarget.checked);
     syncNotifyControls();
@@ -649,7 +663,6 @@ export function initPrefs({ onLanguageChanged } = {}) {
     if (!SUPPORTED_CURRENCIES.includes(val)) return;
     state.currencyChosen = true;
     state.currency = val;
-    markButtons("currency", val);
     try { localStorage.setItem("aiusage.currency", val); } catch { /* noop */ }
     savePref("currency", val);
     clearRendered();
@@ -750,7 +763,8 @@ export function initPrefs({ onLanguageChanged } = {}) {
     showDataStatus("");
     try {
       const text = await file.text();
-      const parsed = JSON.parse(text);
+      let parsed;
+      try { parsed = JSON.parse(text); } catch { throw new Error(t("prefs.backupImportError")); }
       if (!await confirmAction("prefs.backupImport", "prefs.backupConfirm")) return;
       const res = await uploadBackup(parsed);
       showDataStatus(t("prefs.backupImported", {
@@ -762,12 +776,14 @@ export function initPrefs({ onLanguageChanged } = {}) {
       Object.assign(state, { currencyChosen: false, periodChosen: false, waterChosen: false,
         themeChosen: false, langChosen: false, pfStoredLocally: false });
       applySavedPrefs(await getPrefs().catch(() => ({})), { onLanguageChanged });
+      // El periodo de Perfil importado también debe quedar guardado: si no, al reabrir volvía el anterior.
+      try { localStorage.setItem("chostoken.perfil", JSON.stringify({ ...state.pfState, range: state.pfCustomRange })); } catch { /* noop */ }
       clearRendered();
       hooks.render();
       hooks.load(true);
       loadAliases();
     } catch (err) {
-      showDataStatus(err?.message || t("prefs.backupImportError"), true);
+      showDataStatus(err instanceof TypeError || !err?.message ? t("prefs.backupImportError") : err.message, true);
     }
   });
 
@@ -777,7 +793,7 @@ export function initPrefs({ onLanguageChanged } = {}) {
     const win = byId("sdWindow")?.value || "short";
     const tools = tool ? [tool] : ["claude", "codex", "antigravity"];
     const metrics = [win];
-    try {
+    const link = (async () => {
       const response = await apiRequest("/api/overlay-obs/link", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -792,10 +808,18 @@ export function initPrefs({ onLanguageChanged } = {}) {
       if (tool) url.searchParams.set("tool", tool);
       url.searchParams.set("window", win);
       url.searchParams.set("key", capability);
-      await navigator.clipboard.writeText(url.href);
+      return url.href;
+    })();
+    try {
+      // Como promesa: Safari solo deja escribir en el portapapeles dentro del propio clic, no tras la respuesta.
+      if (window.ClipboardItem && navigator.clipboard?.write) {
+        await navigator.clipboard.write([new ClipboardItem({
+          "text/plain": link.then(href => new Blob([href], { type: "text/plain" })),
+        })]);
+      } else await navigator.clipboard.writeText(await link);
       notify("prefs.streamdeckCopied");
     } catch {
-      notify("prefs.overlayLinkError", true);
+      notify(await link.then(() => "prefs.copyFailed", () => "prefs.overlayLinkError"), true);
     }
   }
   byId("sdCopyJson")?.addEventListener("click", () => copyStreamDeckUrl("/api/streamdeck/feed"));

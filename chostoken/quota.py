@@ -14,6 +14,7 @@ QUOTA_SAMPLE_SECONDS = 60
 QUOTA_KEEP_SECONDS = 6 * 3600
 QUOTA_DAILY_KEEP_DAYS = 400
 QUOTA_RESETS_MAX = 180
+SURPLUS_MIN_PERCENT = 20
 
 
 def clone_json(value):
@@ -26,13 +27,13 @@ def clone_json(value):
 
 
 def clean_hidden(items) -> set[str]:
-    return {item for item in (items or []) if isinstance(item, str) and item.strip()}
+    return {item for item in (items if isinstance(items, (list, tuple, set)) else ()) if isinstance(item, str) and item.strip()}
 
 
 def clean_key_list(items, limit: int = 64) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
-    for item in (items or ()):
+    for item in (items if isinstance(items, (list, tuple)) else ()):
         if isinstance(item, str):
             clean = item.strip()
             if 0 < len(clean) <= 120 and "@" not in clean and not _has_control_chars(clean) and clean not in seen:
@@ -56,11 +57,33 @@ def detached_tile(name, key):
     return any(name == p or name.startswith(p + " · ") for p in prefixes)
 
 
+def surplus_percent(window: dict, now: float) -> int | None:
+    """% que se va a perder en una ventana larga a punto de reiniciarse, o None si no merece un aviso.
+
+    Solo cuenta en el último séptimo de la ventana (un día en la semanal, tres como mucho en la mensual):
+    en las de 5 h y las diarias siempre sobra algo y avisar cada vez sería ruido."""
+    seconds, used = window.get("windowSeconds"), window.get("usedPercent")
+    if not is_number(seconds) or seconds < 2 * 86400 or not is_number(used):
+        return None
+    reset = utils.parse_time(window.get("resetsAt"))
+    if reset is None or not 0 < reset.timestamp() - now <= min(seconds / 7, 3 * 86400):
+        return None
+    left = max(0.0, min(100.0, 100.0 - used))
+    forecast = window.get("forecast")
+    if isinstance(forecast, dict):
+        if forecast.get("exhaustsAt"):
+            return None  # a este ritmo se agota antes: no sobra nada
+        if is_number(forecast.get("leftAtReset")):
+            left = min(left, float(forecast["leftAtReset"]))
+    return round(left) if left >= SURPLUS_MIN_PERCENT else None
+
+
 def without_forecast(tile: dict) -> dict:
     """Copia para guardar: una previsión antigua no debe reaparecer en una tarjeta sin conexión."""
-    if not any("forecast" in w for w in tile.get("windows") or []):
+    if not any("forecast" in w or "surplusPercent" in w for w in tile.get("windows") or []):
         return tile
-    return dict(tile, windows=[{k: v for k, v in w.items() if k != "forecast"} for w in tile["windows"]])
+    return dict(tile, windows=[{k: v for k, v in w.items() if k not in ("forecast", "surplusPercent")}
+                               for w in tile["windows"]])
 
 
 def stale_tile(entry: dict, note: str | None = None) -> dict:
@@ -94,6 +117,45 @@ def clean_quota_daily(raw) -> dict:
                 clean_days[day] = clean_wins
         if clean_days:
             out[tkey] = clean_days
+    return out
+
+
+def is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def clean_quota_history(raw) -> dict:
+    """Muestras guardadas con su forma esperada: una entrada dañada dejaba sin previsión a todas las cuentas."""
+    out: dict = {}
+    for key, entry in (raw.items() if isinstance(raw, dict) else ()):
+        if not isinstance(key, str) or not isinstance(entry, dict):
+            continue
+        samples = [list(s[:2]) for s in (entry.get("samples") if isinstance(entry.get("samples"), list) else ())
+                   if isinstance(s, list) and len(s) >= 2 and is_number(s[0]) and is_number(s[1])]
+        clean = {"resetsAt": entry.get("resetsAt"), "samples": samples}
+        if is_number(entry.get("peak")):
+            clean["peak"] = float(entry["peak"])
+        if is_number(entry.get("last")):
+            clean["last"] = float(entry["last"])
+        if entry.get("idle") is True:
+            clean["idle"] = True
+        out[key] = clean
+    return out
+
+
+def clean_tiles(raw) -> dict:
+    """Tarjetas recordadas utilizables: {clave: {"tile": {"name", …}, "seenAt"}}, en copia propia."""
+    out: dict = {}
+    for key, entry in (raw.items() if isinstance(raw, dict) else ()):
+        tile = entry.get("tile") if isinstance(entry, dict) else None
+        if not isinstance(key, str) or not isinstance(tile, dict):
+            continue
+        windows = tile.get("windows")
+        clean = clone_json(entry)
+        clean["tile"]["windows"] = [clone_json(w) for w in windows if isinstance(w, dict)] if isinstance(windows, list) else []
+        clean["tile"].setdefault("name", key)
+        clean["seenAt"] = entry["seenAt"] if is_number(entry.get("seenAt")) else 0
+        out[key] = clean
     return out
 
 
@@ -146,7 +208,8 @@ def clean_quota_resets(raw) -> dict:
                 u = round(float(used), 1)
                 clean_items.append({
                     "day": day, "window": win,
-                    "windowSeconds": int(secs) if isinstance(secs, (int, float)) and not isinstance(secs, bool) and secs > 0 else 0,
+                    "windowSeconds": int(secs) if isinstance(secs, (int, float)) and not isinstance(secs, bool)
+                    and math.isfinite(secs) and secs > 0 else 0,
                     "used": u, "wasted": round(max(0.0, 100.0 - u), 1),
                     "hitLimit": bool(item.get("hitLimit") or u >= 99.5),
                 })

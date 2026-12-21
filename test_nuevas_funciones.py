@@ -18,7 +18,7 @@ from chostoken import exports, notifications, obs, pricing, profile, server, sna
 
 def _start_server(case: unittest.TestCase):
     srv = server.LocalHTTPServer(("127.0.0.1", 0), server.Handler)
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
+    thread = threading.Thread(target=srv.serve_forever, kwargs={"poll_interval": .02}, daemon=True)
     thread.start()
     case.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
     return srv

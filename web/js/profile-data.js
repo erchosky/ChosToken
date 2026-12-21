@@ -495,8 +495,10 @@ export function pfWindow(a) {
   let start, end;
   if (a.range.year) { start = a.range.year + "-01-01"; end = a.range.year + "-12-31"; }
   else {
-    end = a.today;
+    // Un periodo propio que acaba antes de hoy termina en su último día; si empieza hace más de un año, entra entero.
+    end = a.range.custom && a.range.end < a.today ? a.range.end : a.today;
     start = pfShift(end, -364);
+    if (a.range.custom && a.range.start < start) start = a.range.start;
     if (a.range.all && a.range.start < start) start = a.range.start;
   }
   const offset = weekStartsSunday() ? pfDate(start).getDay() : (pfDate(start).getDay() + 6) % 7;

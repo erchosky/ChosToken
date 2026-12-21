@@ -282,7 +282,7 @@ export function pfClockSvg(a, size = 260) {
     const a0 = h * 15 + 1.2, a1 = (h + 1) * 15 - 1.2;
     const [x0, y0] = pt(inner, a0), [x1, y1] = pt(r, a0), [x2, y2] = pt(r, a1), [x3, y3] = pt(inner, a1);
     const fill = h === a.peak ? a.color : alpha(a.color, val ? .25 + .5 * val / max : .08);
-    const title = t("pf.clockWedgeTitle", { h, hNext: h + 1, tokens: compact(val), msgs: integerFormat.format(a.hours[h]) });
+    const title = t("pf.clockWedgeTitle", { h: formatHourLabel(h), hNext: formatHourLabel(h + 1), tokens: compact(val), msgs: integerFormat.format(a.hours[h]) });
     return `<path d="M${x0},${y0}L${x1},${y1}A${r},${r} 0 0 1 ${x2},${y2}L${x3},${y3}A${inner},${inner} 0 0 0 ${x0},${y0}Z" fill="${fill}">
       <title>${esc(title)}</title></path>`;
   }).join("");
@@ -294,6 +294,6 @@ export function pfClockSvg(a, size = 260) {
   }).join("");
   const center = a.peak === null ? ""
     : `<text x="${c}" y="${c - 2}" text-anchor="middle" class="pf-clock-big">${esc(formatHourLabel(a.peak))}</text><text x="${c}" y="${c + 16}" text-anchor="middle">${esc(t("pf.clockPeak"))}</text>`;
-  const aria = a.peak === null ? t("pf.clockSvgAria") : t("pf.clockSvgAriaPeak", { peak: a.peak });
+  const aria = a.peak === null ? t("pf.clockSvgAria") : t("pf.clockSvgAriaPeak", { peak: formatHourLabel(a.peak) });
   return `<svg viewBox="-18 -18 ${size + 36} ${size + 36}" width="${size + 36}" height="${size + 36}" role="img" aria-label="${esc(aria)}">${ring}${wedges}${labels}${center}</svg>`;
 }

@@ -24,7 +24,7 @@ def _start_server(testcase: unittest.TestCase):
     server = app.LocalHTTPServer(("127.0.0.1", 0), app.Handler)
     testcase.addCleanup(server.server_close)
     testcase.addCleanup(server.shutdown)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .02}, daemon=True).start()
     return server
 
 

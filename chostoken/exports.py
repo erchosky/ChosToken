@@ -15,6 +15,12 @@ from chostoken import obs, pricing, profile as profile_mod, state, utils
 # La foto (hasta 400 KiB, ~550 KiB en base64) más 400 días de picos y 180 cierres por cuenta pasaban de 1 MiB
 # con varias cuentas: la copia exportada no se podía volver a importar. Sigue siendo una petición local.
 BACKUP_BODY_MAX = 4 * 1024 * 1024
+
+
+class BackupError(ValueError):
+    """Copia rechazada con un motivo que se puede enseñar en el panel."""
+
+
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CSV_DANGEROUS_START = ("=", "+", "-", "@", "\t", "\r")
 
@@ -42,7 +48,7 @@ def csv_bytes(headers: list[str], rows: list[list]) -> bytes:
     lines = [",".join(_csv_cell(h) for h in headers)]
     for row in rows:
         lines.append(",".join(_csv_cell(v) for v in row))
-    return ("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-8")
+    return ("\ufeff" + "\r\n".join(lines) + "\r\n").encode("utf-8", "replace")
 
 
 def _valid_date(value: str | None) -> str | None:
@@ -245,7 +251,7 @@ def export_data(
         if kind in ("models", "all"):
             payload["models"] = _model_rows(data, d_from, d_to, rate)
         safe_payload = utils.private_copy(payload)
-        body = json.dumps(safe_payload, ensure_ascii=False, indent=2).encode("utf-8")
+        body = json.dumps(safe_payload, ensure_ascii=False, indent=2).encode("utf-8", "replace")
         return body, "application/json; charset=utf-8", f"chostoken-{kind}-{stamp}.json"
 
     if kind == "all":
@@ -300,9 +306,9 @@ def export_backup() -> dict:
 def import_backup(payload: dict) -> dict:
     """Valida e importa una copia de seguridad generada por ChosToken."""
     if not isinstance(payload, dict) or payload.get("format") != "chostoken-backup" or payload.get("version") != 1:
-        raise ValueError("El archivo no es una copia de seguridad válida de ChosToken.")
+        raise BackupError("El archivo no es una copia de seguridad válida de ChosToken.")
     if "@" in json.dumps(payload, separators=(",", ":")):
-        raise ValueError("Por privacidad, la copia de seguridad no puede contener correos ni el símbolo @.")
+        raise BackupError("Por privacidad, la copia de seguridad no puede contener correos ni el símbolo @.")
 
     imported = {"prefs": 0, "aliases": 0, "profile": False, "quotaDays": 0}
     # El perfil se valida antes de tocar el estado: una copia rechazada (400) no puede dejar
@@ -375,7 +381,11 @@ def import_backup(payload: dict) -> dict:
                 transforms["quotaResets"] = _merge_resets
                 invalidate_resets = True
         if updates or transforms:
-            state.update_state_many(updates, transforms)
+            # Los picos y cierres de los últimos minutos aún están solo en memoria: se guardan antes de unir la
+            # copia, porque después se descarta la caché y se perdían.
+            state.flush_quota(force=True)
+            if not state.update_state_many(updates, transforms):
+                raise OSError("Sin acceso al estado")  # antes se anunciaba como importada sin haber guardado nada
         if invalidate_daily or invalidate_resets:
             state.invalidate_quota_cache(daily=invalidate_daily, resets=invalidate_resets)
 
@@ -401,7 +411,8 @@ _SD_NAMES = {
 }
 
 
-def streamdeck_payload(view: dict, scope, tool: str | None = None, window: str = "short") -> dict:
+def streamdeck_payload(view: dict, scope, tool: str | None = None, window: str = "short",
+                       now: dt.datetime | None = None) -> dict:
     """Proyección ultracompacta para una tecla de Stream Deck usando el mismo token de solo lectura."""
     filtered = obs.filter_scope(view, scope)
     tools_map = filtered.get("tools") or {}
@@ -412,6 +423,8 @@ def streamdeck_payload(view: dict, scope, tool: str | None = None, window: str =
     chosen_rem = None
     chosen_win = win_key
     chosen_status = filtered.get("status") or "unavailable"
+    now = now or dt.datetime.now(dt.timezone.utc)
+    expired = False
 
     candidates = [tool] if (tool in tools_map) else list(tools_map.keys())
     for svc in candidates:
@@ -421,6 +434,11 @@ def streamdeck_payload(view: dict, scope, tool: str | None = None, window: str =
         q = row.get(win_key) or row.get("short") or row.get("weekly")
         used_win = win_key if row.get(win_key) else ("short" if row.get("short") else "weekly")
         rem = (q or {}).get("remaining")
+        # Pasada la hora de reinicio, el porcentaje guardado ya no vale (la fecha está en la vista sin filtrar).
+        resets = utils.parse_time((((view.get("tools") or {}).get(svc) or {}).get(used_win) or {}).get("resetsAt"))
+        if resets is not None and resets <= now:
+            expired = True
+            continue
         if isinstance(rem, (int, float)) and math.isfinite(rem):
             if chosen_rem is None or rem < chosen_rem:
                 chosen_rem = round(float(rem), 1)
@@ -433,6 +451,8 @@ def streamdeck_payload(view: dict, scope, tool: str | None = None, window: str =
         accent = _SD_COLORS.get(tool or "all", "#969db4")
         label = _SD_NAMES.get(tool or "", "ChosToken")
         pct_text = "—"
+        if expired and chosen_status == "ok":
+            chosen_status = "stale"
     else:
         pct_int = int(round(chosen_rem))
         pct_text = "<1%" if 0 < chosen_rem < 1 else f"{pct_int}%"
@@ -505,6 +525,12 @@ def _linux_autostart_path() -> Path:
     return base / "autostart" / "chostoken.desktop"
 
 
+def _desktop_quote(value) -> str:
+    """Argumento de Exec= según la norma de los .desktop: una carpeta con «%», «$» o comillas lo dejaba roto."""
+    text = re.sub(r'(["`$\\])', r"\\\1", str(value))
+    return '"' + text.replace("\\", "\\\\").replace("%", "%%") + '"'
+
+
 def get_autostart() -> dict:
     """Devuelve si el inicio automático está activo en este sistema."""
     if utils.SYSTEM == "Darwin":
@@ -556,7 +582,8 @@ def set_autostart(enabled: bool) -> dict:
         return {"supported": True, "enabled": True, "native": False}
     if utils.SYSTEM == "Windows":
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
+        # CreateKeyEx abre la clave o la crea: en una cuenta sin «Run» no se podía activar.
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", 0, winreg.KEY_SET_VALUE) as key:
             if not enabled:
                 try:
                     winreg.DeleteValue(key, "ChosToken")
@@ -581,7 +608,7 @@ def set_autostart(enabled: bool) -> dict:
             "[Desktop Entry]\n"
             "Type=Application\n"
             "Name=ChosToken\n"
-            f'Exec="{sys.executable}" "{utils.HERE / "ai_usage.py"}" --no-open\n'
+            f'Exec={_desktop_quote(sys.executable)} {_desktop_quote(utils.HERE / "ai_usage.py")} --no-open\n'
             "X-GNOME-Autostart-enabled=true\n"
         )
         utils.atomic_write(desktop, lambda f: f.write(entry.encode("utf-8")))

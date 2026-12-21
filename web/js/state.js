@@ -2,6 +2,7 @@ import { esc, icon } from "./presentation.js";
 export { esc, icon, paths, duration } from "./presentation.js";
 // Estado compartido, utilidades de DOM, iconos SVG, colores del tema y formateadores.
 import {
+  STRINGS,
   t,
   getLang,
   getLocale,
@@ -38,6 +39,7 @@ let savedWater = "total";
 let savedTheme = "system";
 let savedTileView = "detailed";
 let savedPf = { services: [], off: [], period: "365", mode: "daily", mix: "all" };
+let savedPfRange = null;
 let pfStoredLocally = false;
 
 try {
@@ -54,6 +56,11 @@ try {
     if (Array.isArray(pf.services)) savedPf.services = pf.services.filter(x => typeof x === "string");
     if (Array.isArray(pf.off)) savedPf.off = pf.off.filter(x => typeof x === "string");
     if (typeof pf.period === "string") savedPf.period = pf.period;
+    const isDay = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+    if (pf.period === "custom") {
+      if (isDay(pf.range?.from) && isDay(pf.range?.to)) savedPfRange = { from: pf.range.from, to: pf.range.to };
+      else savedPf.period = "365";  // sin fechas guardadas el selector decía «Personalizado» y contaba 12 meses
+    }
     if (["daily", "weekly", "cumulative"].includes(pf.mode)) savedPf.mode = pf.mode;
     if (["all", "nocache"].includes(pf.mix)) savedPf.mix = pf.mix;
   }
@@ -77,6 +84,7 @@ export const state = {
   notifyEnabled: true,
   notifyLowPercent: 20,
   notifyReset: true,
+  notifySurplus: true,
   quietHoursEnabled: false,
   quietHoursStart: "23:00",
   quietHoursEnd: "08:00",
@@ -88,16 +96,18 @@ export const state = {
   tileView: savedTileView,
   barDisplay: "min",
   shareMode: false,
+  mini: false,
   projectTool: "",
   projectPeriod: "30",
   projectShowAll: false,
   chart: null,
   selectedDay: null,
   pfState: savedPf,
-  pfCustomRange: null,
+  pfCustomRange: savedPfRange,
   pfCompareMonths: null,
   pfStoredLocally,
   pfInfo: { name: "", handle: "", avatar: null, plans: {} },
+  pfInfoLoaded: false,
   pfLast: null,
   pfMemo: { key: null, value: null },
   pfModelSort: { field: "tokens", ascending: false },
@@ -110,7 +120,6 @@ export const hooks = {
   render: () => {},
   renderView: () => {},
   load: async () => false,
-  showPendingUpdate: () => {},
 };
 
 // Memorización de vistas pintadas.
@@ -273,10 +282,11 @@ export function alpha(hex, a) {
 // Formateadores numéricos, monetarios, fechas y huella ambiental.
 export function compact(v) {
   // Prefijos decimales para que los ejes sigan siendo legibles con historiales grandes.
-  if (v >= 1e15) return decimalFormat.format(v / 1e15) + " P";
-  if (v >= 1e12) return decimalFormat.format(v / 1e12) + " T";
-  if (v >= 1e9) return decimalFormat.format(v / 1e9) + " G";
-  const [scale, unit] = v >= 1e6 ? [1e6, " M"] : v >= 1e3 ? [1e3, " k"] : [1, ""];
+  // El umbral cuenta con el redondeo a un decimal: 999.960 es «1 M», no «1.000 k».
+  if (v >= 0.99995e15) return decimalFormat.format(v / 1e15) + " P";
+  if (v >= 0.99995e12) return decimalFormat.format(v / 1e12) + " T";
+  if (v >= 0.99995e9) return decimalFormat.format(v / 1e9) + " G";
+  const [scale, unit] = v >= 0.99995e6 ? [1e6, " M"] : v >= 1e3 ? [1e3, " k"] : [1, ""];
   return (scale === 1 ? integerFormat : decimalFormat).format(v / scale) + unit;
 }
 
@@ -409,7 +419,7 @@ const SERVER_ERRORS = {
   "Demasiadas consultas, reintento en breve": () => t("srvErr.tooMany"),
   "Inicia sesión en Claude Code": () => t("srvErr.claudeLogin"),
   "Sesión caducada: abre Claude Code": () => t("srvErr.claudeExpired"),
-  "Sesión caducada. Abre Claude Code con este perfil.": () => t("srvErr.claudeExpiredProfile"),
+  "Sesión caducada. Abre Claude Code con esta cuenta.": () => t("srvErr.claudeExpiredProfile"),
   "Tu cuenta no permite consultar límites": () => t("srvErr.claudeNotAllowed"),
   "Respuesta inesperada": () => t("srvErr.unexpected"),
   "Sin conexión": () => t("srvErr.offline"),
@@ -425,6 +435,22 @@ const SERVER_ERRORS = {
   "Inicia sesión en Antigravity CLI": () => t("srvErr.agyLogin"),
   "Esta cuenta no informa de cuotas de Gemini en Antigravity": () => t("srvErr.agyNoQuota"),
 };
+// Respuestas de las operaciones del panel (perfiles, copia de seguridad, actualizaciones).
+const SERVER_MESSAGES = [
+  "srvMsg.claudeMissing", "srvMsg.codexMissing", "srvMsg.geminiMissing", "srvMsg.profileNotSaved", "srvMsg.profileAlreadyUnlinked", "srvMsg.profileNotFound",
+  "srvMsg.profileHasSession", "srvMsg.profileUnlinked", "srvMsg.profileRelinked", "srvMsg.profileNoTerminal", "srvMsg.profileNoSession", "srvMsg.profileExists",
+  "srvMsg.profileOpened", "srvMsg.toolOpened", "srvMsg.profileRetrying", "srvMsg.profileFinish", "srvMsg.terminalFailed", "srvMsg.stateFailed", "srvMsg.exportNotReady", "srvMsg.backupInvalid",
+  "srvMsg.backupEmail", "srvMsg.noRelease", "srvMsg.githubLimited", "srvMsg.githubFailed", "srvMsg.downloadFailed", "srvMsg.downloadHash",
+];
+
+// Mensaje del motor en el idioma del panel; en inglés, uno sin traducir deja paso al texto genérico.
+export function engineMessage(message, fallbackKey) {
+  if (!message) return t(fallbackKey);
+  if (getLang() === "es") return String(message);
+  const id = SERVER_MESSAGES.find(key => STRINGS.es[key] === String(message));
+  return t(id || fallbackKey);
+}
+
 // Avisos de lectura (dataWarnings): el motor los manda en español; se traducen por texto exacto.
 const SERVER_WARNINGS = {
   "Lectura incompleta. Se conservan los datos disponibles.": "warn.partial",

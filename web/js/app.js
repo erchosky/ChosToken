@@ -1,7 +1,7 @@
 // Punto de entrada del panel modular de ChosToken.
 import { notify } from "./feedback.js";
 import { t, applyI18n, formatTime, formatDateTime, getLang } from "./i18n.js";
-import { localCapability, apiRequest, getPrefs, savePref, pingKeepAlive } from "./api.js";
+import { localCapability, apiRequest, getPrefs, pingKeepAlive } from "./api.js";
 import {
   state,
   hooks,
@@ -30,10 +30,12 @@ import {
   initCharts,
 } from "./charts.js";
 import { renderProjects, initProjects } from "./projects.js";
+import { renderAlerts, initAlerts } from "./alerts.js";
+import { renderMini, renderMiniStatus, setMiniView, initMini } from "./mini.js";
 import { renderAccounts, renderAntigravity, openProfile, profilePreview, initAccounts } from "./accounts.js";
 
 import { applySavedPrefs, initPrefs } from "./prefs.js";
-import { renderUpdate, showPendingUpdate, scheduleUpdateCheck, clearUpdateCheckTimer, initUpdater } from "./updater.js";
+import { renderUpdate, scheduleUpdateCheck, clearUpdateCheckTimer, initUpdater } from "./updater.js";
 
 // ---- Integración de ventana nativa macOS (semáforos embebidos en el encabezado)
 const pageParams = new URLSearchParams(location.search);
@@ -111,8 +113,8 @@ function ensureProfile() {
     if (!profileUi) {
       ui.initProfile({ onExport: exporter.pfExport, onCopy: exporter.pfCopy });
       profileUi = ui;
-      void ui.pfLoadInfo();
     }
+    if (!state.pfInfoLoaded) void ui.pfLoadInfo();
     if (!state.data.profile) {
       const res = await apiRequest("/api/usage-profile", { cache: "no-store", signal: job.signal });
       if (job.signal.aborted) return;
@@ -151,6 +153,11 @@ function ensureProfile() {
 function renderView() {
   const data = state.data;
   if (!data || !state.panelActive || document.hidden) return;
+  if (state.mini) {
+    changed(renderMini, stableKey("providers", data.providers), data.hiddenTiles, data.tileOrder, data.pinnedTiles,
+      state.notifyLowPercent, getLang(), Math.floor(state.now / 30000));
+    return;
+  }
   const { cost, impact, providers, spend, streak, projects, claudeAccounts, codexAccounts, antigravity } = data;
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
@@ -214,6 +221,7 @@ function render() {
   byId("geminiAppHelp").hidden = data.platform !== "Darwin";
   renderPrices(data.cost || {});
   changed(renderDataWarnings, data.dataWarnings, getLang());
+  changed(renderAlerts, stableKey("alertHistory", data.alertHistory), getLang(), state.timeFormat, state.dateFormat, state.notifyEnabled);
   renderView();
   const time = new Date(data.refreshedAt);
   const stamp = byId("stamp");
@@ -280,6 +288,7 @@ function refreshState(statusKind, errorKey = "") {
     failed: "status.failed",
   }[statusKind] || "status.noData";
   updateText(byId("stampLabel"), t(labelKey));
+  renderMiniStatus(t(errorKey || labelKey), statusKind === "failed" || statusKind === "old");
   if (errorKey) updateText(error, t(errorKey));
   byId("errorBox").hidden = error.hidden = !errorKey;
   byId("retry").hidden = errorKey === "common.sessionExpired" || errorKey === "common.openFromApp";
@@ -395,7 +404,6 @@ function navigate(moveFocus = false) {
 hooks.render = render;
 hooks.renderView = renderView;
 hooks.load = load;
-hooks.showPendingUpdate = showPendingUpdate;
 hooks.rescheduleTimers = rescheduleTimers;
 
 function onLanguageChanged() {
@@ -411,6 +419,8 @@ initCharts();
 initProjects();
 initAccounts();
 initUpdater();
+initAlerts();
+initMini();
 initPrefs({ onLanguageChanged });
 
 // ---- Eventos globales de cabecera y diálogos
@@ -457,7 +467,7 @@ document.addEventListener("keydown", event => {
   } else if ((mac ? metaKey : ctrlKey) && !altKey && !shiftKey && key === "," && localCapability) {
     event.preventDefault();
     byId("prefsOpen").click();
-  } else if (plain && key === "/" && state.data) {
+  } else if (!altKey && !ctrlKey && !metaKey && key === "/" && state.data) {  // en teclados españoles es Mayús+7
     event.preventDefault();
     const search = () => { byId("query").focus(); byId("query").select(); };
     if (state.view === "proyectos") search();
@@ -477,16 +487,6 @@ if (shareBtn) {
   });
 }
 
-document.querySelectorAll("[data-currency]").forEach(b => b.addEventListener("click", () => {
-  state.currencyChosen = true;
-  state.currency = b.dataset.currency;
-  savePref("currency", state.currency);
-  try { localStorage.setItem("aiusage.currency", state.currency); } catch { /* Preferencia solo para esta ventana. */ }
-  markButtons("currency", state.currency);
-  const prefCur = byId("prefCurrency");
-  if (prefCur) prefCur.value = state.currency;
-  render();
-}));
 document.querySelectorAll("[data-dialog]").forEach(b => b.addEventListener("click", () => {
   if (b.dataset.dialog === "connect") openProfile(undefined, "", b);
   else showChosDialog(byId(b.dataset.dialog), b);
@@ -514,7 +514,6 @@ document.querySelectorAll("dialog:not(#confirmation)").forEach(d => {
     const fallback = (viewFallback?.isConnected && !viewFallback.closest("[hidden]") ? viewFallback : null)
       || document.querySelector("nav a[aria-current=page]") || byId("prefsOpen");
     (target || fallback)?.focus({ preventScroll: true });
-    showPendingUpdate();
   });
 });
 
@@ -557,6 +556,8 @@ if (window.chosTokenVentana === true && window.chrome?.webview &&
 // ---- Ciclo de vida y visibilidad del panel (llamado por los lanzadores de macOS y Windows)
 let pollTimer = null;
 let clockTimer = null;
+let keepTimer = null;
+const KEEP_ALIVE_MS = 60000;
 
 function effectivePollMs() {
   if (state.refreshInterval === "manual") return 0;
@@ -568,14 +569,20 @@ function rescheduleTimers() {
   document.documentElement.classList.toggle("battery-saver", Boolean(state.batterySaver));
   clearInterval(pollTimer);
   clearInterval(clockTimer);
-  pollTimer = clockTimer = null;
+  clearInterval(keepTimer);
+  pollTimer = clockTimer = keepTimer = null;
   if (!localCapability || !state.panelActive) return;
   const pollMs = effectivePollMs();
+  // El motor se apaga a los 3 minutos sin consultas: con 5 minutos o «manual» se cerraba con la ventana abierta.
+  if ((!pollMs || pollMs > KEEP_ALIVE_MS) && !document.documentElement.classList.contains("embed")) {
+    keepTimer = setInterval(() => pingKeepAlive(), KEEP_ALIVE_MS);
+  }
   if (pollMs > 0) pollTimer = setInterval(() => load(false), pollMs);
   const clockMs = state.batterySaver ? 60000 : 30000;
   clockTimer = setInterval(() => {
     state.now = Date.now();
-    if (state.data && state.view === "resumen") updateTileClock();
+    if (state.mini) renderView();
+    else if (state.data && state.view === "resumen") updateTileClock();
   }, clockMs);
 }
 
@@ -586,6 +593,7 @@ function setPanelOpen(open) {
   state.panelActive = active;
   clearInterval(pollTimer);
   clearInterval(clockTimer);
+  clearInterval(keepTimer);
   clearUpdateCheckTimer();
   if (!localCapability) return;
   if (!active) {
@@ -602,7 +610,6 @@ function setPanelOpen(open) {
   state.now = Date.now();
   render();
   load(false);
-  showPendingUpdate();
   scheduleUpdateCheck();
   rescheduleTimers();
 }
@@ -611,13 +618,13 @@ window.setPanelOpen = setPanelOpen;
 document.addEventListener("visibilitychange", () => setPanelOpen(state.panelOpen));
 
 // ---- Arranque inicial
+if (pageParams.has("rapida")) setMiniView(true);
 navigate();
-markButtons("currency", state.currency);
 markButtons("water", state.waterScope);
 
 if (!localCapability) {
   byId("loading").hidden = true;
-  byId("currency").hidden = byId("refresh").hidden = true;
+  byId("refresh").hidden = byId("alertsOpen").hidden = true;
   const prefsOpen = byId("prefsOpen");
   if (prefsOpen) prefsOpen.hidden = true;
   refreshState("failed", "common.openFromApp");
