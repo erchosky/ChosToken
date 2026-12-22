@@ -218,7 +218,7 @@ globalThis.matchMedia = () => ({ matches: false, addEventListener() {} }); globa
 globalThis.history = { replaceState() {} }; globalThis.getComputedStyle = () => ({ getPropertyValue: () => "" });
 """
         script = prelude + f"const base = {json.dumps((ROOT / 'web/js').as_uri())};\n" + body
-        run = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=30)
+        run = subprocess.run(["node", "--input-type=module", "-e", script], capture_output=True, text=True, timeout=30, encoding="utf-8")
         self.assertEqual(run.returncode, 0, run.stderr[-1500:])
         return json.loads(run.stdout)
 

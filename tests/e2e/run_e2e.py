@@ -473,8 +473,8 @@ def _verify_responsive_dashboard(page) -> None:
                     assert page.is_visible("#projectTable")
                     assert page.input_value("#query") == ""
                     assert page.input_value("#projectTool") == ""
-                    page.click('[data-projperiod="30"]')
                     assert page.evaluate("document.activeElement.id === 'query'")
+                    page.click('[data-projperiod="30"]')
     finally:
         page.set_viewport_size(original)
     page.click('nav a[href="#resumen"]')
