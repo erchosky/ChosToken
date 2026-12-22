@@ -511,6 +511,7 @@ def _verify_desktop_feedback(context, base, token) -> None:
         page.route("**/api/prefs", lambda r: r.fulfill(status=503, body="{}"))
         page.click('[data-pref-theme="system"]')
         page.wait_for_selector("#prefsDialog .action-notice.failed")
+        page.click('[data-jump="streaming"]')
         page.click("#prefOverlayOpen")
         page.click("#prefsOverlayRotate")
         page.wait_for_selector("#confirmation")

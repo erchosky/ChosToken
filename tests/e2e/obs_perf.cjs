@@ -89,6 +89,7 @@ async function runCase(browser, mode, n, check) {
         await p.locator("#content:not([hidden])").waitFor();
         if(mode==="preview-cerrada") {
           await p.locator("#prefsOpen").click();
+          await p.locator('[data-jump="streaming"]').click();
           await p.locator("#prefOverlayOpen").click();
           await p.frameLocator("#prefsOverlayFrame").locator(".overlay-card").first().waitFor();
           await p.locator("#prefsOverlayBack").click();
