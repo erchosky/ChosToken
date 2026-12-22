@@ -12,17 +12,25 @@ I built ChosToken because I use Codex, Claude, and Gemini for my projects and ke
 
 **Quota and usage overview**
 
-![ChosToken overview showing account quotas and the usage chart](assets/screenshots/resumen.webp)
+![ChosToken overview with quotas, the monthly usage chart and today's activity](assets/screenshots/resumen.webp)
+
+**Projects**
+
+![Projects sorted by tokens with their API value and accounts](assets/screenshots/proyectos.webp)
+
+**Accounts**
+
+![Account cards with quota, usage and models](assets/screenshots/cuentas.webp)
 
 **My profile and usage by model**
 
-![My profile showing tokens by model and the estimated environmental footprint](assets/screenshots/consumo.webp)
+![My profile showing tokens, cache and API value by model](assets/screenshots/consumo.webp)
 
 **Preferences**
 
-![ChosToken preferences for theme, language, quota alerts, and account names](assets/screenshots/preferencias.webp)
+![ChosToken preferences for theme, language, currency, and formats](assets/screenshots/preferencias.webp)
 
-*Captured on my Mac with sample data.*
+*Version 1.7 with sample data.*
 
 <details>
 <summary>See an exported profile card</summary>

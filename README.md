@@ -4,25 +4,41 @@
 
 **Toda la caña que les das a tus IA, en un solo panel.**
 
+![Resumen de ChosToken con las cuotas, el consumo del mes y la actividad de hoy](assets/screenshots/resumen.webp)
+
+| Estado | Dónde funciona | Hecho con |
+| --- | --- | --- |
+| 👌🏼 Hecho y funcionando | macOS 12 o posterior y Windows 10 y 11 | Python, JavaScript, Swift y C# |
+
 Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mirando cada herramienta por separado para ver cuánto me quedaba. Ahora abro el panel y veo de un vistazo qué cuota me queda, cuándo se reinicia y en qué proyectos se me han ido más tokens. También puedo ver cuánto habría costado ese uso si lo hubiera pagado a precio de API.
 
 [**Descargar ChosToken para Mac y Windows**](../../releases/latest)
 
-## Así se ve ahora
+[Así se ve](#así-se-ve) · [Qué puedes hacer](#qué-puedes-hacer) · [Herramientas compatibles](#herramientas-compatibles) · [Descarga e instalación](#descarga-e-instalación) · [Añadir otra cuenta](#cómo-añado-otra-cuenta) · [Tus datos](#dónde-se-guardan-mis-datos)
 
-**Resumen de cuotas y consumo**
+## Así se ve
 
-![Resumen de ChosToken con las cuotas por cuenta y el gráfico de consumo](assets/screenshots/resumen.webp)
+**Proyectos**
+
+![Proyectos ordenados por tokens con su valor de API y las cuentas usadas](assets/screenshots/proyectos.webp)
+
+**Cuentas**
+
+![Tarjetas de cada cuenta con cuota, uso y modelos](assets/screenshots/cuentas.webp)
 
 **Mi perfil y consumo por modelo**
 
-![Vista de modelos de Mi perfil con el desglose de tokens y la huella estimada](assets/screenshots/consumo.webp)
+![Vista de modelos de Mi perfil con tokens, caché y valor de API](assets/screenshots/consumo.webp)
 
 **Preferencias**
 
-![Preferencias de ChosToken con el tema, el idioma, los avisos y los nombres de cuentas](assets/screenshots/preferencias.webp)
+![Preferencias de ChosToken con el tema, el idioma, la moneda y los formatos](assets/screenshots/preferencias.webp)
 
-*Capturas hechas en mi Mac con datos de ejemplo.*
+**Tema claro**
+
+![El resumen de ChosToken en el tema claro](assets/screenshots/resumen-claro.webp)
+
+*Capturas de la versión 1.7 con datos de ejemplo.*
 
 <details>
 <summary>Ver una tarjeta de perfil exportada</summary>
@@ -31,7 +47,7 @@ Hice ChosToken porque uso Codex, Claude y Gemini para mis proyectos y acababa mi
 
 </details>
 
-## Qué puedes ver y hacer
+## Qué puedes hacer
 
 - **Resumen.** Mira el porcentaje que te queda y cuándo se reinicia cada ventana. Con suficientes lecturas, el panel te da una idea de cuándo se agotará la cuota o cuánto te quedará al reinicio, y te avisa si vas a perder cuota. Puedes renombrar las tarjetas y ocultar las que no quieras ver.
 - **Consumo y proyectos.** Revisa los tokens de 7, 30 o 90 días o de todo el historial y pulsa un día para ver sus proyectos, modelos y sesiones. En **Proyectos** puedes buscar y ordenar tus carpetas por tokens o valor de API en el periodo que elijas.

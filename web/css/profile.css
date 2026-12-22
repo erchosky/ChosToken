@@ -242,7 +242,7 @@
 .pf-highlight small { color: var(--faint); }
 .pf-diversity { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-3) var(--sp-7); margin: var(--sp-6) 0 var(--sp-2); font-size: var(--fs-base); color: var(--dim); }
 .pf-diversity b { color: var(--text); }
-.pf-badge { display: inline-block; margin-left: var(--sp-3); padding: 1px var(--sp-4); border-radius: var(--radius-full); background: var(--pf-badge-bg); color: var(--codex); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
+.pf-badge { display: inline-block; margin-left: var(--sp-3); padding: 1px var(--sp-4); border-radius: var(--radius-full); background: var(--pf-badge-bg); color: var(--pf-badge-ink); font-size: var(--fs-xs); font-weight: var(--fw-semibold); }
 #pfEdit label { display: grid; gap: var(--sp-3); margin-top: var(--sp-6); color: var(--dim); font-size: var(--fs-base); }
 #pfEdit input { min-width: 0; width: 100%; height: 40px; }
 #pfToast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 5; background: var(--toast-bg); color: var(--toast-fg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--sp-6) var(--sp-7); box-shadow: var(--tooltip-shadow); font-size: var(--fs-base); }
