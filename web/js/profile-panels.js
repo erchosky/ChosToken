@@ -1,5 +1,5 @@
 // Renderizado de cabecera, filtros, resumen, pestañas de consumo, actividad, proyectos y modelos de Mi perfil.
-import { t, getLocale, integerFormat, decimalFormat } from "./i18n.js";
+import { t, getLocale, localDate, integerFormat, decimalFormat } from "./i18n.js";
 import {
   state,
   byId,
@@ -48,7 +48,7 @@ import {
   pfWater,
 } from "./profile-data.js";
 import { pfFunLine, pfHourLine } from "./profile-fun.js";
-import { pfHideTip, pfClockSvg } from "./profile-plot.js";
+import { pfHideTip, pfClockSvg, pfWeekHtml } from "./profile-plot.js";
 
 export function renderProfileLevels() {
   const tokens = state.pfLast.allTime;
@@ -109,7 +109,7 @@ export function renderProfileFilters() {
   updateText(byId("pfCount"), t("pf.accountsCount", { selected, total: multi.length }));
   byId("pfAccounts").hidden = toggle.hidden || toggle.getAttribute("aria-expanded") !== "true";
   byId("pfAccounts").innerHTML = multi.length ? `<span class="muted">${esc(t("pf.filterByAccount"))}</span>` + multi.map(st =>
-    `<button class="chip sub" data-pfacc="${esc(st.name)}" aria-pressed="${!state.pfState.off.includes(st.name)}">${dot(PF_SERVICES[st.service].color())}${esc(pfAccount(st))}${state.pfState.services.length === 1 ? "" : " · " + PF_SERVICES[st.service].label}</button>`).join("") : "";
+    `<button class="chip sub" data-pfacc="${esc(st.name)}" aria-pressed="${!state.pfState.off.includes(st.name)}">${dot(PF_SERVICES[st.service].color())}<span class="acct-mask">${esc(pfAccount(st))}</span>${state.pfState.services.length === 1 ? "" : " · " + PF_SERVICES[st.service].label}</button>`).join("") : "";
   for (const key of ["pfsvc", "pfacc"]) {
     if (focus?.[key] !== undefined) {
       [...document.querySelectorAll(".pf-filters button")].find(b => b.dataset[key] === focus[key])?.focus({ preventScroll: true });
@@ -151,9 +151,8 @@ export function renderProfilePeriods() {
   const cmpA = byId("pfCompareA");
   const cmpB = byId("pfCompareB");
   if (cmpA && cmpB && months.length) {
-    const locale = getLocale();
     const mOpts = months.map(m => {
-      const label = new Date(m + "-15T12:00:00").toLocaleDateString(locale, { month: "short", year: "numeric" });
+      const label = localDate(new Date(m + "-15T12:00:00"), { month: "short", year: "numeric" });
       return `<option value="${m}">${esc(label)}</option>`;
     }).join("");
     const prevA = cmpA.value || months[0];
@@ -370,7 +369,7 @@ function renderProfileAdvisor(a) {
       ? t("pf.advisorLimitsOne")
       : t("pf.advisorLimitsMany", { count: integerFormat.format(item.limits) });
     const apiHtml = item.paidDays > 0 && item.tokens > 0 && item.unpricedTokens < item.tokens
-      ? `<span>${esc(t("pf.advisorApiPace", { amount: money(item.monthlyApiUsd) }))}</span>`
+      ? `<span class="money">${esc(t("pf.advisorApiPace", { amount: money(item.monthlyApiUsd) }))}</span>`
       : "";
     const resetsRaw = (state.data?.profile?.quotaResets?.[item.name] || [])
       .filter(r => r.day >= a.range.start && r.day <= a.range.end);
@@ -382,10 +381,10 @@ function renderProfileAdvisor(a) {
       : "";
     return `<article class="pf-adv-item is-${item.kind}">
       <div class="pf-adv-top">
-        <div class="pf-adv-who"><b>${dot(color)}${esc(displayName)}</b>${planMeta ? `<small>${esc(planMeta)}</small>` : ""}</div>
-        <span class="pf-adv-pill">${esc(pill)}</span>
+        <div class="pf-adv-who"><b>${dot(color)}${esc(displayName)}</b>${planMeta ? `<small class="money">${esc(planMeta)}</small>` : ""}</div>
+        <span class="pf-adv-pill money">${esc(pill)}</span>
       </div>
-      <p class="pf-adv-msg">${esc(pfAdvisorMessage(item))}</p>
+      <p class="pf-adv-msg money">${esc(pfAdvisorMessage(item))}</p>
       <div class="pf-adv-facts">${peakHtml}<span>${esc(limitsText)}</span>${apiHtml}${wasteHtml}</div>
     </article>`;
   }).join("");
@@ -450,7 +449,7 @@ function renderProfileWaste(a) {
       <div class="pf-limit-cal">${limitDays.map(([day, count]) =>
         `<span class="pf-limit-chip" title="${esc(t("pf.wasteDayHit", { day: shortDate(day), count }))}"><b>${esc(shortDate(day))}</b>${count > 1 ? ` ×${count}` : ""}</span>`
       ).join("")}</div>`
-    : `<p class="muted" style="margin-top:10px">${esc(t("pf.wasteCalendarEmpty"))}</p>`;
+    : `<p class="muted pf-waste-none">${esc(t("pf.wasteCalendarEmpty"))}</p>`;
 
   wasteBody.innerHTML = (streamCards ? `<div class="pf-waste-grid">${streamCards}</div>` : "") + calHtml;
 }
@@ -474,7 +473,7 @@ function renderProfileCompare(a) {
   };
   const mA = sumMonth(state.pfCompareMonths.a);
   const mB = sumMonth(state.pfCompareMonths.b);
-  const fmtMonth = ym => new Date(ym + "-15T12:00:00").toLocaleDateString(getLocale(), { month: "short", year: "numeric" });
+  const fmtMonth = ym => localDate(new Date(ym + "-15T12:00:00"), { month: "short", year: "numeric" });
   const delta = mB.tokens > 0
     ? `${mA.tokens >= mB.tokens ? "▲" : "▼"} ${integerFormat.format(Math.abs(Math.round(100 * (mA.tokens - mB.tokens) / mB.tokens)))} %`
     : "—";
@@ -498,8 +497,15 @@ export function renderProfileUsage() {
   renderProfileWaste(a);
   renderProfileCompare(a);
   updateText(byId("pfFun"), pfFunLine(a));
-  byId("pfClock").innerHTML = pfClockSvg(a);
   updateText(byId("pfHourText"), pfHourLine(a));
+}
+
+export function renderProfileHours() {
+  const week = state.pfState.hours === "week";
+  markButtons("pfhours", week ? "week" : "clock");
+  byId("pfClock").hidden = week;
+  byId("pfWeek").hidden = !week;
+  byId(week ? "pfWeek" : "pfClock").innerHTML = (week ? pfWeekHtml : pfClockSvg)(state.pfLast);
 }
 
 export function renderProfileRows() {
@@ -526,7 +532,7 @@ export function renderProfileActivity() {
 
   const rec = pfRecords(a);
   const card = (title, iconName, value, lines) =>
-    `<div class="pf-card"><span class="pf-eyebrow">${icon(iconName)}${esc(title)}</span><b>${esc(value)}</b>${lines.map(l => `<small>${esc(l)}</small>`).join("")}</div>`;
+    `<div class="pf-card"><span class="pf-eyebrow">${icon(iconName)}${esc(title)}</span><b>${esc(value)}</b>${lines.map(l => `<small class="acct-mask">${esc(l)}</small>`).join("")}</div>`;
   const streakPct = rec.streak.record ? Math.min(100, 100 * rec.streak.current / rec.streak.record) : 0;
   const curUnit = rec.streak.current === 1 ? t("common.dayOne") : t("common.dayMany");
   const recUnit = rec.streak.record === 1 ? t("common.dayOne") : t("common.dayMany");
@@ -577,13 +583,13 @@ export function renderProfileProjects() {
   const max = byCost ? costly?.cost : a.projects[0]?.tokens;
   const projectRows = pfListRows("Projects", projects, 6, "pf.showAllProjects");
   updateText(byId("pfProjectsNote"), integerFormat.format(a.projects.length));
-  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}${esc(t("pf.topApiProject"))}</span><b>${esc(localizeServerName(costly.name))}</b>
+  byId("pfProjects").innerHTML = (costly ? `<div class="pf-highlight"><span class="pf-eyebrow">${icon("coins")}${esc(t("pf.topApiProject"))}</span><b class="acct-mask">${esc(localizeServerName(costly.name))}</b>
       <small><span class="money">${esc(costText(costly.cost, costly.unpriced, costly.tokens - costly.unpriced))}</span> ${esc(t("common.inApi"))} · ${compact(costly.tokens)} tokens</small></div>` : "") +
     `<div class="pf-rank">${projectRows.map(pr => {
       const price = `<span class="money">${esc(costText(pr.cost, pr.unpriced, pr.tokens - pr.unpriced))}</span>`;
       const tokens = compact(pr.tokens) + " tokens";
       const share = max ? 100 * (byCost ? pr.cost : pr.tokens) / max : 0;
-      return `<div class="pf-model"><div class="top"><b>${esc(localizeServerName(pr.name))}</b>
+      return `<div class="pf-model"><div class="top"><b class="acct-mask">${esc(localizeServerName(pr.name))}</b>
         <span>${byCost ? price + " · " + tokens : tokens + " · " + price}</span></div>
         <div class="track"><div style="width:${share}%;background:${byCost ? "var(--codex)" : a.color}"></div></div></div>`;
     }).join("") || `<p class="muted">${esc(t("pf.noProjectsPeriod"))}</p>`}</div>`;

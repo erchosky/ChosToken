@@ -14,11 +14,17 @@ import ai_usage as app
 
 
 
+# La renovación se cede a la CLI oficial si está abierta: en las pruebas, nunca lo está.
+_cli = patch.object(app, "official_cli_running", return_value=False)
+
+
 def setUpModule():
-    # La renovación se cede a la CLI oficial si está abierta: en las pruebas, nunca lo está.
-    cli = patch.object(app, "official_cli_running", return_value=False)
-    cli.start()
-    unittest.addModuleCleanup(cli.stop)
+    _cli.start()
+
+
+def tearDownModule():  # con addModuleCleanup no bastaba: Python 3.9.6 solo lo ejecuta si existe esta función
+    _cli.stop()
+
 
 class Rendimiento(unittest.TestCase):
     def setUp(self):
@@ -1019,7 +1025,7 @@ class Incoherencias(unittest.TestCase):
         self.assertEqual(sorted((a["name"], a["total"]) for a in data["claudeAccounts"]),
                          [("Trabajo", 300), ("ana", 100)])
         self.assertEqual(sorted((a["name"], a["total"], a["plan"]) for a in data["codexAccounts"]),
-                         [("Trabajo", 90, "plus"), ("carla", 40, "plus")])
+                         [("Trabajo", 90, "Plus"), ("carla", 40, "Plus")])
         self.assertEqual(sorted(t["tool"] for t in data["tools"]),
                          ["Claude · Trabajo", "Claude · ana", "Codex · Trabajo", "Codex · carla"])
         self.assertNotIn("@", json.dumps(data))

@@ -13,6 +13,8 @@
     var th = localStorage.getItem("chostoken.theme");
     root.dataset.theme = (th === "dark" || th === "light" || th === "system") ? th : "system";
   } catch (e) { root.dataset.theme = "system"; }
+  root.dataset.scheme = root.dataset.theme !== "system" ? root.dataset.theme
+    : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   var q = new URLSearchParams(location.search);
   if (q.has("embed")) root.classList.add("embed");
   if (q.has("rapida")) root.classList.add("mini");
@@ -135,8 +137,8 @@
           <div class="summary"><span class="big" id="total"></span><span class="trend" id="trend" hidden></span>
             <span class="estimate"><span id="value" class="money"></span> <span data-i18n="common.inApi">valor de API</span> <button class="info" data-dialog="prices" data-i18n-aria="chart.apiHelpAria" aria-label="Cómo se calcula el valor de API"><i data-icon="info"></i></button></span>
             <div class="switch chart-modes" hidden role="group" data-i18n-aria="chart.mode" id="chartModes">
-              <button data-chartmode="area" aria-pressed="true" data-i18n-aria="chart.area" data-i18n-title="chart.area"><i data-icon="chart"></i></button>
-              <button data-chartmode="bars" aria-pressed="false" data-i18n-aria="chart.bars" data-i18n-title="chart.bars"><i data-icon="bars"></i></button>
+              <button data-chartmode="bars" aria-pressed="true" data-i18n-aria="chart.bars" data-i18n-title="chart.bars"><i data-icon="bars"></i></button>
+              <button data-chartmode="area" aria-pressed="false" data-i18n-aria="chart.area" data-i18n-title="chart.area"><i data-icon="chart"></i></button>
             </div>
           </div>
           <div class="plot" id="plot" tabindex="0" role="slider" data-i18n-aria="chart.sliderAria" aria-label="Consumo por día. Pulsa Intro para ver el detalle" aria-valuemin="1">
@@ -145,7 +147,7 @@
             <div id="cursor" aria-hidden="true" hidden></div><div id="tooltip" aria-hidden="true" hidden></div>
           </div>
           <div class="empty" id="noTokens" hidden></div>
-          <div class="legend" id="legend"></div>
+          <div class="legend" id="legend" role="group" data-i18n-aria="chart.seriesAria" aria-label="Cuentas del gráfico"></div>
           <details class="graph-details" id="graphDetails" hidden>
             <summary><i data-icon="table"></i><span data-i18n="chart.showTable">Ver datos diarios en tabla</span><i data-icon="chevron"></i></summary>
             <div class="table-scroll" tabindex="0" role="region" data-i18n-aria="chart.tableAria" aria-label="Tabla de consumo diario">
@@ -201,46 +203,41 @@
     <section data-view="proyectos" hidden>
       <div class="project-head page-head">
         <h1 data-i18n="projects.title">Proyectos</h1>
-        <div class="chips project-tools" id="projectTools" role="group" data-i18n-aria="projects.filterAria" aria-label="Filtrar proyectos por herramienta">
-          <button type="button" class="chip project-tool" data-projecttool="" aria-pressed="true" aria-controls="projectTable"><i data-icon="grid"></i><span data-i18n="common.allFem">Todas</span></button>
-          <button type="button" class="chip project-tool" data-projecttool="claude" aria-pressed="false" aria-controls="projectTable"><i data-icon="claude"></i>Claude</button>
-          <button type="button" class="chip project-tool" data-projecttool="codex" aria-pressed="false" aria-controls="projectTable"><i data-icon="codex"></i>Codex</button>
-          <button type="button" class="chip project-tool" data-projecttool="antigravity" aria-pressed="false" aria-controls="projectTable"><i data-icon="antigravity"></i>Antigravity</button>
-          <button type="button" class="chip project-tool" data-projecttool="gemini" aria-pressed="false" aria-controls="projectTable"><i data-icon="gemini"></i><span data-i18n="projects.geminiCli">Gemini CLI</span></button>
-        </div>
-        <div class="switch" id="projectPeriods" role="group" data-i18n-aria="projects.periodAria" aria-label="Periodo de proyectos">
-          <button type="button" data-projperiod="7" aria-pressed="false" data-i18n="projects.period7">7 d</button><button type="button" data-projperiod="30" aria-pressed="true" data-i18n="projects.period30">30 d</button><button type="button" data-projperiod="90" aria-pressed="false" data-i18n="projects.period90">90 d</button><button type="button" data-projperiod="all" aria-pressed="false" data-i18n="projects.periodAll">Todo</button>
-        </div>
         <div class="filters" role="group" data-i18n-aria="ui.filters">
-          <div class="search-field"><i data-icon="search"></i><input type="search" id="query" autocomplete="off" aria-controls="projectTable" data-i18n-title="ui.searchTip" data-i18n-aria="projects.searchAria" data-i18n-placeholder="projects.searchPlaceholder" aria-label="Buscar en los proyectos" placeholder="Proyecto, modelo o herramienta…"></div>
-          <label class="today-filter"><input type="checkbox" id="activeToday"><span data-i18n="ui.today"></span></label>
+          <div class="search-field"><i data-icon="search"></i><input type="search" id="query" autocomplete="off" aria-controls="projectTable" data-i18n-title="ui.searchTip" data-i18n-aria="projects.searchAria" data-i18n-placeholder="projects.searchPlaceholder" placeholder="Proyecto, modelo o herramienta…" aria-label="Buscar en los proyectos"></div>
+          <div class="field-select"><i data-icon="users"></i><select id="projectTool" aria-controls="projectTable" data-i18n-aria="projects.filterAria" aria-label="Filtrar proyectos por herramienta o cuenta"><option value="" data-i18n="projects.allAccounts">Todas las cuentas</option></select></div>
           <select id="sort" data-i18n-aria="projects.sortAria" aria-label="Ordenar proyectos">
             <option value="tokens" data-i18n="projects.sortTokensPeriod">Más tokens en el periodo</option>
             <option value="today" data-i18n="projects.sortToday">Más tokens hoy</option>
             <option value="cost30" data-i18n="projects.sortCost">Mayor valor de API</option>
             <option value="name" data-i18n="projects.sortName">Nombre (A–Z)</option>
           </select>
+          <div class="switch" id="projectPeriods" role="group" data-i18n-aria="projects.periodAria" aria-label="Periodo de proyectos">
+            <button type="button" data-projperiod="1" aria-pressed="false" data-i18n="common.today">Hoy</button><button type="button" data-projperiod="7" aria-pressed="false" data-i18n="projects.period7">7 d</button><button type="button" data-projperiod="30" aria-pressed="true" data-i18n="projects.period30">30 d</button><button type="button" data-projperiod="90" aria-pressed="false" data-i18n="projects.period90">90 d</button><button type="button" data-projperiod="all" aria-pressed="false" data-i18n="projects.periodAll">Todo</button>
+          </div>
         </div>
       </div>
       <div class="box project-list">
         <div class="head">
           <p id="projectCount" class="muted" role="status"></p>
-          <span class="muted" data-i18n="projects.detailHint">Pulsa un proyecto para ver su consumo diario, caché, modelos y sesiones.</span>
           <button type="button" class="link" id="clearProjects" hidden><i data-icon="close"></i><span data-i18n="projects.clear">Limpiar filtros</span></button>
+          <span class="muted" id="projectHint" data-i18n="projects.detailHint">Pulsa un proyecto para ver su consumo diario, caché, modelos y sesiones.</span>
         </div>
         <div class="table-scroll" id="projectTable" tabindex="0" role="region" data-i18n-aria="projects.tableAria" aria-label="Tabla de proyectos">
-          <table class="proj" role="table"><thead role="rowgroup"><tr role="row"><th scope="col" data-i18n="projects.colProject">Proyecto</th><th scope="col" data-i18n="common.today">Hoy</th><th scope="col" id="projPeriodCol" data-i18n="common.days30">30 días</th><th scope="col" data-i18n="common.apiValue">Valor de API</th><th scope="col" data-i18n="projects.colTools">Herramientas</th></tr></thead><tbody id="projRows" role="rowgroup"></tbody></table>
+          <table class="proj" role="table"><thead role="rowgroup"><tr role="row"><th scope="col" data-sort="name" aria-sort="none"><button type="button"><span data-i18n="projects.colProject">Proyecto</span><i data-icon="chevron"></i></button></th><th scope="col" data-sort="today" aria-sort="none" class="d"><button type="button"><span data-i18n="common.today">Hoy</span><i data-icon="chevron"></i></button></th><th scope="col" data-sort="tokens" aria-sort="none" id="projPeriodCol"><button type="button"><span>30 d</span><i data-icon="chevron"></i></button></th><th scope="col" data-sort="cost30" aria-sort="none"><button type="button"><span data-i18n="common.apiValue">Valor de API</span><i data-icon="chevron"></i></button></th><th scope="col" data-i18n="projects.colTools">Herramientas</th></tr></thead><tbody id="projRows" role="rowgroup"></tbody></table>
         </div>
         <div class="proj-more-wrap"><button type="button" id="projectsShowAll" aria-expanded="false" hidden></button></div>
       </div>
     </section>
     <section data-view="cuentas" hidden>
       <div class="head page-head"><h1 data-i18n="accounts.title">Cuentas</h1><button class="primary add" id="addAccounts" data-dialog="connect" data-i18n="overview.addAccount">Añadir cuenta</button></div>
-      <p class="intro" data-i18n="accounts.intro">Tus cuentas secundarias se detectan en este equipo. Selecciona una para ver cómo usarla desde la terminal.</p>
-      <div id="profiles" class="profiles"></div>
-      <h2 data-i18n="accounts.historyTitle">Historial por cuenta</h2>
-      <p class="intro" data-i18n="accounts.historyIntro">Claude Code y Codex · Los totales incluyen las sesiones guardadas en este equipo.</p>
+      <p class="intro" data-i18n="accounts.intro">Cuota, uso, nombre y plan de cada cuenta de este equipo.</p>
       <div class="accts" id="accts"></div>
+      <div id="otherProfiles" hidden>
+        <h2 data-i18n="accounts.otherTitle">Cuentas añadidas sin datos todavía</h2>
+        <p class="intro" data-i18n="accounts.introSelect">Selecciona una para abrirla en su propia terminal o quitarla.</p>
+        <div id="profiles" class="profiles"></div>
+      </div>
     </section>
     <section data-view="antigravity" hidden>
       <div class="head page-head"><h1 data-i18n="nav.antigravity">Antigravity</h1><span class="muted" id="agSince"></span></div>
@@ -401,7 +398,9 @@
             <section class="box"><div class="head"><h2><i data-icon="layers"></i><span data-i18n="pf.breakdown">Desglose de tokens</span></h2>
                 <div class="switch" role="group" data-i18n-aria="pf.cacheToggleAria" aria-label="Incluir la lectura de caché"><button data-pfmix="all" data-i18n="pf.withCache">Con caché leída</button><button data-pfmix="nocache" data-i18n="pf.withoutCache">Sin caché leída</button></div></div>
               <div id="pfMix"></div><p class="pf-fun" id="pfFun" role="button" tabindex="0" data-i18n-title="pf.funTitle" title="Pulsa para ver otra comparación"></p></section>
-            <section class="box"><h2><i data-icon="clock"></i><span data-i18n="pf.clockTitle">Reloj de 24 horas</span></h2><div class="pf-clock" id="pfClock"></div><p class="pf-fun" id="pfHourText" role="button" tabindex="0" data-i18n-title="pf.hourTitle" title="Pulsa para ver otro dato"></p></section>
+            <section class="box"><div class="head"><h2><i data-icon="clock"></i><span data-i18n="pf.hoursTitle">Cuándo usas la IA</span></h2>
+                <div class="switch" role="group" data-i18n-aria="pf.hoursAria" aria-label="Vista de las horas"><button data-pfhours="clock" data-i18n="pf.hoursClock">Reloj</button><button data-pfhours="week" data-i18n="pf.hoursWeek">Semana</button></div></div>
+              <div class="pf-clock" id="pfClock"></div><div id="pfWeek" hidden></div><p class="pf-fun" id="pfHourText" role="button" tabindex="0" data-i18n-title="pf.hourTitle" title="Pulsa para ver otro dato"></p></section>
           </div>
         </div>
         <div role="tabpanel" id="pfModelsPanel" aria-labelledby="pfModelsTab" tabindex="0" hidden>
@@ -695,7 +694,7 @@
   <div class="prefs-panel" id="names" role="tabpanel" aria-labelledby="tab-names" tabindex="-1" hidden>
   <section class="prefs-section">
     <h3><i data-icon="users"></i><span data-i18n="prefs.aliasesTitle">Nombres de cuentas</span></h3>
-    <p class="muted" style="margin-top:0" data-i18n="prefs.aliasesIntro">Personaliza cómo aparece cada cuenta en el panel. No introduzcas correos ni símbolos @ (máx. 32 caracteres).</p>
+    <p class="muted" data-i18n="prefs.aliasesIntro">Personaliza cómo aparece cada cuenta en el panel. No introduzcas correos ni símbolos @ (máx. 32 caracteres).</p>
     <div class="search-field" id="aliasSearchBox" hidden><i data-icon="search"></i><input id="aliasSearch" type="search" autocomplete="off" aria-controls="prefAliasesList" data-i18n-placeholder="ui.aliasSearch" data-i18n-aria="ui.aliasSearch"></div>
     <p id="aliasNone" role="status" hidden data-i18n="ui.aliasNone"></p>
     <p class="warning" id="prefAliasesError" role="alert" hidden></p>
@@ -799,7 +798,7 @@
     <p class="muted" id="pfPlansEmpty" hidden data-i18n="pf.plansEmpty">Aún no hay cuentas con actividad.</p>
     <div id="pfPlans"></div>
     <p class="warning" id="pfEditError" role="alert" hidden></p>
-    <div class="steps" style="margin-top:16px"><button type="button" id="pfCancel" data-i18n="common.cancel">Cancelar</button><button class="primary" type="submit" data-i18n="pf.saveChanges">Guardar cambios</button></div>
+    <div class="steps"><button type="button" id="pfCancel" data-i18n="common.cancel">Cancelar</button><button class="primary" type="submit" data-i18n="pf.saveChanges">Guardar cambios</button></div>
   </form>
 </dialog>
 <div id="pfToast" role="status" hidden></div>
@@ -822,12 +821,21 @@
     </div>
   </form>
 </dialog>
+<dialog id="accountPlanDialog" aria-labelledby="accountPlanTitle">
+  <div class="head"><h2 id="accountPlanTitle"><i data-icon="coins"></i><span data-i18n="accounts.planTitle">Plan de la cuenta</span></h2><button class="info" type="button" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button></div>
+  <p class="muted" data-i18n="accounts.planIntro">Es el mismo plan que usa Mi perfil para calcular si te compensa.</p>
+  <form id="accountPlanForm">
+    <div id="accountPlanRow"></div>
+    <p class="warning" id="accountPlanError" role="alert" hidden></p>
+    <div class="steps"><button class="primary" type="submit" data-i18n="pf.saveChanges">Guardar cambios</button></div>
+  </form>
+</dialog>
 <dialog id="hiddenTilesDialog" aria-labelledby="hiddenTilesTitle">
   <div class="head"><h2 id="hiddenTilesTitle" data-i18n="hidden.title">Tarjetas ocultas</h2><button class="info" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button></div>
   <p id="hiddenNote" data-i18n="hidden.note">Estas cuentas siguen conectadas, pero no se muestran en Resumen.</p>
   <p class="warning" id="hiddenTilesError" role="alert" hidden></p>
   <div class="hidden-list" id="hiddenList"></div>
-  <div class="steps" style="margin-top:16px"><button class="primary" id="showAllTiles" data-i18n="hidden.showAll">Mostrar todas</button></div>
+  <div class="steps"><button class="primary" id="showAllTiles" data-i18n="hidden.showAll">Mostrar todas</button></div>
 </dialog>
 <dialog id="help" aria-labelledby="helpTitle">
   <div class="head"><h2 id="helpTitle" data-i18n="help.title">Cómo leer los límites</h2><button class="info" data-i18n-aria="common.close" aria-label="Cerrar"><i data-icon="close"></i></button></div>

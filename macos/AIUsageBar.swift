@@ -51,7 +51,7 @@ private struct PendingAlert {
     let body: String
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSWindowDelegate, WKNavigationDelegate, NSMenuItemValidation {
     private var statusItem: NSStatusItem!
     private let popover = NSPopover()
     private var popoverExpanded = false
@@ -113,12 +113,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         termSource?.setEventHandler { NSApp.terminate(nil) }
         termSource?.resume()
 
-        // Sin icono en el Dock la barra de menús no se ve, pero sus atajos (⌘W, ⌘R, ⌘C…)
-        // siguen funcionando en la ventana y en el popover.
+        // La barra de menús solo se ve con la ventana abierta (entonces la app sale también en el Dock);
+        // en el popover sus atajos (⌘R, ⌘C…) funcionan igual.
         let main = NSMenu()
         let appMenu = NSMenu(title: "ChosToken")
         appMenu.addItem(withTitle: tr("Actualizar ahora", "Refresh now"), action: #selector(refreshNow), keyEquivalent: "r").target = self
-        appMenu.addItem(withTitle: tr("Cerrar ventana", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        appMenu.addItem(.separator())
+        appMenu.addItem(withTitle: tr("Preferencias…", "Settings…"), action: #selector(openPreferences), keyEquivalent: ",").target = self
         appMenu.addItem(.separator())
         appMenu.addItem(withTitle: tr("Salir de ChosToken", "Quit ChosToken"), action: #selector(quit), keyEquivalent: "q").target = self
         main.addItem(withTitle: "ChosToken", action: nil, keyEquivalent: "").submenu = appMenu
@@ -131,6 +132,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         edit.addItem(withTitle: tr("Pegar", "Paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: tr("Seleccionar todo", "Select All"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         main.addItem(withTitle: tr("Edición", "Edit"), action: nil, keyEquivalent: "").submenu = edit
+        let view = NSMenu(title: tr("Visualización", "View"))
+        view.addItem(withTitle: tr("Tamaño real", "Actual Size"), action: #selector(zoomReset), keyEquivalent: "0").target = self
+        view.addItem(withTitle: tr("Ampliar", "Zoom In"), action: #selector(zoomIn), keyEquivalent: "+").target = self
+        // En los teclados donde «+» va con Mayús, ⌘= también amplía.
+        let plus = view.addItem(withTitle: tr("Ampliar", "Zoom In"), action: #selector(zoomIn), keyEquivalent: "=")
+        plus.target = self
+        plus.isHidden = true
+        plus.allowsKeyEquivalentWhenHidden = true
+        view.addItem(withTitle: tr("Reducir", "Zoom Out"), action: #selector(zoomOut), keyEquivalent: "-").target = self
+        view.addItem(.separator())
+        let full = view.addItem(withTitle: tr("Pantalla completa", "Full Screen"), action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        full.keyEquivalentModifierMask = [.command, .control]
+        main.addItem(withTitle: tr("Visualización", "View"), action: nil, keyEquivalent: "").submenu = view
+        let windows = NSMenu(title: tr("Ventana", "Window"))
+        windows.addItem(withTitle: tr("Minimizar", "Minimize"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        windows.addItem(withTitle: tr("Zoom", "Zoom"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        windows.addItem(.separator())
+        windows.addItem(withTitle: tr("Cerrar ventana", "Close Window"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        main.addItem(withTitle: tr("Ventana", "Window"), action: nil, keyEquivalent: "").submenu = windows
+        NSApp.windowsMenu = windows
         NSApp.mainMenu = main
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -679,6 +700,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             lastChromeState = nil
             lastWindowPresentation = nil
             reloadWindowOnPresent = false
+            wantPreferences = false
+            // Sin ventana vuelve a vivir solo en la barra de menús, sin icono en el Dock.
+            DispatchQueue.main.async { [weak self] in
+                if self?.window == nil { NSApp.setActivationPolicy(.accessory) }
+            }
         }
     }
 
@@ -763,6 +789,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
                 left = 96
             }
         }
+        // La página mide en sus píxeles: con zoom, el hueco de los semáforos ocupa menos (o más) de ellos.
+        left = Int((CGFloat(left) / view.pageZoom).rounded(.up))
+        height = Int((CGFloat(height) / view.pageZoom).rounded(.up))
         let state = "\(left),\(height),\(fullScreen),\(active)"
         if !force && state == lastChromeState { return }
         lastChromeState = state
@@ -833,14 +862,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
             view.uiDelegate = self
             view.setValue(false, forKey: "drawsBackground")
             view.autoresizingMask = [.width, .height]
+            view.pageZoom = savedZoom
             view.load(URLRequest(url: windowURL(from: base) ?? base))
             w.contentView = view
             w.center()
             window = w
         }
+        NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
         syncWindowChrome()
+    }
+
+    // MARK: - Preferencias y zoom de la ventana
+
+    /// Se piden antes de que la página esté lista: `didFinish` las abre.
+    private var wantPreferences = false
+
+    @objc private func openPreferences() {
+        let ready = (window?.contentView as? WKWebView).map { !$0.isLoading } ?? false
+        wantPreferences = !ready
+        openWindow()
+        if ready { showPreferences() }
+    }
+
+    private func showPreferences() {
+        (window?.contentView as? WKWebView)?.evaluateJavaScript(
+            "document.querySelector('dialog[open]') || document.getElementById('prefsOpen')?.click()")
+    }
+
+    private static let zoomSteps: [CGFloat] = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+
+    private var savedZoom: CGFloat {
+        let value = CGFloat(UserDefaults.standard.double(forKey: "panelZoom"))
+        return Self.zoomSteps.contains(value) ? value : 1
+    }
+
+    @objc private func zoomIn() { setZoom(Self.zoomSteps.first { $0 > savedZoom + 0.01 }) }
+    @objc private func zoomOut() { setZoom(Self.zoomSteps.last { $0 < savedZoom - 0.01 }) }
+    @objc private func zoomReset() { setZoom(1) }
+
+    private func setZoom(_ value: CGFloat?) {
+        guard let value, let view = window?.contentView as? WKWebView else { return }
+        UserDefaults.standard.set(Double(value), forKey: "panelZoom")
+        view.pageZoom = value
+        syncWindowChrome(force: true)
+    }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        switch item.action {
+        case #selector(zoomIn): return window != nil && savedZoom < Self.zoomSteps.last!
+        case #selector(zoomOut): return window != nil && savedZoom > Self.zoomSteps.first!
+        case #selector(zoomReset): return window != nil && savedZoom != 1
+        default: return true
+        }
     }
 
     @objc private func refreshNow() {
@@ -1072,6 +1147,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate, NSW
         if webView === window?.contentView {
             syncPresentation(force: true)
             syncWindowChrome(force: true)
+            if wantPreferences {
+                wantPreferences = false
+                showPreferences()
+            }
         }
     }
 
@@ -1191,5 +1270,5 @@ extension AppDelegate: UNUserNotificationCenterDelegate {
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory)  // solo en la barra de menús, sin icono en el Dock
+app.setActivationPolicy(.accessory)  // en el Dock solo mientras hay ventana: openWindow() y windowWillClose()
 app.run()

@@ -12,6 +12,7 @@ import tempfile
 import threading
 
 from chostoken import profile, state, utils
+from chostoken.quota import JUST_RESET_SECONDS
 
 
 LINK_FILE = ".overlay-obs.json"
@@ -21,7 +22,6 @@ WINDOWS = {18_000: "short", 604_800: "weekly"}
 METRICS = ("short", "weekly", "tokens", "api", "reset", "model", "limit")
 MODEL_IN_USE_SECONDS = 6 * 3600  # sin uso en este tiempo ya no se puede decir que sea el modelo en uso
 RECENT_READING_SECONDS = 30 * 60
-JUST_RESET_SECONDS = 5 * 60  # como BACK_WAIT en overlay.js: margen para que llegue la primera lectura tras el reinicio
 # Solo familias públicas: un nombre propio o de empresa (ajustes finos, pasarelas) no debe salir en un directo.
 _PUBLIC_MODEL = re.compile(r"(?:(?:[a-z]{2,6}\.)?anthropic\.)?claude-[a-z0-9]|gpt-(?:\d|oss)|o\d|codex-|gemini[- ]\d|gemma[- ]\d")
 DEFAULT_SCOPE = (SERVICES, METRICS[:3])

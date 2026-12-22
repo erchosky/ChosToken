@@ -28,14 +28,16 @@ def activity_session(source: str) -> str:
     return state.profile_key(source)
 
 
-def activity_meta(moment, session: str, breakdown, subagent: bool = False) -> tuple:
-    """9.º campo de un registro: (instante epoch | None, sesión, desglose de 4 | None, ¿subagente?) para el perfil."""
+def activity_meta(moment, session: str, breakdown, subagent: bool = False, messages: int = 1) -> tuple:
+    """9.º campo de un registro: (instante epoch | None, sesión, desglose de 4 | None, ¿subagente?) para el perfil.
+    Los del historial propio resumen varios mensajes y llevan un quinto dato: cuántos."""
     if breakdown and len(breakdown) >= 4:
         # Claude separa la escritura de caché de 5 min y de 1 h; el perfil las suma.
         breakdown = (breakdown[0], breakdown[1], breakdown[2], sum(breakdown[3:]))
     else:
         breakdown = None
-    return (int(moment) if isinstance(moment, (int, float)) else None, session, breakdown, bool(subagent))
+    meta = (int(moment) if isinstance(moment, (int, float)) else None, session, breakdown, bool(subagent))
+    return meta if messages == 1 else (*meta, messages)
 
 
 def service_of(tool: str) -> str:
@@ -233,6 +235,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         _, family, tool, model, tokens, folder, cost, imp, meta = row[:9]
         moment, session, breakdown = meta[:3]
         subagent = bool(meta[3]) if len(meta) > 3 else False
+        messages = meta[4] if len(meta) > 4 else 1
         stream = streams.get(tool)
         if stream is None:
             stream = stream_for(tool)
@@ -242,7 +245,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         if daily is None:
             daily = s_days[day] = [0, 0, 0.0, 0, 0.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0.0, 0]
         daily[0] += tokens
-        daily[1] += 1
+        daily[1] += messages
         if cost is None:
             daily[3] += tokens
         else:
@@ -319,7 +322,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
             if hours is None:
                 hours = s_hours[day] = [0] * 24
                 stream["hourTokens"][day] = [0] * 24
-            hours[hour] += 1
+            hours[hour] += messages
             stream["hourTokens"][day][hour] += tokens
             s_sessions = stream["sessions"]
             sk = (session, subagent)
@@ -328,9 +331,10 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
                 by_day = s_sessions[sk] = {}
             entry = by_day.get(day)
             if entry is None:
-                entry = by_day[day] = [[], 0, {}]
+                entry = by_day[day] = [[], 0, {}, 0]
             entry[0].append(moment)
             entry[1] += tokens
+            entry[3] += messages
             em = entry[2]
             prev_t = em.get(name)
             em[name] = tokens if prev_t is None else prev_t + tokens
@@ -338,7 +342,7 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
     # Actividad: prompts, herramientas, MCP, archivos, compactaciones y límites, sin repetir eventos.
     seen = set()
     limit_moments: dict[str, list] = {}
-    for tool, kind, epoch, extra, uid, subagent in activity:
+    for tool, kind, epoch, extra, uid, subagent, *repeated in activity:
         if not epoch:
             continue
         event_key = (tool, kind, uid)
@@ -363,16 +367,17 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
         acts = s_acts.get(day)
         if acts is None:
             acts = s_acts[day] = {"p": 0, "t": 0, "c": 0, "l": 0, "tools": {}, "mcp": {}, "files": []}
+        times = repeated[0] if repeated else 1
         if kind in ("p", "c"):
-            acts[kind] += 1
+            acts[kind] += times
         elif kind == "t" and extra:
             label, server, targets = extra[:3]  # los MCP llevan además la carpeta del proyecto
-            acts["t"] += 1
+            acts["t"] += times
             atools = acts["tools"]
-            atools[label] = atools.get(label, 0) + 1
+            atools[label] = atools.get(label, 0) + times
             if server:
                 amcp = acts["mcp"]
-                amcp[server] = amcp.get(server, 0) + 1
+                amcp[server] = amcp.get(server, 0) + times
             if targets:
                 acts["files"].extend(targets)
     for tool, moments in limit_moments.items():
@@ -397,16 +402,16 @@ def profile_part(rows, activity=()) -> tuple[list, dict]:
             parts, used, occupied = [], collections.Counter(), set()
             active = tokens = messages = 0
             last = None
-            for day, (moments, count, models) in sorted(by_day.items()):
+            for day, (moments, count, models, sent) in sorted(by_day.items()):
                 moments.sort()
                 elapsed = sum(b - a for a, b in zip(moments, moments[1:]) if b - a <= ACTIVE_GAP_SECONDS)
                 gap = moments[0] - last if last is not None else 0
                 bridge = gap if 0 < gap <= ACTIVE_GAP_SECONDS else 0
                 last = moments[-1]
-                parts.append([day, moments[0], last, elapsed, bridge, len(moments), models])
+                parts.append([day, moments[0], last, elapsed, bridge, sent, models])
                 active += elapsed + bridge
                 tokens += count
-                messages += len(moments)
+                messages += sent
                 used.update(models)
                 if is_not_ag:  # hereda las horas entre pasos
                     occupied.update(moment // AGENT_SLOT_SECONDS for moment in moments)
@@ -577,18 +582,19 @@ def save_profile(payload: dict) -> dict:
         return _save_profile(payload)
 
 
-def rename_plans(mapping: dict) -> None:
+def rename_plans(mapping: dict) -> bool:
     """Lleva el plan guardado de un nombre de cuenta al nuevo tras renombrarla (si el nuevo no tiene uno)."""
     with _profile_lock:
         current = read_profile()
         plans = dict(current.get("plans") or {})
-        moved = False
-        for old, new in mapping.items():
-            if old != new and old in plans and new not in plans:
-                plans[new] = plans.pop(old)
-                moved = True
+        # Primero se sacan todos: dos cuentas pueden intercambiar el nombre a la vez.
+        taken = [(old, new, plans.pop(old)) for old, new in mapping.items() if old != new and old in plans]
+        for old, new, plan in taken:
+            plans[old if new in plans else new] = plan
+        moved = plans != current.get("plans")
         if moved:
             _save_profile_unlocked(dict(current, plans=plans))
+        return moved
 
 
 def validate_profile_patch(payload: dict) -> dict:

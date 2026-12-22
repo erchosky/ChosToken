@@ -15,9 +15,12 @@ const validScales = ["sm", "md", "lg"];
 const params = new URLSearchParams(location.search);
 const obs = params.get("vista") === "obs";
 const embedded = !obs && params.get("integrado") === "1";
-if (embedded) {
-  const uiTheme = params.get("interfaz") || params.get("tema");
-  if (uiTheme === "light" || uiTheme === "dark") document.documentElement.dataset.theme = uiTheme;
+if (!obs) {
+  const uiTheme = embedded ? params.get("interfaz") || params.get("tema") : "";
+  const system = window.matchMedia?.("(prefers-color-scheme: light)");
+  const paint = () => { document.documentElement.dataset.scheme = system?.matches ? "light" : "dark"; };
+  if (uiTheme === "light" || uiTheme === "dark") document.documentElement.dataset.scheme = uiTheme;
+  else { paint(); system?.addEventListener?.("change", paint); }
 }
 let currency = validCurrencies.includes(params.get("moneda")) ? params.get("moneda") : "EUR";
 let obsTheme = validThemes.includes(params.get("tema")) ? params.get("tema") : "dark";

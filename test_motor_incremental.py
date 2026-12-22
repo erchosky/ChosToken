@@ -296,7 +296,7 @@ class MotorIncremental(unittest.TestCase):
                  "rate_limits": {"primary": {"window_minutes": 300, "used_percent": 100, "resets_at": 1800000000}}}},
         ]
         xpath.write_text("\n".join(json.dumps(r) for r in xrows) + "\n", encoding="utf-8")
-        (xrecs, xlim, xacc, xsid), (_, xev) = codex.parse_codex_session(str(xpath))
+        (xrecs, xlim, xacc, xsid), (_, xev), _ = codex.parse_codex_session(str(xpath))
         self.assertEqual((len(xrecs), xacc, xsid), (1, "acc1", "xs1"))
         self.assertIsNotNone(xlim)
         self.assertTrue(any(k[0] == "l" for k in xev))

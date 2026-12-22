@@ -18,7 +18,10 @@ export const PLAN_LADDERS = {
   codex: [
     { label: "Free", price: 0, currency: "USD", factor: 0 },
     { label: "Plus", price: 20, currency: "USD", factor: 1 },
-    { label: "Pro", price: 200, currency: "USD", factor: null },
+    // OpenAI no publica cuántas veces es cada uno respecto a Plus. Go no está: no se sabe si bastaría para bajar a él.
+    { label: "Pro 100", price: 100, currency: "USD", factor: null },
+    { label: "Pro 200", price: 200, currency: "USD", factor: null },
+    { label: "Pro 500", price: 500, currency: "USD", factor: null },
   ],
   antigravity: GOOGLE_LADDER,
   gemini: GOOGLE_LADDER,
@@ -38,7 +41,8 @@ function toUsd(price, currency, rate) {
 
 function ladderIndex(service, label) {
   const ladder = PLAN_LADDERS[service] || [];
-  const norm = String(label || "").trim().toLowerCase();
+  const name = String(label || "").trim().toLowerCase();
+  const norm = service === "codex" && name === "pro" ? "pro 200" : name;
   if (!norm) return -1;
   return ladder.findIndex(item => {
     const target = item.label.toLowerCase();

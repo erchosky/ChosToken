@@ -6,17 +6,16 @@ import {
   hooks,
   rendered,
   byId,
+  updateText,
   showChosDialog,
   dateKey,
 } from "./state.js";
 import {
-  PF_PLANS,
   pfSave,
   pfShift,
   pfHasStreams,
   pfExpanded,
 } from "./profile-constants.js";
-import { pfDetectedPlan } from "./profile-data.js";
 import {
   pfCalm,
   pfRotating,
@@ -29,6 +28,8 @@ import {
   pfHover,
   pfHideTip,
   renderProfilePlotView,
+  pfWeekPeak,
+  pfWeekText,
 } from "./profile-plot.js";
 import { renderProfileLevels } from "./profile-panels.js";
 import {
@@ -37,6 +38,7 @@ import {
   pfAvatarFrom,
   pfOpenEdit,
   pfSubmitEdit,
+  bindPlanRows,
 } from "./profile-edit.js";
 
 export {
@@ -94,6 +96,7 @@ export {
   renderProfileMix,
   renderProfile,
   renderProfileUsage,
+  renderProfileHours,
   renderProfileRows,
   renderProfileActivity,
   renderProfileProjects,
@@ -157,28 +160,7 @@ function initProfileEditEvents() {
       status.textContent = t("pf.photoRemoved");
     } catch { status.textContent = t("pf.saveError"); }
   });
-  byId("pfPlans").addEventListener("input", e => {
-    if (e.target.matches("[data-plan-select]")) return;
-    const select = e.target.closest(".pf-plan").querySelector("[data-plan-select]");
-    if (select.value === "auto") select.value = "custom";
-  });
-  byId("pfPlans").addEventListener("change", e => {
-    const select = e.target.closest("[data-plan-select]");
-    if (!select) return;
-    const row = select.closest(".pf-plan");
-    const [, cur] = row.querySelectorAll("select");
-    const input = row.querySelector("input");
-    const found = (PF_PLANS[row.dataset.service] || []).find(([label]) => label === select.value);
-    input.disabled = cur.disabled = select.value === "skip";
-    if (select.value === "skip") input.value = "";
-    else if (select.value === "auto") {
-      const stream = state.data.profile.streams.find(st => st.name === row.dataset.name);
-      const detected = stream ? pfDetectedPlan(stream) : null;
-      input.value = detected?.price ?? "";
-      cur.value = detected?.currency || "USD";
-    } else if (found) { input.value = found[1]; cur.value = found[2] || "USD"; }
-    else if (select.value === "custom") input.focus();
-  });
+  bindPlanRows(byId("pfPlans"));
 }
 
 function initProfileFilterEvents() {
@@ -350,6 +332,18 @@ export function initProfile({ onExport, onCopy }) {
     pfSave();
     hooks.renderView();
   }));
+  document.querySelectorAll("[data-pfhours]").forEach(b => b.addEventListener("click", () => {
+    state.pfState.hours = b.dataset.pfhours;
+    pfSave();
+    hooks.renderView();
+  }));
+  // Al pasar por una casilla (o tocarla) se lee debajo; al salir vuelve la franja con más uso.
+  for (const type of ["pointerover", "pointerdown", "pointerleave"]) {
+    byId("pfWeek").addEventListener(type, e => {
+      const [day, hour] = (e.target.dataset?.slot || "").split("-").map(Number);
+      if (state.pfLast && byId("pfWeekNote")) updateText(byId("pfWeekNote"), Number.isInteger(hour) ? pfWeekText(state.pfLast, day, hour) : pfWeekPeak(state.pfLast));
+    });
+  }
   initProfilePlotEvents();
   document.addEventListener("pointerdown", e => {
     if (!byId("pfTip").hidden && !byId("pfPlot").contains(e.target)) pfHideTip();

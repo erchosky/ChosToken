@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import shutil
 import stat
 import struct
 import subprocess
+import sys
 import tempfile
 import urllib.request
 import zipfile
@@ -153,7 +155,7 @@ _OPTIONAL_PROJECT_FILES = tuple(
 )
 PROJECT_FILES = PANEL + LAUNCHERS + WIZARD_ART + (
     ".gitignore", ".gitattributes", "assets/icon.png", "assets/original.png",
-    "LEEME.md", "AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
+    "LEEME.md", "AGENTS.md", "chostoken/AGENTS.md", "web/AGENTS.md", "macos/AIUsageBar.swift", "macos/AppIcon.swift",
     "crear-app-mac.sh", "distribuir.py", "windows/ChosToken.cs", "windows/app.manifest", "windows/instalador.iss",
     "test_ai_usage.py", "test_backend_features.py", "test_cost_impact.py", "test_distribuir.py",
     "test_ingestion_regression.py", "test_perfil.py", "test_obs.py", "test_correcciones.py", "test_nuevas_funciones.py", "test_auditoria.py", "test_robustez.py", "test_panel_mejoras.py",
@@ -264,6 +266,32 @@ for name in [n for n in os.listdir(lib) if n != "lib-dynload"]:
 """
 
 
+# Lo mismo para el motor (chostoken/). El .pyc lleva el hash de su fuente: si no coincide, Python lo ignora y vuelve
+# a compilar, así que nunca se ejecuta código antiguo. Las rutas van relativas para que la entrega sea reproducible.
+COMPILE_ENGINE = """
+import os, py_compile, sys
+root = sys.argv[1]
+for folder, dirs, files in os.walk(os.path.join(root, "chostoken")):
+    dirs.sort()
+    for name in sorted(files):
+        if name.endswith(".py"):
+            path = os.path.join(folder, name)
+            # Ruta explícita: el Python de Apple y PYTHONPYCACHEPREFIX mandan los .pyc a otra carpeta.
+            target = os.path.join(folder, "__pycache__", name[:-3] + "." + sys.implementation.cache_tag + ".pyc")
+            py_compile.compile(path, target, dfile=os.path.relpath(path, root).replace(os.sep, "/"), doraise=True,
+                               invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+"""
+ENGINE_BYTECODE = re.compile(r"(?:macOS/ChosToken\.app/Contents/Resources|Windows)/chostoken/(?:providers/)?__pycache__"
+                             r"(?:/[a-z_]+\.cpython-314\.pyc)?")
+
+
+def same_bytecode(archive):
+    """¿Compila este Python el mismo formato de .pyc que el Python incluido (su biblioteca estándar)?"""
+    with zipfile.ZipFile(archive) as stdlib:
+        name = next((n for n in stdlib.namelist() if n.endswith(".pyc")), None)
+        return name is not None and stdlib.read(name)[:4] == importlib.util.MAGIC_NUMBER
+
+
 def unused_stdlib(folder, names):
     """Filtro de copytree: solo actúa en la raíz de la biblioteca estándar y en lib-dynload."""
     ignored = {n for n in names if n in ("__pycache__", "site-packages", "test", "tests") or n.startswith("config-3.14-")}
@@ -307,6 +335,7 @@ def motor_mac(work, dest, sdk_cache=None):
         run("codesign", "-f", "-s", "-", binary, stderr=subprocess.PIPE)
     env = {"PYTHONHOME": str(dest), "PATH": "/usr/bin:/bin", "SSL_CERT_FILE": "/etc/ssl/cert.pem"}
     run(exe, "-B", "-s", "-S", "-c", ZIP_STDLIB, lib, env=env)
+    run(exe, "-B", "-s", "-S", "-c", COMPILE_ENGINE, dest.parent, env=env)
     with tempfile.TemporaryDirectory() as data:  # que la comprobación no escriba nada dentro de la app
         run(exe, "-B", "-s", "-S", "-c", MOTOR_CHECK, dest, dest.parent, env=dict(env, CHOSTOKEN_DATA=data))
 
@@ -439,6 +468,11 @@ def windows(work, out, info, sdk_cache=None, source=None):
         with tempfile.TemporaryDirectory() as data:
             run(out / "motor/python.exe", "-B", "-c", "import ai_usage, chostoken",
                 cwd=data, env=dict(os.environ, CHOSTOKEN_DATA=data), timeout=30)
+        run(out / "motor/python.exe", "-B", "-c", COMPILE_ENGINE, out, timeout=60)
+    elif same_bytecode(out / "motor/python314.zip"):
+        run(sys.executable, "-B", "-c", COMPILE_ENGINE, out)
+    else:
+        print("Este Python no es el 3.14 de la app: el motor de Windows va sin precompilar (arranca algo más lento).")
     write_build_info(out, info)
     for name in ("LICENSE.txt", "NOTICE.txt"):
         shutil.copy(wv / name, out / ("WebView2-" + name))
@@ -571,10 +605,10 @@ def create_archive(stage, archive_path, include=None):
         relative = path.relative_to(stage)
         if include is not None and relative.parts[0] not in include:
             continue
-        if path.is_symlink() or any(
+        if path.is_symlink() or (not ENGINE_BYTECODE.fullmatch(relative.as_posix()) and any(
             part.startswith(".env") or part in (".git", ".local", ".cache", "__pycache__", "dist")
             or part.endswith(".log") for part in relative.parts
-        ):
+        )):
             raise ValueError(f"Entrada no permitida en la entrega: {relative}")
         if path.is_file() and path.name != ".DS_Store":
             name = relative.as_posix()

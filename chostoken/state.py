@@ -251,9 +251,36 @@ def email_tag(email: str | None) -> str | None:
         return name
 
 
+def _saved_account_names(state: dict | None = None) -> dict:
+    stored = (load_state() if state is None else state).get("accountNames")
+    return {key: name for key, name in (stored.items() if isinstance(stored, dict) else ())
+            if isinstance(key, str) and isinstance(name, str) and 0 < len(name) <= 48
+            and "@" not in name and not _has_control_chars(name)}
+
+
 def remember_name(account: str, name: str):
+    """Nombre de una cuenta, también para después: al entrar con otra en la misma carpeta desaparece su correo, y en el
+    siguiente arranque la anterior se quedaba en «cuenta 5194e0b5». Se guarda con clave anónima, nunca el correo."""
     with _known_lock:
+        first = account not in _known_names
         _known_names[account] = name
+    key = profile_key(account)
+    # Una vez por arranque: la misma cuenta en dos carpetas puede tener dos nombres y se reescribiría en cada lectura.
+    if first and _saved_account_names().get(key) != name:
+        update_state("accountNames", lambda saved: dict(_saved_account_names({"accountNames": saved}), **{key: name}))
+
+
+def saved_name(account: str) -> str | None:
+    """Último nombre conocido de una cuenta que ya no está abierta: el guardado o el de su última tarjeta."""
+    current = load_state()
+    if name := _saved_account_names(current).get(profile_key(account)):
+        return name
+    tiles = _clean_tiles(current.get("lastTiles"))
+    for service, prefix in (("claude", "Claude · "), ("codex", "Codex · ")):
+        name = ((tiles.get(tile_key(service, account)) or {}).get("tile") or {}).get("name")
+        if isinstance(name, str) and name.startswith(prefix) and not name.startswith(prefix + "cuenta ") and "@" not in name:
+            return name[len(prefix):]
+    return None
 
 
 def short_name(email: str | None, account: str | None) -> str:
@@ -270,6 +297,8 @@ def short_name(email: str | None, account: str | None) -> str:
     if account:
         with _known_lock:
             known = _known_names.get(account)
+        if not known and (known := saved_name(account)):
+            remember_name(account, known)
         return known or ("cuenta " + profile_key(account)[-8:])
     return "sin identificar"
 
@@ -328,16 +357,51 @@ def set_tile_alias(key, name) -> dict:
                 old_name = item["name"]
                 item["customName"] = clean_name
                 item["name"] = format_tile_name(item["defaultName"], clean_name, item["service"])
-                renamed[old_name] = item["name"]
-                single = {"claude": "Claude Code", "codex": "Codex"}.get(item["service"])
-                if single and clean_name:
-                    renamed.setdefault(single, item["name"])  # con una sola cuenta el historial se llamaba así
+                if item["service"] not in ("claude", "codex"):  # el historial de estas lo sigue follow_streams()
+                    renamed[old_name] = item["name"]
     if renamed:
         # Los planes de Mi perfil se guardan por nombre de cuenta: renombrarla dejaba el precio configurado
         # sin cuenta y el ROI volvía a «sin plan».
         from chostoken import profile as profile_mod
         utils.safe("planes del perfil", None, profile_mod.rename_plans, renamed)
     return get_alias_payload()
+
+
+_plans_revision = 0
+
+
+def plans_revision() -> int:
+    """Cambia cuando un plan guardado pasa a otro nombre: el panel vuelve entonces a pedir el perfil."""
+    return _plans_revision
+
+
+def follow_streams(streams: dict, first_days: dict | None = None) -> None:
+    """Lleva el plan de cada cuenta al nombre que tiene ahora su historial.
+
+    Los planes se guardan por nombre, y el de una misma cuenta cambia: «Claude Code» si es la única, «Claude · Ana» en
+    cuanto entras con otra, o el que le pongas. Se sigue a la cuenta por su clave anónima (`streamNames`).
+
+    `first_days` es el primer día con uso de cada cuenta. Un plan guardado como «Claude Code» antes de que existiera
+    `streamNames` es de la única cuenta que había entonces: la del historial más antiguo. Si dos empatan, no se toca."""
+    global _plans_revision
+    if _state_read_only or not streams:
+        return
+    stored = load_state().get("streamNames")
+    saved = {k: v for k, v in (stored.items() if isinstance(stored, dict) else ()) if isinstance(k, str) and isinstance(v, str)}
+    if all(saved.get(key) == name for key, name in streams.items()):
+        return
+    from chostoken import profile as profile_mod
+    renamed = {saved[key]: name for key, name in streams.items() if key in saved and saved[key] != name}
+    for service, single in (("claude", "Claude Code"), ("codex", "Codex")):
+        known = [key for key in {**saved, **streams} if key.startswith(service + ":")]
+        if single in streams.values() or any(key in saved for key in known):
+            continue
+        dated = sorted((first_days[key], key) for key in known if (first_days or {}).get(key))
+        if dated and (len(dated) == 1 or dated[0][0] < dated[1][0]):
+            renamed[single] = streams[dated[0][1]]
+    if profile_mod.rename_plans(renamed):
+        _plans_revision += 1
+    save_state("streamNames", {**saved, **streams})
 
 
 # ---------------------------------------------------------------- tarjetas ocultas y recordadas
@@ -519,7 +583,14 @@ def _remember_tiles(tiles: list) -> list:
             del saved[tile["name"]]
             saved.setdefault(key, legacy)
             changed = True
-        if (tile.get("status") == "ok" and tile.get("windows")) or tile.get("status") == "paused":
+        if (tile.get("status") == "paused" and key.startswith("codex:")
+                and ((saved.get(key) or {}).get("tile") or {}).get("windows")):
+            # Codex «en pausa» solo significa que ahora no hay lectura, p. ej. por haber entrado con otra cuenta: no
+            # puede borrar la última buena de esta.
+            stale = stale_tile(saved[key])
+            stale["name"] = tile["name"]
+            out.append(stale)
+        elif (tile.get("status") == "ok" and tile.get("windows")) or tile.get("status") == "paused":
             seen_at = now if not tile.get("cachedAt") else (utils.parse_time(tile["cachedAt"]).timestamp() if utils.parse_time(tile["cachedAt"]) else now)
             entry = {"tile": without_forecast(tile), "seenAt": seen_at}
             previous = saved.get(key, {})
@@ -537,11 +608,14 @@ def _remember_tiles(tiles: list) -> list:
         else:
             out.append(tile)
     detached = unlinked_profiles()
+    used = load_state().get("streamNames")  # una cuenta con historial no caduca: solo cambia de cuenta quien la usa
+    used = used if isinstance(used, dict) else {}
     for key, entry in list(saved.items()):
         if key in present:
             continue
         name = (entry.get("tile") or {}).get("name") or key
-        if any(detached_tile(name, profile) for profile in detached) or now - entry.get("seenAt", 0) > KEEP_TILE_DAYS * 86400:
+        if any(detached_tile(name, profile) for profile in detached) or (
+                key not in used and now - entry.get("seenAt", 0) > KEEP_TILE_DAYS * 86400):
             del saved[key]
             changed = True
         elif (entry.get("tile") or {}).get("name", key) not in shown:

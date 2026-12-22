@@ -57,6 +57,28 @@ class ProjectData(unittest.TestCase):
         [project] = summary.usage_summary((rows,))["projectsIndex"]
         self.assertIn("Codex", [s[6] for s in project["sessions"]["all"]])
 
+    def test_hoy_es_un_periodo_mas(self):
+        rows = [usage_row(3, "larga", m, tokens=9) for m in range(0, 60, 5)] + [usage_row(0, "hoy", tokens=4)]
+        [project] = summary.usage_summary((rows,))["projectsIndex"]
+        self.assertEqual([(s[0], s[3]) for s in project["sessions"]["1"]], [(day_ago(0), 4)])
+
+    def test_consumo_diario_por_cuenta(self):
+        rows = [usage_row(1, "a", tokens=10, tool="Claude · Ana"), usage_row(1, "b", tokens=5, tool="Claude · Trabajo"),
+                usage_row(2, "c", tokens=7, tool="Claude · Ana")]
+        spend = summary.usage_summary((rows,))["spend"]
+        self.assertEqual({tool: {day: v[0] for day, v in days.items()} for tool, days in spend["tools"].items()},
+                         {"Claude · Ana": {day_ago(1): 10, day_ago(2): 7}, "Claude · Trabajo": {day_ago(1): 5}})
+        self.assertEqual(spend["tools"]["Claude · Ana"][day_ago(1)][2], 10, "sin tarifa conocida, no es un coste de 0")
+        for day in spend["days"]:
+            self.assertEqual(sum(p["tokens"] for p in day["providers"]),
+                             sum(days.get(day["date"], [0])[0] for days in spend["tools"].values()))
+
+    def test_la_cuenta_publica_no_lleva_su_identificador(self):
+        out = server._public_account("claude", {"account": "uuid-secreto", "name": "Ana", "stream": "Claude Code"})
+        self.assertEqual(out, {"account": True, "name": "Ana", "stream": "Claude Code",
+                               "key": state.tile_key("claude", "uuid-secreto")})
+        self.assertIsNone(server._public_account("codex", {"account": None, "name": "?"})["key"])
+
     def test_sesiones_de_un_dia(self):
         rows = [usage_row(1, "a", tokens=10), usage_row(1, "b", tokens=90, folder="/x/otra"), usage_row(3, "a", tokens=7)]
         out = summary.usage_summary((rows,))
@@ -224,6 +246,109 @@ console.log(JSON.stringify({
         self.assertEqual((out["week"], out["quarter"], out["filtered"], out["none"]), ("b", "a", 0, 0))
 
 
+    def test_estado_de_la_cuota_y_columnas(self):
+        out = self.run_js("""
+const { state } = await import(base + "/state.js"), tiles = await import(base + "/tiles.js");
+state.notifyLowPercent = 20;
+const w = (...used) => used.map((usedPercent, i) => ({ label: i ? "5 hours" : "weekly", usedPercent }));
+console.log(JSON.stringify({
+  states: [w(10, 20), w(85, 10), w(95, 10), w(10, 100), []].map(x => tiles.quotaState(x)),
+  models: [tiles.quotaState(w(100, 10), "models"), tiles.quotaState(w(100, 100), "models")],
+  badges: ["ok", "out"].map(level => tiles.stateBadge(level).includes("<svg")),
+}));""")
+        self.assertEqual(out["states"], ["ok", "low", "critical", "out", "unknown"])
+        self.assertEqual(out["models"], ["partial", "out"], "agotar un modelo no agota los demás")
+        self.assertEqual(out["badges"], [False, True], "el aviso no depende solo del color")
+
+    def test_grafico_por_cuentas(self):
+        out = self.run_js("""
+const { state } = await import(base + "/state.js"), charts = await import(base + "/charts.js");
+const day = (tokens, unpriced = 0) => [tokens, tokens / 100, unpriced, 1, 1, 2];
+state.data = { refreshedAt: "2026-12-21T12:00:00" };
+state.period = 7;
+const spend = { providers: [], days: [{ date: "2026-12-20", providers: [{ provider: "anthropic", tokens: 1000 }, { provider: "openai", tokens: 10 }] }],
+  tools: { "Codex": { "2026-12-20": day(10) }, "Claude · Ana": { "2026-12-20": day(900) }, "Claude · Trabajo": { "2026-12-20": day(100) } } };
+const view = () => { const c = charts.chartData(spend); return [c.series.map(s => s.id), c.total, c.peak, c.filtered, c.days.at(-2).everyone]; };
+const all = view();
+state.hiddenSeries = new Set(["Claude · Ana", "Claude · Trabajo"]);
+const codex = view();
+state.hiddenSeries = new Set(Object.keys(spend.tools));
+const none = view();
+state.hiddenSeries = new Set();
+delete spend.tools;
+console.log(JSON.stringify({ all, codex, none, families: view() }));""")
+        self.assertEqual(out["all"], [["Claude · Ana", "Claude · Trabajo", "Codex"], 1010, 1010, False, 1010])
+        self.assertEqual(out["codex"], [["Codex"], 10, 10, True, 1010], "sin la cuenta que domina, el eje se ajusta a las demás")
+        self.assertEqual(out["none"], out["all"])
+        self.assertEqual(out["families"][0], ["anthropic", "openai"])
+
+    def test_bienvenida_solo_sin_datos(self):
+        out = self.run_js("""
+const { isNewUser } = await import(base + "/tiles.js");
+const login = { name: "Gemini CLI", status: "error", windows: [], error: "Abre «gemini» en la terminal e inicia sesión con Google" };
+const used = { days: [{ date: "2026-12-20", providers: [{ provider: "openai", tokens: 5 }] }] };
+console.log(JSON.stringify([{}, { providers: [login], spend: { days: [] } }, { providers: [login], spend: used },
+  { providers: [{ name: "Claude", windows: [{ usedPercent: 0 }] }] }, { providers: [{ ...login, error: "Actualizando…" }] },
+  { providers: [{ name: "Gemini", layout: "app" }] }, { providers: [login], dataWarnings: [{ source: "Codex" }] }].map(isNewUser)));""")
+        self.assertEqual(out, [True, True, False, False, False, False, False])
+
+    def test_barras_hasta_un_mes(self):
+        out = self.run_js("""
+const { state } = await import(base + "/state.js"), { inBars } = await import(base + "/charts.js");
+const view = mode => { state.chartMode = mode; return [1, 7, 30, 31, 90].map(inBars); };
+console.log(JSON.stringify([view("auto"), view("bars"), view("area")]));""")
+        self.assertEqual(out, [[True, True, True, True, False], [True] * 5, [True, False, False, False, False]])
+
+    def test_semana_por_horas(self):
+        out = self.run_js("""
+const { state } = await import(base + "/state.js"), data = await import(base + "/profile-data.js"), plot = await import(base + "/profile-plot.js");
+const hour = (h, n) => Array.from({ length: 24 }, (_, i) => i === h ? n : 0);
+state.data = { refreshedAt: "2026-12-21T12:00:00", profile: { today: "2026-12-21", streams: [{ name: "Claude Code", service: "claude", tokens: 0,
+  days: { "2026-12-14": Array(14).fill(0), "2026-12-21": Array(14).fill(0) }, models: {}, hours: {}, sessions: [], acts: {}, projects: {}, agents: {}, measures: [],
+  hourTokens: { "2026-12-14": hour(9, 5), "2026-12-20": hour(23, 4), "2026-12-21": hour(9, 7), "2026-01-05": hour(3, 99) } }] } };
+state.pfState = { services: [], off: [], period: "30", mode: "daily", mix: "all" };
+state.pfMemo = { key: null, value: null };
+const a = data.pfCurrent();
+a.color = "#acacff";
+console.log(JSON.stringify([a.weekHours[1][9], a.weekHours[0][23], a.weekHours.flat().reduce((x, y) => x + y, 0), (plot.pfWeekHtml(a).match(/data-slot/g) || []).length]));""")
+        self.assertEqual(out, [12, 4, 16, 168], "los lunes se suman, el domingo es el día 0 y lo de fuera del periodo no cuenta")
+
+    def test_filtro_de_proyectos_por_cuenta(self):
+        out = self.run_js("""
+const { toolOptions } = await import(base + "/projects.js");
+const entry = (...tools) => ({ tools: tools.map(tool => ({ tool })) });
+console.log(JSON.stringify(toolOptions([entry("Claude · Ana", "Codex"), entry("Claude · Trabajo", "Claude · Ana")]).map(o => o.value)));""")
+        self.assertEqual(out, ["claude", "=Claude · Ana", "=Claude · Trabajo", "codex"])
+
+    def test_cuentas_junta_cuota_e_historial(self):
+        out = self.run_js("""
+const { accountCards } = await import(base + "/accounts.js");
+const past = (service, name, key) => ({ service, name, key, account: Boolean(key), stream: service + " · " + name, models: [] });
+const cards = accountCards({
+  providers: [{ name: "Claude · Ana", key: "claude:1", windows: [] }, { name: "Codex", status: "error", windows: [] }, { name: "Gemini", layout: "app" }],
+  claudeAccounts: [past("Claude", "Ana", "claude:1"), past("Claude", "Antigua", "claude:2")], codexAccounts: [past("Codex", "Bea", "codex:3")],
+  openers: { "claude:1": { provider: "claude", alias: "ana" } } });
+console.log(JSON.stringify(cards.map(c => [c.name, c.key, Boolean(c.tile), c.past?.name || null, c.open?.alias || null])));""")
+        self.assertEqual(out, [["Claude · Ana", "claude:1", True, "Ana", "ana"], ["Codex", "codex:3", True, "Bea", None],
+                               ["Claude · Antigua", "claude:2", False, "Antigua", None]])
+
+    def test_el_perfil_no_cuenta_los_dias_anteriores_al_primer_registro(self):
+        out = self.run_js("""
+const { state } = await import(base + "/state.js"), data = await import(base + "/profile-data.js");
+const day = tokens => [tokens, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+const run = (days, period) => {
+  state.data = { refreshedAt: "2026-12-21T12:00:00", profile: { today: "2026-12-21", streams: [{ name: "Claude Code", service: "claude",
+    tokens: 0, days, models: {}, hours: {}, hourTokens: {}, sessions: [], acts: {}, projects: {}, agents: {}, measures: [] }] } };
+  state.pfState = { services: [], off: [], period, mode: "daily", mix: "all" };
+  state.pfMemo = { key: null, value: null };
+  const a = data.pfCurrent();
+  return [a.active, a.span, a.rangeDays, a.previous?.unknown ?? null, data.pfCumulative(a).points.length];
+};
+console.log(JSON.stringify([run({ "2026-12-12": day(50), "2026-12-21": day(50) }, "365"), run({ "2026-11-01": day(5), "2026-12-21": day(5) }, "7")]));""")
+        self.assertEqual(out[0], [2, 10, 365, True, 10])
+        self.assertEqual(out[1], [1, 7, 7, False, 7])
+
+
 class DesignTokens(unittest.TestCase):
     def test_escala_de_letra_y_radios(self):
         import re
@@ -235,7 +360,40 @@ class DesignTokens(unittest.TestCase):
                 for part in value.split():
                     self.assertRegex(part, r"^(var\(--radius(-\w+)?\)|inherit|0)$", f"{name}: usa los radios de tokens.css")
         tokens = (ROOT / "web/css/tokens.css").read_text(encoding="utf-8")
-        self.assertGreaterEqual(min(int(n) for n in re.findall(r"--fs-\w+: (\d+)px", tokens)), 11)
+        self.assertGreaterEqual(min(int(n) for n in re.findall(r"--fs-\w+: (\d+)px", tokens)), 12)
+
+    def test_espacios_tiempos_pesos_y_sombras(self):
+        import re
+        for name in ("base.css", "profile.css"):
+            css = (ROOT / "web/css" / name).read_text(encoding="utf-8")
+            for value in re.findall(r"(?<![\w-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z-]+)?:\s*([^;}]+)", css):
+                loose = [int(n) for n in re.findall(r"(?<![\w.-])-?(\d+)px", value) if "clamp(" not in value]
+                self.assertFalse([n for n in loose if 1 < n <= 32], f"{name}: «{value}» usa los espacios --sp-* de tokens.css")
+            for value in re.findall(r"font-weight:\s*([^;}]+)", css):
+                self.assertRegex(value, r"^(var\(--fw-\w+\)|inherit)$", f"{name}: usa los pesos de tokens.css")
+            for value in re.findall(r"(?<![\w-])(?:transition|animation):\s*([^;}]+)", css):
+                if "infinite" not in value:  # lo que da vueltas o late lleva su propio ritmo
+                    self.assertNotRegex(value, r"\d\s*m?s\b", f"{name}: usa los tiempos de tokens.css")
+            for value in re.findall(r"box-shadow:\s*([^;}]+)", css):
+                self.assertRegex(value, r"^(var\(--[\w-]+\)|none|0 0 0 |0 0 \dpx |inset )", f"{name}: usa las sombras de tokens.css")
+
+    def test_un_solo_tema_claro_y_campos_visibles(self):
+        import re
+        tokens = (ROOT / "web/css/tokens.css").read_text(encoding="utf-8")
+        self.assertNotIn("prefers-color-scheme", re.sub(r"/\*.*?\*/", "", tokens, flags=re.S))
+        dark, light = tokens.split(':root[data-scheme="light"]')
+
+        def luminance(color):
+            parts = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            r, g, b = (c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in parts)
+            return .2126 * r + .7152 * g + .0722 * b
+
+        for theme in (dark, light):
+            colors = dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6});", theme))
+            border = luminance(colors["field-border"])
+            for back in ("card", "platter", "surface-inset", "bg"):
+                high, low = sorted((border, luminance(colors[back])), reverse=True)
+                self.assertGreaterEqual((high + .05) / (low + .05), 3, f"borde de campo sobre --{back}")
 
 
 if __name__ == "__main__":

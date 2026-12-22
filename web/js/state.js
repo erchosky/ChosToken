@@ -5,11 +5,11 @@ import {
   STRINGS,
   t,
   getLang,
-  getLocale,
   integerFormat,
   decimalFormat,
   decimal2Format,
   formatShortDate,
+  localNumber,
   formatCurrencyValue,
 } from "./i18n.js";
 
@@ -38,7 +38,7 @@ let savedCurrency = "EUR";
 let savedWater = "total";
 let savedTheme = "system";
 let savedTileView = "detailed";
-let savedPf = { services: [], off: [], period: "365", mode: "daily", mix: "all" };
+let savedPf = { services: [], off: [], period: "365", mode: "daily", mix: "all", hours: "clock" };
 let savedPfRange = null;
 let pfStoredLocally = false;
 
@@ -63,6 +63,7 @@ try {
     }
     if (["daily", "weekly", "cumulative"].includes(pf.mode)) savedPf.mode = pf.mode;
     if (["all", "nocache"].includes(pf.mix)) savedPf.mix = pf.mix;
+    if (["clock", "week"].includes(pf.hours)) savedPf.hours = pf.hours;
   }
 } catch { /* Sin almacenamiento local. */ }
 
@@ -99,8 +100,12 @@ export const state = {
   mini: false,
   projectTool: "",
   projectPeriod: "30",
+  projectSort: "tokens",
+  projectSortReverse: false,
   projectShowAll: false,
   chart: null,
+  chartMode: "auto",  // barras hasta un mes y áreas en periodos más largos, salvo que se elija otra cosa
+  hiddenSeries: new Set(),  // cuentas apagadas en el gráfico: solo para esta ventana
   selectedDay: null,
   pfState: savedPf,
   pfCustomRange: savedPfRange,
@@ -120,13 +125,15 @@ export const hooks = {
   render: () => {},
   renderView: () => {},
   load: async () => false,
+  reload: async () => false,
 };
 
 // Memorización de vistas pintadas.
 export const rendered = new Map();
-export function clearRendered() {
+export function clearRendered({ keepProfile = false } = {}) {
   rendered.clear();
-  state.pfMemo = { key: null, value: null };
+  // Un cambio de tema solo cambia colores: las cuentas de Perfil siguen valiendo.
+  if (!keepProfile) state.pfMemo = { key: null, value: null };
 }
 
 export function changed(part, ...inputs) {
@@ -170,6 +177,16 @@ export function renderFocusedMarkup(root, markup, keyAttr, fallback) {
   }
 }
 
+// Nombres nuevos de las cuentas en las tarjetas ya pintadas, sin esperar a la siguiente lectura del motor.
+export function renameTiles(accounts) {
+  if (!state.data?.providers || !Array.isArray(accounts)) return;
+  const names = new Map(accounts.map(item => [item.key, item.name]));
+  state.data.providers = state.data.providers.map(p => {
+    const name = p.key && names.get(p.key);
+    return name && name !== p.name ? { ...p, name } : p;
+  });
+}
+
 export const modalOpeners = new WeakMap();
 export function showChosDialog(dialog, opener) {
   modalOpeners.set(dialog, { opener, key: opener?.dataset?.selectProfile });
@@ -179,7 +196,16 @@ export function showChosDialog(dialog, opener) {
 
 // Paleta de colores ligada a variables CSS (se refresca al cambiar de tema).
 const palette = new Map();
+const PALETTE_NAMES = [
+  "--accent", "--chart-grid", "--dur-slow", "--ease", "--claude", "--codex", "--critical", "--dim", "--faint", "--gemini", "--pf-clock-ring",
+  "--pf-crosshair", "--pf-empty-cell", "--pf-milestone-line", "--ring-track", "--warn",
+];
 export function css(name) {
+  if (!palette.size) {
+    // Todos de una vez: leídos de uno en uno, entre cambios de la página, cada uno recalculaba los estilos enteros.
+    const style = getComputedStyle(document.documentElement);
+    for (const known of PALETTE_NAMES) palette.set(known, style.getPropertyValue(known).trim());
+  }
   if (!palette.has(name)) {
     palette.set(name, getComputedStyle(document.documentElement).getPropertyValue(name).trim());
   }
@@ -189,12 +215,14 @@ export function clearPalette() {
   palette.clear();
 }
 
-export function isLightTheme() {
-  const attr = document.documentElement.dataset.theme;
-  if (attr === "light") return true;
-  if (attr === "dark") return false;
-  return window.matchMedia?.("(prefers-color-scheme: light)").matches ?? false;
+// Tema que toca según lo elegido y el sistema; lo mismo hace dashboard.html antes de pintar nada.
+export function syncScheme() {
+  const system = window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark";
+  document.documentElement.dataset.scheme = state.theme === "light" || state.theme === "dark" ? state.theme : system;
+  clearPalette();
 }
+
+export const isLightTheme = () => document.documentElement.dataset.scheme === "light";
 
 export function getColors() {
   return {
@@ -257,11 +285,12 @@ export function toolColor(tool) {
   if (tool.startsWith("Claude")) {
     const names = (state.data?.claudeAccounts || []).map(a => "Claude · " + (a.account ? a.name : "sin identificar"));
     const i = Math.max(0, names.indexOf(tool));
-    return [colors.claude, "#ffc4a0", "#ce774f", "#9aa0b4"][tool.includes("sin identificar") ? 3 : Math.min(i, 2)];
+    const light = isLightTheme();
+    return [colors.claude, light ? "#8f3514" : "#ffc4a0", light ? "#f2a283" : "#b8643f", "#9aa0b4"][tool.includes("sin identificar") ? 3 : Math.min(i, 2)];
   }
   if (tool.startsWith("Codex")) {
     const names = (state.data?.codexAccounts || []).map(a => "Codex · " + a.name);
-    return [colors.codex, "#a2edd8", "#4aaf90"][Math.min(Math.max(0, names.indexOf(tool)), 2)];
+    return [colors.codex, isLightTheme() ? "#00493a" : "#b4f3e1", isLightTheme() ? "#5fbfa5" : "#2f8f74"][Math.min(Math.max(0, names.indexOf(tool)), 2)];
   }
   if (tool.startsWith("Antigravity")) return colors.gemini;
   if (tool.startsWith("Gemini CLI")) return isLightTheme() ? "#3b82f6" : "#8fbcff";
@@ -409,7 +438,7 @@ export function formatEquivWater(ml) {
 export function formatPct(v, digits = 0) {
   if (typeof v !== "number" || !Number.isFinite(v)) return "—";  // antes lanzaba TypeError y vaciaba la sección
   if (v > 0 && v < 0.1) return t("common.lessThanTenth");
-  return t("common.pct", { value: v.toLocaleString(getLocale(), { maximumFractionDigits: digits }) });
+  return t("common.pct", { value: localNumber(v, { maximumFractionDigits: digits }) });
 }
 
 // Los mensajes de las tarjetas llegan del motor en español: se traducen por texto exacto.

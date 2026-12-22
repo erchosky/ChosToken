@@ -1,27 +1,20 @@
 // Vista rápida de la barra de menús: solo cuotas y reinicios, en una ventanita, con un botón para abrir el panel entero.
 import { t, formatTime } from "./i18n.js";
-import { state, hooks, rendered, byId, esc, updateText, colorOf, brandIcon, icon, localizeServerError } from "./state.js";
-import { compactReset, forecastLine, formatQuota, remainingOf, slotLabel, sortProviders, tightestWindow, tone } from "./tiles.js";
+import { state, hooks, rendered, byId, esc, updateText, colorOf, brandIcon, localizeServerError } from "./state.js";
+import { cachedAgo, forecastLine, quotaRow, sortProviders, tightestWindow } from "./tiles.js";
 
 const send = message => window.webkit?.messageHandlers?.chostoken?.postMessage(message);
 
-function windowRow(w, brand) {
-  const left = remainingOf(w), color = tone(left);
-  return `<div class="mini-window">
-    <span>${esc(slotLabel(w))}</span>
-    <div class="mini-bar" aria-hidden="true"><i style="width:${left ?? 0}%;background:${color || brand}"></i></div>
-    <b style="color:${color || "inherit"}">${formatQuota(left)}</b>
-    <span class="mini-reset">${icon("clock")}${compactReset(w)}</span>
-  </div>`;
-}
-
 function accountRow(p) {
   const windows = p.windows || [], brand = colorOf(p.name);
-  const old = p.offline || p.stale;
+  // Como en Resumen: también es antigua la copia que guarda Claude Code o el último registro de Codex.
+  const old = p.offline || p.stale || p.cachedAt;
+  const reading = !old ? "" : [t(p.source === "session" && !p.offline && !p.stale ? "tiles.recentLog" : "ui.cached"),
+    p.cachedAt ? cachedAgo(p.cachedAt) : ""].filter(Boolean).join(" · ");
   const lead = windows.length ? tightestWindow(windows) : null;
-  const rows = lead ? [lead, ...windows.filter(w => w !== lead)].map(w => windowRow(w, brand)).join("") : "";
+  const rows = lead ? [lead, ...windows.filter(w => w !== lead)].map(w => quotaRow(w, brand)).join("") : "";
   return `<article class="mini-account${lead ? "" : " is-idle"}" style="--brand:${brand}">
-    <h2>${brandIcon(p.name)}<span class="acct-mask">${esc(p.name)}</span>${old ? `<small>${esc(t("ui.cached"))}</small>` : ""}</h2>
+    <h2>${brandIcon(p.name)}<span class="acct-mask">${esc(p.name)}</span>${reading ? `<small>${esc(reading)}</small>` : ""}</h2>
     ${rows || `<p>${esc(localizeServerError(p.error) || t("tiles.noLimits"))}</p>`}
     ${old || !lead ? "" : forecastLine(windows)}
   </article>`;

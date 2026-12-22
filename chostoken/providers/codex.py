@@ -16,7 +16,7 @@ import time
 import urllib.error
 import urllib.request
 
-from chostoken import impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
+from chostoken import history, impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
 
 
 _CODEX_USAGE_KEYS = ("input_tokens", "cached_input_tokens", "output_tokens", "cache_write_input_tokens")
@@ -89,6 +89,7 @@ def parse_codex_session(path: str):
     previous = {}
     model, cwd, account, session_id = "gpt", "", None, utils.private_text(Path(path).stem)
     subagent, events, compacted = False, {}, 0
+    own_header, parent = False, None
     malformed = False
     log_key = path + "#sesion"
     try:
@@ -96,7 +97,7 @@ def parse_codex_session(path: str):
             prior = utils.resume_log(handle, log_key)
             if prior:
                 (records, last_limits, account, session_id, model, cwd,
-                 previous_total, previous, subagent, events, compacted) = prior
+                 previous_total, previous, subagent, events, compacted, own_header, parent) = prior
                 records = records.copy()
                 events = events.copy()
             for raw in handle:
@@ -124,8 +125,16 @@ def parse_codex_session(path: str):
                     cwd = utils.safe_label(payload.get("cwd")) or cwd
                     continue
                 if shape == "session_meta":
+                    header_id = utils.safe_label(payload.get("id"))
+                    if own_header and header_id and header_id != session_id:
+                        # Un subagente (o una sesión bifurcada) copia detrás de su cabecera la de la sesión de la que
+                        # sale. No es la suya: con ella pasaba por una copia de la principal y sus tokens se perdían.
+                        parent = parent or header_id
+                        account = account or utils.safe_label(payload.get("creator_account_id"))
+                        continue
+                    own_header = True
                     account = utils.safe_label(payload.get("creator_account_id")) or account
-                    session_id = utils.safe_label(payload.get("id")) or session_id
+                    session_id = header_id or session_id
                     cwd = utils.safe_label(payload.get("cwd")) or cwd
                     source = payload.get("source")
                     subagent = subagent or (isinstance(source, dict) and "subagent" in source)
@@ -177,10 +186,10 @@ def parse_codex_session(path: str):
             if malformed and not records and not last_limits:
                 return None
             utils.mark_log(handle, log_key, (records, last_limits, account, session_id, model, cwd,
-                                             previous_total, previous, subagent, events, compacted))
+                                             previous_total, previous, subagent, events, compacted, own_header, parent))
     except OSError:
         return None
-    return (records, last_limits, account, session_id), (subagent, _finalize_codex_events(events))
+    return (records, last_limits, account, session_id), (subagent, _finalize_codex_events(events)), parent
 
 
 def parse_codex_file(path: str):
@@ -195,10 +204,11 @@ def parse_codex_activity(path: str):
     return result[1] if result is not None else None
 
 
-# version=2: reinicios relativos («resets_in_seconds»). version=3: carpeta en las llamadas a MCP. Solo se vuelve a leer Codex, no toda la caché.
-codex_session_files = utils.FileCache(parse_codex_session, version=3)
-codex_files = utils.FileCache(parse_codex_file, version=3)
-codex_activity_files = utils.FileCache(parse_codex_activity, version=3)
+# version=2: reinicios relativos («resets_in_seconds»). version=3: carpeta en las llamadas a MCP. version=4: los subagentes
+# conservan su propia sesión. Solo se vuelve a leer Codex, no toda la caché.
+codex_session_files = utils.FileCache(parse_codex_session, version=4)
+codex_files = utils.FileCache(parse_codex_file, version=4)
+codex_activity_files = utils.FileCache(parse_codex_activity, version=4)
 
 
 def jwt_claims(token: str) -> dict:
@@ -330,6 +340,17 @@ def codex_windows(limits: dict) -> list:
     return windows
 
 
+# Nombres de los planes como los enseña Codex. Uno desconocido se muestra tal cual, sin precio.
+CODEX_PLANS = {"free": "Free", "go": "Go", "plus": "Plus", "prolite": "Pro 100", "pro": "Pro 200", "promax": "Pro 500",
+               "team": "Business", "self_serve_business_usage_based": "Business", "self_serve_business_prolite": "Business Premium",
+               "business": "Enterprise", "enterprise": "Enterprise", "edu": "Edu"}
+
+
+def plan_name(plan) -> str | None:
+    text = plan.strip().lower() if isinstance(plan, str) else ""
+    return CODEX_PLANS.get(text) or text.replace("_", " ").title() or None
+
+
 _codex_live_cache: dict = {"at": 0.0, "value": {}}
 
 
@@ -441,6 +462,16 @@ def _copy_score(path, rows, current):
     return score
 
 
+def _without_copied(rows, parent_rows):
+    """Quita los consumos que una sesión bifurcada trae copiados del principio de la sesión de la que sale."""
+    copied = 0
+    for own, other in zip(rows, parent_rows):
+        if own[4] != other[4] or own[6] != other[6]:
+            break
+        copied += 1
+    return rows[copied:] if copied else rows
+
+
 def _session_part(session, rows, tool, subagent, today, cutoff, current):
     key = (tool, subagent, today, cutoff, pricing.PRICES["version"], utils._zone)
     cached = _codex_parts.get(session)
@@ -462,7 +493,8 @@ def _session_part(session, rows, tool, subagent, today, cutoff, current):
         cost = pricing.cost_of(model, breakdown)
         imp = impact.impact_of(family, model, breakdown, tokens)
         out.append((day, family, tool, model, tokens, cwd, cost, imp,
-                    profile_mod.activity_meta(row[7] if len(row) > 7 else None, session_key, breakdown, subagent)))
+                    profile_mod.activity_meta(row[7] if len(row) > 7 else None, session_key, breakdown, subagent,
+                                              row[8] if len(row) > 8 else 1)))
         utils.add_cost(stats, day, cutoff, today, cost, tokens)
         stats["total"] += tokens
         stats["first"], stats["last"] = min(stats["first"], day), max(stats["last"], day)
@@ -522,9 +554,40 @@ def codex_data(live=None):
     return records, tiles, accounts
 
 
+def _codex_history_groups(sessions: dict, activity: dict, places: dict) -> dict:
+    """Lo que hay que guardar de cada sesión de Codex. Sus copias ya se han reducido a una."""
+    groups = {}
+    for session_id, (records, account) in sessions.items():
+        subagent, events = activity.get(session_id, (False, {}))
+        rows = [(account, row[7], row[1], row[3], row[5], row[4], row[6], "", subagent) for row in records if len(row) > 7]
+        if rows or events:
+            groups[frozenset((history.mark(session_id),))] = (
+                places.get(session_id) or {""}, rows,
+                [(account, kind, epoch, extra, subagent) for (kind, _), (epoch, extra) in events.items()])
+    return groups
+
+
+_archived: dict = {}  # grupo → (zona, filas guardadas, filas de Codex, ¿subagente?)
+
+
+def _archived_rows(gid: str, rows: list) -> list:
+    """Filas guardadas con la forma de las del lector. La misma lista mientras no cambien: así no se recalculan."""
+    hit = _archived.get(gid)
+    if hit is None or hit[0] != utils._zone or hit[1] is not rows:
+        hit = _archived[gid] = (utils._zone, rows, [
+            (utils.local_day_epoch(moment), family, "Codex", model, tokens, cwd, breakdown, moment, times)
+            for _, moment, family, model, cwd, tokens, breakdown, _, _, times in rows], bool(rows and rows[0][8]))
+    return hit[2]
+
+
+def _archived_subagent(gid: str) -> bool:
+    return bool(_archived.get(gid) and _archived[gid][3])
+
+
 def codex_history(profiles, files, image_files):
     names = {p["account"]: p for p in profiles if p["account"]}
-    sessions, newest, copies = {}, {}, {}
+    sessions, newest, copies, parents = {}, {}, {}, {}
+    archived_events = []
     active_scores, active_parts = {}, {}
     use_split_caches = (
         getattr(codex_files.get, "__func__", None) is not utils.FileCache.get
@@ -542,7 +605,9 @@ def codex_history(profiles, files, image_files):
                 parsed = codex_session_files.get(path, stamp)
                 if not parsed:
                     continue
-                (records, limits, account, session_id), act = parsed
+                (records, limits, account, session_id), act, parent = parsed
+                if parent:
+                    parents[session_id] = parent
             # Primero el historial más íntegro; mtime/ruta solo desempatan copias equivalentes.
             score = (*_copy_score(path, records, active_scores),
                      len(records), account is not None, stamp[0] if stamp else 0, str(path))
@@ -566,6 +631,24 @@ def codex_history(profiles, files, image_files):
             if limits and (explicit or default) == account and (
                     account not in newest or limits[0] > newest[account][0]):
                 newest[account] = limits
+    originals = {session_id: sessions[session_id][0] for session_id in sessions}
+    for session_id, parent in parents.items():
+        if parent in originals:
+            records, account = sessions[session_id]
+            sessions[session_id] = (_without_copied(records, originals[parent]), account)
+    places: dict = {}
+    for _, paths in files:
+        for path, stamp in paths:
+            parsed = codex_session_files.get(path, stamp) if not use_split_caches else None
+            if parsed:
+                places.setdefault(parsed[0][3], set()).add(history.place("codex", path))
+    live, current, acts = {history.mark(session_id) for session_id in sessions}, dict(sessions), dict(activity)
+    if not use_split_caches:
+        history.later("codex", lambda: (_codex_history_groups(current, acts, places), live))
+    for gid, rows, events in history.absent("codex", live):
+        owner = next((row[0] for row in (*rows, *events)), None)
+        sessions["historial:" + gid] = (_archived_rows(gid, rows), owner)
+        archived_events.append((owner, gid, events))
     accounts = {a for _, a in sessions.values()} | set(names)
     several = len([a for a in accounts if a]) > 1
 
@@ -607,14 +690,21 @@ def codex_history(profiles, files, image_files):
     for session_id, (records, account) in sessions.items():
         tool = f"Codex · {display_labels[account]}" if several or account in custom_accounts else "Codex"
         subagent, events = activity.get(session_id, (False, {}))
+        if session_id.startswith("historial:") and records:
+            subagent = _archived_subagent(session_id[10:])
         for (kind, uid), (epoch, extra) in events.items():
             codex_events.append((tool, kind, epoch, extra, f"{session_id}:{uid}", subagent))
         if records:
             output, partial = _session_part(session_id, records, tool, subagent, today, cutoff, active_parts)
             out.extend(output)
             entry = summary.setdefault(account, {"service": "Codex", "account": account, "name": display_labels[account],
-                                                 "plan": (names.get(account) or {}).get("plan"), "models": {}})
+                                                 "stream": tool,
+                                                 "plan": plan_name((names.get(account) or {}).get("plan")), "models": {}})
             _merge_stats(entry, partial)
+    for account, gid, events in archived_events:
+        tool = f"Codex · {display_labels[account]}" if several or account in custom_accounts else "Codex"
+        codex_events.extend((tool, event[1], event[2], history.event_extra(event), f"{gid}:{i}", bool(event[6]), event[7])
+                            for i, event in enumerate(events))
     # No conservar cuentas desvinculadas, archivos rotados ni sesiones desaparecidas.
     _codex_scores.clear()
     _codex_scores.update(active_scores)
@@ -624,7 +714,7 @@ def codex_history(profiles, files, image_files):
         # Una cuenta que solo ha generado imágenes también aparece, aunque no tenga tokens.
         entry = summary.get(account) or summary.setdefault(account, {
             "service": "Codex", "account": account, "name": display_labels.get(account) or label(account),
-            "plan": (names.get(account) or {}).get("plan"), "today": 0, "days30": 0, "total": 0,
+            "plan": plan_name((names.get(account) or {}).get("plan")), "today": 0, "days30": 0, "total": 0,
             "cost": 0.0, "cost30": 0.0, "costToday": 0.0, "first": min(days), "last": max(days), "models": {}})
         entry["images"] = {"total": len(days), "days30": sum(d >= cutoff for d in days),
                            "today": sum(d == today for d in days)}
@@ -652,7 +742,7 @@ def codex_tiles(profiles, labels, newest, live):
         name = f"Codex · {labels[account]}" if account else "Codex"
         meta = names.get(account) or {}
         tile = {"name": name, "key": state.tile_key("codex", account), "status": "ok", "windows": [],
-                "plan": (meta.get("plan") or "").title() or None}
+                "plan": plan_name(meta.get("plan"))}
         opener = profiles_cli.tool_to_open("codex", meta.get("dir"))
         if opener:
             tile["open"] = opener
@@ -664,7 +754,7 @@ def codex_tiles(profiles, labels, newest, live):
         else:
             # Una ventana cuya hora ya pasó se ha reiniciado: antes el último «97 % usado» se quedaba para siempre.
             now = dt.datetime.now(dt.timezone.utc)
-            tile["windows"] = [dict(w, usedPercent=0.0, resetsAt=None)
+            tile["windows"] = [dict(w, usedPercent=0.0, resetsAt=None, wasReset=True)
                                if (reset := utils.parse_time(w["resetsAt"])) and reset <= now else w
                                for w in codex_windows(limits[1])]
             tile["cachedAt"] = utils.iso(utils.parse_time(limits[0]))

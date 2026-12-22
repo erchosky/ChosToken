@@ -17,7 +17,7 @@ import time
 import urllib.error
 import urllib.request
 
-from chostoken import impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
+from chostoken import history, impact, pricing, profile as profile_mod, profiles_cli, quota, state, utils
 from chostoken.providers.claude_auth import (  # noqa: F401
     _services_cache,
     claude_credentials,
@@ -176,6 +176,16 @@ def _ingest_claude_activity(row: dict, message: dict | None, uid: str | None, ep
     return session, agent
 
 
+def _ingest_claude_owner(row: dict | None, reached: int, events: dict) -> None:
+    """Cuenta con la que se abrió la sesión (y con la que se reanudó, si cambió): eventos «o», solo para el motor."""
+    if row is None or row.get("type") != "bridge-session":
+        return
+    account = utils.safe_label(row.get("ownerAccountUuid"))
+    count = sum(1 for kind, _ in events if kind == "o") if account and len(account) <= 64 else None
+    if count is not None and (not count or events[("o", str(count - 1))][1] != account):
+        events[("o", str(count))] = (reached + 1 if count else 0, account)
+
+
 def parse_claude_session(path: str):
     """Pasada única unificada: tokens y actividad de una sesión de Claude Code.
 
@@ -191,8 +201,12 @@ def parse_claude_session(path: str):
                 session, agent, events = prior[1], prior[2], prior[3].copy()
             else:
                 seen, session, agent, events = {}, "", "", {}
+            reached = prior[4] if prior else 0
             for raw in handle:
                 if tool_result_line(raw):
+                    continue
+                if len(raw) < 1024 and b'"bridge-session"' in raw:
+                    _ingest_claude_owner(utils.json_object(raw), reached, events)
                     continue
                 has_usage = b'"usage"' in raw
                 # Cortocircuito: en cuanto una marca encaja ya no se recorre la línea buscando las demás.
@@ -207,6 +221,7 @@ def parse_claude_session(path: str):
                     continue
                 moment = utils.parse_time(row.get("timestamp"))
                 epoch = int(moment.timestamp()) if moment else 0
+                reached = max(reached, epoch)
                 message = row.get("message")
                 if has_usage and not _ingest_claude_usage(row, message, moment, epoch, path, seen):
                     malformed = True
@@ -215,7 +230,7 @@ def parse_claude_session(path: str):
                     session, agent = _ingest_claude_activity(row, message, uid, epoch, events, session, agent)
             if malformed and not seen:
                 return None
-            utils.mark_log(handle, log_key, (seen, session, agent, events))
+            utils.mark_log(handle, log_key, (seen, session, agent, events, reached))
     except OSError:
         return None
     return seen, (session, agent, events)
@@ -231,10 +246,10 @@ def parse_claude_activity(path: str):
     return result[1] if result is not None else None
 
 
-# version=2: las llamadas a MCP llevan la carpeta del proyecto.
-claude_session_files = utils.FileCache(parse_claude_session, version=2)
-claude_files = utils.FileCache(parse_claude_file, version=2)
-claude_activity_files = utils.FileCache(parse_claude_activity, version=2)
+# version=2: las llamadas a MCP llevan la carpeta del proyecto. version=3: cuenta con la que se abrió cada sesión.
+claude_session_files = utils.FileCache(parse_claude_session, version=3)
+claude_files = utils.FileCache(parse_claude_file, version=3)
+claude_activity_files = utils.FileCache(parse_claude_activity, version=3)
 
 
 def parse_desktop_session(path: str) -> tuple | None:
@@ -248,6 +263,10 @@ def parse_desktop_session(path: str) -> tuple | None:
 
 
 desktop_files = utils.FileCache(parse_desktop_session, version=1)
+
+
+_desktop_last: dict[str, int] = {}  # cuenta → última vez que la app de escritorio escribió algo suyo
+_owner_seen: dict[str, str] = {}  # sesión → cuenta en la última lectura de este arranque
 
 
 def desktop_sessions() -> dict[str, str]:
@@ -271,6 +290,7 @@ def desktop_sessions() -> dict[str, str]:
                     if entry.name == "account-plugins-sent.json":
                         continue
                     paths.append(entry.path)
+                    _desktop_last[account.name] = max(_desktop_last.get(account.name, 0), int(stamp[0]) if stamp else 0)
                     for session in desktop_files.get(entry.path, stamp) or ():
                         owners[session] = account.name
     desktop_files.has_failures(paths)
@@ -316,6 +336,65 @@ def timeline_owner(entries: list, moment: int, times: list[int] | None = None):
     return entries[index][1]
 
 
+def session_spans(files: list, owners: dict, timeline: dict | None, now: int | None = None) -> dict:
+    """{sesión: [(desde, cuenta)]} de las sesiones que dicen con qué cuenta se abrieron.
+
+    Al cambiar de cuenta, la app de escritorio mueve la sesión entera a la carpeta de la nueva, y con ella se le apuntaba
+    también lo gastado con la anterior. El momento del cambio es la primera sesión que se abre después con la cuenta
+    nueva o, si llega antes, la primera vez que ChosToken ve la sesión en su carpeta (`sessionMoves`). Si entonces estaba
+    cerrado, lo último que hizo la app de escritorio con la anterior."""
+    found = {}
+    for prof, paths in files:
+        for path, stamp in paths:
+            parsed = claude_session_files.get(path, stamp)
+            marks = [value for (kind, _), value in parsed[1][2].items() if kind == "o"] if parsed and parsed[1] else []
+            if not marks:
+                continue
+            moments = [row[7] for row in parsed[0].values() if row[7]]
+            start = min(moments, default=marks[-1][0])
+            found[Path(path).stem] = (start, max(moments, default=start), marks, prof)
+    opened = sorted((max(since, start), account) for session, (start, _, marks, _) in found.items() if session in owners
+                    for since, account in marks)
+    now = int(time.time()) if now is None else now
+    stored = state.load_state().get("sessionMoves")
+    moves = {k: v for k, v in (stored.items() if isinstance(stored, dict) else ())
+             if isinstance(v, list) and len(v) == 2 and quota.is_number(v[0])}
+    noted, spans = {}, {}
+    for session, (start, end, marks, prof) in found.items():
+        steps = list(marks)
+        last = max(steps[-1][0], start)
+        current = owners.get(session)
+        if current and current != steps[-1][1]:
+            key, account = history.mark(session), history.mark(current)
+            if moves.get(key, (0, None))[1] != account:
+                changed = now
+                if _owner_seen.get(session) != steps[-1][1] and last < _desktop_last.get(steps[-1][1], 0) < now:
+                    changed = _desktop_last[steps[-1][1]] + 1
+                moves[key] = noted[key] = [changed, account]
+            seen_open = next((t for t, who in opened if t > last and who == current), None)
+            steps.append((min(moves[key][0], seen_open or now), current))
+        elif not current:
+            # Sesión de la terminal: además, los cambios que ChosToken ha visto en su carpeta.
+            for since, account in (timeline or {}).get(state.profile_key(prof["dir"])) or ():
+                if last < since <= end and account != steps[-1][1]:
+                    steps.append((since, account))
+        spans[session] = steps
+        if current:
+            _owner_seen[session] = current
+    if noted:
+        state.update_state("sessionMoves", lambda saved: dict(
+            sorted({**(saved if isinstance(saved, dict) else {}), **noted}.items(), key=lambda item: item[1][0])[-1000:]))
+    return spans
+
+
+def _owner_at(steps: list, moment) -> str:
+    owner = steps[0][1]
+    for since, account in steps:
+        if moment is not None and moment >= since:
+            owner = account
+    return owner
+
+
 def claude_inventory(profiles: list) -> list:
     """Sesiones de cada perfil con su firma (ruta, firma). No lee ningún archivo."""
     return [(prof, utils.tree_files(prof["dir"] / "projects", source="Claude Code")) for prof in profiles]
@@ -356,8 +435,12 @@ def claude_records(profiles: list, files: list | None = None) -> tuple[list, lis
     return result
 
 
-def _collect_claude_sessions(files: list, owners: dict, timeline: dict | None) -> tuple[dict, list]:
-    """Recorre las sesiones de Claude en una sola pasada y deduplica registros de tokens."""
+def _collect_claude_sessions(files: list, owners: dict, timeline: dict | None, spans: dict | None = None,
+                             holders: dict | None = None) -> tuple[dict, list]:
+    """Recorre las sesiones de Claude en una sola pasada y deduplica registros de tokens.
+
+    `holders` recibe, si se pide, qué archivos contienen cada fila y cada evento (para el historial propio)."""
+    spans = spans or {}
     merged: dict = {}
     raw_activity = []
     owners_get = owners.get
@@ -376,18 +459,26 @@ def _collect_claude_sessions(files: list, owners: dict, timeline: dict | None) -
             path_owner = next((owners[part] for part in parts if part in owners), None) or owners_get(p.stem)
             # Los subagentes de Claude Code se guardan en <sesión>/subagents/agent-<id>.jsonl
             agent = p.stem if "subagents" in parts else ""
+            steps = spans.get(p.stem) or next((spans[part] for part in parts if part in spans), None)
+            here = history.mark(path) if holders is not None else None
             if activity:
                 act_session, act_agent, act_events = activity
                 is_sub = bool(agent or act_agent)
                 base_owner = owners_get(act_session) or path_owner
                 for (kind, uid), (epoch, extra) in act_events.items():
-                    owner = (base_owner
+                    if kind == "o":
+                        continue
+                    if here:
+                        holders.setdefault((kind, uid), set()).add(here)
+                    owner = ((_owner_at(steps, epoch) if steps else None) or base_owner
                              or (timeline_owner(entries, epoch, times) if entries else None) or default_owner)
                     raw_activity.append((owner, kind, epoch, extra, uid, is_sub))
             for key, row in usage_rows.items():
                 day, family, model, tokens, session, cwd, breakdown = row[:7]
                 moment = row[7] if len(row) > 7 else None
-                owner = (owners_get(session) or path_owner
+                if here:
+                    holders.setdefault(key, set()).add(here)
+                owner = ((_owner_at(steps, moment) if steps else None) or owners_get(session) or path_owner
                          or (timeline_owner(entries, moment, times) if entries and moment is not None else None)
                          or default_owner)
                 previous = merged.get(key)
@@ -398,12 +489,47 @@ def _collect_claude_sessions(files: list, owners: dict, timeline: dict | None) -
     return merged, raw_activity
 
 
+def _claude_history(files: list, owners: dict, timeline: dict | None, spans: dict) -> tuple[dict, set]:
+    """Lo que hay que guardar de los registros actuales, agrupado por qué archivos contienen cada dato."""
+    holders: dict = {}
+    merged, raw_activity = _collect_claude_sessions(files, owners, timeline, spans, holders)
+    places = {history.mark(path): history.place("claude", path) for _, paths in files for path, _ in paths}
+    groups: dict = {}
+
+    def group(key):
+        where = frozenset(holders[key])
+        if where not in groups:
+            groups[where] = ({places[item] for item in where}, [], [])
+        return groups[where]
+
+    for key, (_, family, model, tokens, owner, cwd, breakdown, moment, session, subagent) in merged.items():
+        group(key)[1].append((owner, moment, family, model, cwd, tokens, breakdown, session, subagent))
+    seen = set()
+    for owner, kind, epoch, extra, uid, subagent in raw_activity:
+        if (kind, uid) not in seen:
+            seen.add((kind, uid))
+            group((kind, uid))[2].append((owner, kind, epoch, extra, subagent))
+    return groups, _live_marks(files)
+
+
+def _live_marks(files: list) -> set:
+    return {history.mark(path) for _, paths in files for path, stamp in paths if claude_session_files.get(path, stamp)}
+
+
 def claude_records_uncached(files: list, owners: dict, timeline: dict | None = None) -> tuple[list, list]:
-    """Registros locales y el resumen histórico por cuenta de Claude."""
-    merged, raw_activity = _collect_claude_sessions(files, owners, timeline)
+    """Registros locales y el resumen histórico por cuenta de Claude, también de los registros ya borrados."""
+    spans = session_spans(files, owners, timeline)
+    merged, raw_activity = _collect_claude_sessions(files, owners, timeline, spans)
+    history.later("claude", lambda: _claude_history(files, owners, timeline, spans))
+    rows = [(*row, 1) for row in merged.values()]
+    for gid, saved_rows, saved_events in history.absent("claude", _live_marks(files)):
+        rows.extend((utils.local_day_epoch(moment), family, model, tokens, owner, cwd, breakdown, moment, session, subagent, times)
+                    for owner, moment, family, model, cwd, tokens, breakdown, session, subagent, times in saved_rows)
+        raw_activity.extend((event[0], event[1], event[2], history.event_extra(event), f"{gid}:{i}", bool(event[6]), event[7])
+                            for i, event in enumerate(saved_events))
     today = dt.datetime.now().strftime("%Y-%m-%d")
     cutoff = utils.period_start()
-    named = {value[4] for value in merged.values() if value[4]}
+    named = {row[4] for row in rows if row[4]}
     several = len(named) > 1
     custom_aliases = state.tile_aliases()
     records, accounts, labels, custom_owners = [], {}, {}, set()
@@ -425,17 +551,17 @@ def claude_records_uncached(files: list, owners: dict, timeline: dict | None = N
                                                state.ACCOUNT_NAMES.get(owner or ""), owner)
         return labels[owner]
 
-    for day, family, model, tokens, owner, cwd, breakdown, moment, session_key, subagent in merged.values():
+    for day, family, model, tokens, owner, cwd, breakdown, moment, session_key, subagent, times in rows:
         name = resolve_label(owner)
         tool = f"Claude · {name}" if several or not owner or owner in custom_owners else "Claude Code"
         cost = cost_of(model, breakdown)
         imp = impact_of(family, model, breakdown, tokens)
         records.append((day, family, tool, model, tokens, cwd, cost, imp,
-                        activity_meta(moment, session_key, breakdown, subagent)))
+                        activity_meta(moment, session_key, breakdown, subagent, times)))
         acct_key = owner or ""
         entry = accounts.get(acct_key)
         if entry is None:
-            entry = {"account": owner, "name": name, "today": 0, "days30": 0, "total": 0,
+            entry = {"account": owner, "name": name, "stream": tool, "today": 0, "days30": 0, "total": 0,
                      "cost": 0.0, "cost30": 0.0, "costToday": 0.0,
                      "first": day, "last": day, "models": {}}
             accounts[acct_key] = entry

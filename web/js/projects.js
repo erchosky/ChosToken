@@ -1,7 +1,8 @@
-// Vista de Proyectos: periodo flexible (7d/30d/90d/Todo), Ver todos, filtro Gemini CLI y drill-down.
+// Vista de Proyectos: periodo, filtro por herramienta o cuenta, orden por cabecera, Ver todos y detalle.
 import { searchTerms } from "./feedback.js";
 import { dailyBars, sessionRow } from "./day-detail.js";
 import { t, getLocale, formatShortDate, integerFormat } from "./i18n.js";
+import { savePref } from "./api.js";
 import {
   state,
   hooks,
@@ -21,9 +22,11 @@ import {
 
 const DEFAULT_VISIBLE = 12;
 
+// El filtro es una herramienta entera («claude») o una sola cuenta («=Claude · Trabajo»).
 function serviceMatches(toolName, filter) {
-  const low = (toolName || "").toLowerCase();
   if (!filter) return true;
+  if (filter.startsWith("=")) return toolName === filter.slice(1);
+  const low = (toolName || "").toLowerCase();
   if (filter === "claude") return low.startsWith("claude");
   if (filter === "codex") return low.startsWith("codex");
   if (filter === "antigravity") return low.startsWith("antigravity");
@@ -42,14 +45,15 @@ function periodCutoff(period) {
 
 function periodLabel(period) {
   if (period === "all") return t("chart.periodAll");
+  if (period === "1") return t("common.today");
   return t("impact.lastDays", { days: Number(period) || 30 });
 }
 
 // «los últimos 7 días» o «todo el historial», para meterlo dentro de una frase.
-const periodPhrase = period => period === "all" ? t("chart.periodAll") : t("chart.periodDays", { days: Number(period) || 30 });
+const periodPhrase = period => period === "all" ? t("chart.periodAll") : period === "1" ? t("projects.phraseToday") : t("chart.periodDays", { days: Number(period) || 30 });
 
 // El motor solo manda la lista de un periodo si es distinta de la del siguiente más amplio.
-const SESSION_PERIODS = ["7", "30", "90", "all"];
+const SESSION_PERIODS = ["1", "7", "30", "90", "all"];
 export function sessionsFor(sessions, period, toolFilter) {
   const from = Math.max(0, SESSION_PERIODS.indexOf(String(period)));
   const key = SESSION_PERIODS.slice(from).find(name => Array.isArray(sessions?.[name]));
@@ -214,7 +218,7 @@ function openProjectDetail(name, opener) {
 
   // Herramientas y servidores MCP usados en este proyecto
   const toolsHtml = project.tools.map(item =>
-    `<div class="part"><span>${dot(toolColor(item.tool))}${esc(localizeServerName(item.tool))}</span><b>${compact(item.tokens)}</b></div>`
+    `<div class="part"><span>${dot(toolColor(item.tool))}<span class="acct-mask">${esc(localizeServerName(item.tool))}</span></span><b>${compact(item.tokens)}</b></div>`
   ).join("");
   const mcpList = project.mcp.slice(0, 6);
   const mcpHtml = mcpList.length
@@ -232,12 +236,53 @@ function openProjectDetail(name, opener) {
   showChosDialog(dialog, opener);
 }
 
+const SERVICES = [["claude", "Claude"], ["codex", "Codex"], ["antigravity", "Antigravity"], ["gemini", "Gemini CLI"]];
+
+// Solo las herramientas con uso y, si una tiene varias cuentas, cada una debajo.
+export function toolOptions(index) {
+  const names = [...new Set((index || []).flatMap(entry => (entry.tools || []).map(item => item.tool)))];
+  return SERVICES.flatMap(([id, label]) => {
+    const accounts = names.filter(name => serviceMatches(name, id)).sort((a, b) => a.localeCompare(b));
+    if (!accounts.length) return [];
+    return [{ value: id, label }, ...(accounts.length > 1 ? accounts.map(name => ({ value: "=" + name, label: name, account: true })) : [])];
+  });
+}
+
+let toolMarkup = null;
+function renderToolFilter(index) {
+  const options = toolOptions(index);
+  // Una cuenta renombrada o sin datos ya no está en la lista: mejor verlo todo que una tabla vacía.
+  if (options.length && state.projectTool && !options.some(o => o.value === state.projectTool)) state.projectTool = "";
+  const select = byId("projectTool");
+  let n = 0;
+  const markup = `<option value="">${esc(t("projects.allAccounts"))}</option>` + options.map(o => {
+    if (o.account) n++;
+    // La lista desplegada no se puede difuminar: con la pantalla compartida, las cuentas van numeradas.
+    const label = o.account && state.shareMode ? t("projects.accountNumber", { n }) : localizeServerName(o.label);
+    return `<option value="${esc(o.value)}">${o.account ? "\u2003" : ""}${esc(label)}</option>`;
+  }).join("");
+  if (toolMarkup !== markup) select.innerHTML = toolMarkup = markup;
+  select.value = state.projectTool;
+  select.closest(".field-select").classList.toggle("is-active", Boolean(state.projectTool));
+}
+
+function renderSortHeaders() {
+  for (const th of document.querySelectorAll("#projectTable th[data-sort]")) {
+    const active = th.dataset.sort === state.projectSort;
+    const ascending = (th.dataset.sort === "name") !== state.projectSortReverse;
+    th.setAttribute("aria-sort", !active ? "none" : ascending ? "ascending" : "descending");
+  }
+  byId("sort").value = state.projectSort;
+}
+
 export function renderProjects() {
   const data = state.data;
   const locale = getLocale();
   const todayIso = dateKey(new Date(data.refreshedAt || Date.now()));
   const cutoff = periodCutoff(state.projectPeriod);
 
+  renderToolFilter(data.projectsIndex);
+  renderSortHeaders();
   let projects = [];
   if (Array.isArray(data.projectsIndex) && data.projectsIndex.length) {
     if (projectsCache.indexRef === data.projectsIndex && projectsCache.period === state.projectPeriod &&
@@ -270,23 +315,23 @@ export function renderProjects() {
   }
 
   const terms = searchTerms(byId("query").value);
-  const active = byId("activeToday").checked;
-  const sort = byId("sort").value;
+  const sort = state.projectSort, direction = state.projectSortReverse ? -1 : 1;
   const list = projects.filter(p => {
-    if (active && !p.today) return false;
     const fields = [p.name, localizeServerName(p.name), ...p.models,
       ...p.tools.flatMap(item => [item.tool, localizeServerName(item.tool)])];
     const text = searchTerms(fields.join(" ")).join(" ");
     return terms.every(term => text.includes(term));
   });
-  list.sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, locale)
-    : ((b[sort] ?? -Infinity) - (a[sort] ?? -Infinity)) || b.tokens - a.tokens);
+  // Sin precio conocido van siempre al final, se ordene como se ordene.
+  const missing = p => sort !== "name" && typeof p[sort] !== "number";
+  list.sort((a, b) => missing(a) - missing(b)
+    || direction * (sort === "name" ? a.name.localeCompare(b.name, locale) : (b[sort] || 0) - (a[sort] || 0)) || b.tokens - a.tokens);
 
   renderedList = list;
   const visible = state.projectShowAll ? list : list.slice(0, DEFAULT_VISIBLE);
   const periodCol = byId("projPeriodCol");
   if (periodCol) {
-    periodCol.textContent = state.projectPeriod === "all"
+    periodCol.querySelector("span").textContent = state.projectPeriod === "all"
       ? t("common.allTime")
       : t(`projects.period${state.projectPeriod}`);
   }
@@ -298,7 +343,9 @@ export function renderProjects() {
       : t("projects.countPeriod", { shown: visible.length, total: list.length, period: periodLabel(state.projectPeriod) });
 
   byId("projectTable").hidden = !list.length;
-  byId("clearProjects").hidden = !terms.length && !active && !state.projectTool && state.projectPeriod === "30";
+  byId("projectTable").classList.toggle("only-today", state.projectPeriod === "1");  // las dos columnas dirían lo mismo
+  byId("projectHint").hidden = !list.length;
+  byId("clearProjects").hidden = !terms.length && !state.projectTool;
 
   const showAllBtn = byId("projectsShowAll");
   if (showAllBtn) {
@@ -310,7 +357,7 @@ export function renderProjects() {
   }
 
   const top = Math.max(1, ...list.map(p => p.tokens));
-  const periodCellLabel = periodCol ? periodCol.textContent : t("common.days30");
+  const periodCellLabel = periodCol ? periodCol.querySelector("span").textContent : t("common.days30");
   byId("projRows").innerHTML = visible.map(p => {
     const displayName = localizeServerName(p.name);
     const costStr = costText(p.cost30, p.unpricedTokens30, p.pricedTokens30);
@@ -318,10 +365,10 @@ export function renderProjects() {
       <td role="cell" class="p"><div class="project-name">${icon("folder")}<b>${esc(displayName)}</b></div><small>${esc(p.models.join(" · "))}</small>
         <div class="seg" style="width:${Math.max(3, 100 * p.tokens / top)}%">${p.tools.map(item =>
           `<div style="flex:${item.tokens};background:${toolColor(item.tool)}"></div>`).join("")}</div></td>
-      <td role="cell" data-label="${esc(t("common.today"))}">${p.today ? compact(p.today) : "—"}</td>
+      <td role="cell" class="d" data-label="${esc(t("common.today"))}">${p.today ? compact(p.today) : "—"}</td>
       <td role="cell" data-label="${esc(periodCellLabel)}"><b>${compact(p.tokens)}</b></td>
       <td role="cell" data-label="${esc(t("common.apiValue"))}"><span class="money">${esc(costStr)}</span></td>
-      <td role="cell" class="t">${p.tools.map(item => `${dot(toolColor(item.tool))}${esc(localizeServerName(item.tool))} ${compact(item.tokens)}`).join("<br>")}</td>
+      <td role="cell" class="t">${p.tools.map(item => `${dot(toolColor(item.tool))}<span class="acct-mask">${esc(localizeServerName(item.tool))}</span> ${compact(item.tokens)}`).join("<br>")}</td>
     </tr>`;
   }).join("");
 }
@@ -329,12 +376,8 @@ export function renderProjects() {
 export function initProjects() {
   byId("clearProjects").addEventListener("click", () => {
     byId("query").value = "";
-    byId("activeToday").checked = false;
     state.projectTool = "";
-    state.projectPeriod = "30";
     state.projectShowAll = false;
-    markButtons("projecttool", "");
-    markButtons("projperiod", "30");
     hooks.renderView();
     byId("query").focus();
   });
@@ -343,21 +386,31 @@ export function initProjects() {
     clearTimeout(queryTimer);
     queryTimer = setTimeout(() => hooks.renderView(), 90);
   });
-  byId("activeToday").addEventListener("change", () => hooks.renderView());
-  byId("sort").addEventListener("change", () => hooks.renderView());
-  byId("projectTools").addEventListener("click", event => {
-    const button = event.target.closest("[data-projecttool]");
-    if (!button) return;
-    state.projectTool = button.dataset.projecttool;
+  const sortBy = (field, reverse = false) => {
+    state.projectSort = field;
+    state.projectSortReverse = reverse;
+    state.projectSortChosen = true;
+    savePref("projectSort", field);
+    hooks.renderView();
+  };
+  byId("sort").addEventListener("change", event => sortBy(event.currentTarget.value));
+  // Volver a pulsar la misma cabecera invierte el orden.
+  byId("projectTable").querySelector("thead").addEventListener("click", event => {
+    const field = event.target.closest("th[data-sort] button")?.closest("th").dataset.sort;
+    if (field) sortBy(field, field === state.projectSort && !state.projectSortReverse);
+  });
+  byId("projectTool").addEventListener("change", event => {
+    state.projectTool = event.currentTarget.value;
     state.projectShowAll = false;
-    markButtons("projecttool", state.projectTool);
     hooks.renderView();
   });
-  byId("projectPeriods")?.addEventListener("click", event => {
+  byId("projectPeriods").addEventListener("click", event => {
     const button = event.target.closest("[data-projperiod]");
     if (!button) return;
     state.projectPeriod = button.dataset.projperiod;
+    state.projectPeriodChosen = true;
     state.projectShowAll = false;
+    savePref("projectPeriod", state.projectPeriod);
     markButtons("projperiod", state.projectPeriod);
     hooks.renderView();
   });

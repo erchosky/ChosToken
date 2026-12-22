@@ -18,6 +18,7 @@ import urllib.parse
 from chostoken import (
     cli as cli_mod,
     exports,
+    history,
     impact,
     notifications,
     obs,
@@ -79,6 +80,13 @@ _late_waiting: list = []  # consultas lentas de la primera publicación que aún
 _limits_running: dict = {}  # última consulta de límites de cada proveedor, para no repetir la que sigue en curso
 
 
+def snapshot_max_age() -> float:
+    """Segundos que vale una publicación antes de releer. Con «30 segundos» en Preferencias, 45 hacían que una de cada
+    dos consultas del panel recibiera lo mismo. Las cuotas mantienen aparte el intervalo de cada proveedor."""
+    # La preferencia publicada, no la del disco: responder al panel no debe leer archivos.
+    return 25.0 if (SNAPSHOT.get("compact_values") or {}).get("refreshInterval") == "30" else 45.0
+
+
 def late_limits_pending() -> list:
     return [job for job in _late_waiting if not job.done()]
 
@@ -135,15 +143,31 @@ def _limit_result(job, default, deadline, late: list):
 _SINGLE_STREAMS = {"claude:": "Claude Code", "codex:": "Codex"}
 
 
-def _single_account_streams(providers) -> dict:
-    """Con una sola cuenta, el historial se llama «Claude Code» o «Codex» pero su tarjeta «Claude · Ana»:
-    sin este puente el perfil no encontraba ni el plan ni los picos de cuota de esa cuenta."""
+def _account_streams(claude_accounts, codex_accounts) -> dict:
+    """{clave de tarjeta: nombre de su historial} de cada cuenta identificada con uso."""
+    return {state.tile_key(service, entry["account"]): entry["stream"]
+            for service, entries in (("claude", claude_accounts), ("codex", codex_accounts))
+            for entry in entries if entry.get("account") and entry.get("stream")}
+
+
+def _public_account(service: str, entry: dict) -> dict:
+    """Cuenta del historial para el panel: sin su identificador, con la clave anónima de su tarjeta. Por ella se juntan en
+    Cuentas la cuota, el nombre y el plan (que se guarda con el nombre de su historial, `stream`)."""
+    account = entry.get("account")
+    return dict(entry, account=bool(account), key=state.tile_key(service, account) if account else None)
+
+
+def _tile_streams(providers, streams: dict) -> dict:
+    """{nombre de tarjeta: nombre de historial}. Con una sola cuenta, el historial se llama «Claude Code» o «Codex» pero
+    su tarjeta «Claude · Ana»: sin este puente el perfil no encontraba ni el plan ni los picos de cuota."""
     out = {}
-    for prefix, stream in _SINGLE_STREAMS.items():
+    for prefix, single in _SINGLE_STREAMS.items():
         tiles = [t for t in providers if isinstance(t, dict) and str(t.get("key") or "").startswith(prefix)
                  and t.get("name")]
-        if len(tiles) == 1:
-            out[tiles[0]["name"]] = stream
+        found = {t["name"]: streams[t["key"]] for t in tiles if t["key"] in streams}
+        if not found and len(tiles) == 1:
+            found = {tiles[0]["name"]: single}
+        out.update(found)
     return out
 
 
@@ -286,7 +310,12 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
                  if isinstance(tile, dict) and tile.get("plan") and tile.get("name")}
         quota_peaks = utils.safe("picos de cuota", {}, state.quota_peaks_by_tile, providers)
         quota_resets = utils.safe("cierres de cuota", {}, state.quota_resets_by_tile, providers)
-        for tile_name, stream_name in _single_account_streams(providers).items():
+        streams = _account_streams(claude_accounts, codex_accounts)
+        first_days = {state.tile_key(service, entry["account"]): entry.get("first")
+                      for service, entries in (("claude", claude_accounts), ("codex", codex_accounts))
+                      for entry in entries if entry.get("account")}
+        utils.safe("planes por cuenta", None, state.follow_streams, streams, first_days)
+        for tile_name, stream_name in _tile_streams(providers, streams).items():
             for table in (plans, quota_peaks, quota_resets):
                 if tile_name in table and stream_name not in table:
                     table[stream_name] = table[tile_name]
@@ -303,8 +332,10 @@ def collect(force: bool = False, scrub: bool = True, limits_wait: float | None =
             "geminiApp": gemini_app,
             "dataWarnings": data_warnings,
             "platform": utils.SYSTEM,
-            "claudeAccounts": [dict(a, service="Claude", account=bool(a["account"])) for a in claude_accounts],
-            "codexAccounts": [dict(a, account=bool(a["account"])) for a in codex_accounts],
+            "claudeAccounts": [_public_account("claude", dict(a, service="Claude")) for a in claude_accounts],
+            "codexAccounts": [_public_account("codex", a) for a in codex_accounts],
+            "openers": {key: value for key, value in openers.items() if key and value},
+            "plansRevision": state.plans_revision(),
             "profiles": ready_profiles,
             "pendingProfiles": waiting_profiles,
             "hiddenTiles": utils.safe("tarjetas ocultas", [], state.migrate_hidden, providers),
@@ -441,6 +472,7 @@ def refresh(force: bool = False):
         # Republica en cuanto llega cada consulta lenta (si ya ha llegado, ahora mismo).
         job.add_done_callback(lambda _job: refresh_again())
     utils.safe("caché de historial", None, lambda: utils.save_disk_cache(defer=True))
+    utils.safe("historial propio", None, history.save_pending)
 
 
 def refresh_again():
@@ -729,9 +761,13 @@ class Handler(BaseHTTPRequestHandler):
             refresh_again()
             return self.send(200, json.dumps({"hiddenTiles": hidden}).encode(), "application/json")
         mode = payload.get("mode", "login")
-        with utils._lock:
-            message = (state.open_tool(payload["provider"], payload["alias"]) if mode == "open"
-                       else state.start_profile(payload["provider"], payload["alias"], mode))
+        if mode in ("open", "use"):
+            # Solo abren una terminal. Con el bloqueo de lectura esperaban a que contestaran los proveedores.
+            message = (state.open_tool if mode == "open" else state.start_profile)(
+                payload["provider"], payload["alias"], *(("use",) if mode == "use" else ()))
+        else:
+            with utils._lock:
+                message = state.start_profile(payload["provider"], payload["alias"], mode)
         if mode not in ("use", "open"):
             refresh_in_background(force=True)
         return self.send(200, json.dumps({"message": message}).encode(), "application/json")
@@ -888,7 +924,8 @@ class Handler(BaseHTTPRequestHandler):
         first = SNAPSHOT["body"] is None and SNAPSHOT.get("document") is None
         done = _inflight
         wall = SNAPSHOT.get("wall") or 0.0
-        if force or first or time.monotonic() - SNAPSHOT["at"] > 45 or (wall and time.time() - wall > 45):
+        limit = snapshot_max_age()
+        if force or first or time.monotonic() - SNAPSHOT["at"] > limit or (wall and time.time() - wall > limit):
             done = refresh_in_background(force)
         late = late_limits_pending()
         if not done and late and query.get("wait") == ["1"]:

@@ -18,7 +18,7 @@ import {
   localizeServerName,
   localizeServerWarning,
 } from "./state.js";
-import { renderTiles, updateTileClock, initTiles } from "./tiles.js";
+import { renderTiles, renderWelcome, updateTileClock, initTiles } from "./tiles.js";
 import {
   renderChart,
   renderChartValues,
@@ -96,19 +96,19 @@ function stopProfileJob() {
   profileJob = null;
   profileUi?.syncProfileMotion();
 }
+// Importar el exportador al abrir Perfil, no en el clic de Copiar: Safari
+// necesita conservar el gesto original para poder acceder al portapapeles.
+function loadProfileModules() {
+  return profileModules ??= Promise.all([import("./profile.js"), import("./profile-export.js")])
+    .catch(error => { profileModules = null; throw error; });
+}
 function ensureProfile() {
   if (!viewingProfile() || profileJob) return;
   const job = profileJob = new AbortController();
   const wanted = state.data.profileRevision;
   profileStatus("common.loading");
   (async () => {
-    if (!profileModules) {
-      // Importar el exportador al abrir Perfil, no en el clic de Copiar: Safari
-      // necesita conservar el gesto original para poder acceder al portapapeles.
-      profileModules = Promise.all([import("./profile.js"), import("./profile-export.js")])
-        .catch(error => { profileModules = null; throw error; });
-    }
-    const [ui, exporter] = await profileModules;
+    const [ui, exporter] = await loadProfileModules();
     if (job.signal.aborted || !viewingProfile()) return;
     if (!profileUi) {
       ui.initProfile({ onExport: exporter.pfExport, onCopy: exporter.pfCopy });
@@ -162,10 +162,11 @@ function renderView() {
   const rate = cost?.usdEur;
   const accounts = [claudeAccounts, codexAccounts].map(list => list?.map(a => a.name));
   if (state.view === "resumen") {
+    changed(renderWelcome, stableKey("providers", providers), stableKey("spend", spend), data.dataWarnings);
     changed(renderTiles, stableKey("providers", providers), data.hiddenTiles, data.tileOrder, data.pinnedTiles, state.tileView,
-      state.notifyLowPercent);
+      state.notifyLowPercent, state.shareMode);
     updateTileClock();
-    const series = [stableKey("spend", spend), state.period, state.customRange, state.compareRange, dateKey(new Date(data.refreshedAt))];
+    const series = [stableKey("spend", spend), state.period, state.customRange, state.compareRange, dateKey(new Date(data.refreshedAt)), [...state.hiddenSeries], state.chartMode, accounts];
     const footprint = stableKey("impact", impact);
     const values = [...series, stableKey("cost", cost), footprint, state.currency, state.waterScope, state.timeFormat, state.dateFormat];
     changed(renderChart, ...series);
@@ -177,15 +178,20 @@ function renderView() {
     changed(renderProjects, stableKey("projectsIndex", data.projectsIndex),
       stableKey("projects:" + (state.projectTool || "all"), data.projectsByTool?.[state.projectTool] ?? projects),
       accounts, state.currency, rate,
-      state.projectTool, state.projectPeriod, state.projectShowAll, byId("query").value, byId("sort").value, byId("activeToday").checked);
+      state.projectTool, state.projectPeriod, state.projectShowAll, byId("query").value,
+      state.projectSort, state.projectSortReverse, state.shareMode);
   } else if (state.view === "cuentas") {
     changed(renderAccounts, stableKey("claudeAccounts", claudeAccounts), stableKey("codexAccounts", codexAccounts),
-      state.currency, rate, stableKey("profiles", data.profiles), stableKey("pendingProfiles", data.pendingProfiles), state.dateFormat);
+      state.currency, rate, stableKey("profiles", data.profiles), stableKey("pendingProfiles", data.pendingProfiles), state.dateFormat,
+      stableKey("providers", providers), stableKey("openers", data.openers), data.hiddenTiles, data.tileOrder, data.pinnedTiles, state.notifyLowPercent,
+      state.pfInfoLoaded, stableKey("pfPlans", state.pfInfo.plans));
+    updateTileClock(byId("accts"));
   } else if (state.view === "perfil") {
     if (!profileUi || !data.profile) { ensureProfile(); return; }
+    if (!state.pfInfoLoaded) void profileUi.pfLoadInfo();
     profileStatus();
     const { pfHasStreams, pfExpanded, renderProfilePeriods, renderProfileFilters, renderProfile,
-      renderProfileUsage, renderProfileMix, renderProfileRows, renderProfilePlotView,
+      renderProfileUsage, renderProfileHours, renderProfileMix, renderProfileRows, renderProfilePlotView,
       renderProfileActivity, renderProfileProjects, renderProfileModels } = profileUi;
     const profile = data.profileRevision ?? stableKey("profile", data.profile);
     if (pfHasStreams()) {
@@ -200,6 +206,7 @@ function renderView() {
     if (!state.pfLast) return;
     if (!byId("pfUsagePanel").hidden) {
       changed(renderProfileUsage, ...base, stableKey("pfPlans", state.pfInfo.plans), state.currency, rate);
+      changed(renderProfileHours, ...base, state.pfState.hours);
       changed(renderProfileMix, ...base, state.pfState.mix);
       if (byId("pfDaily").open) changed(renderProfileRows, ...base, state.currency, rate);
       changed(renderProfilePlotView, ...base, state.pfState.mode);
@@ -265,6 +272,10 @@ function load(force = false, wait = false) {
 }
 window.load = load;
 
+// Tras guardar algo que el motor ya está releyendo: recoge esa lectura sin volver a preguntar a los proveedores,
+// que tardan segundos. Una carga en curso pudo empezar antes del cambio, así que se espera a que acabe.
+const reload = () => Promise.resolve(currentLoad?.promise).then(() => load(false));
+
 function refreshState(statusKind, errorKey = "") {
   lastErrorKey = errorKey;
   lastStatusState = statusKind;
@@ -276,10 +287,7 @@ function refreshState(statusKind, errorKey = "") {
   // Conservar la última lectura sin dar a entender que se ha actualizado.
   if (state.data && statusKind !== "updating") {
     const old = statusKind === "failed" || statusKind === "old";
-    for (const badge of byId("tiles").querySelectorAll(".reading.live")) {
-      badge.classList.toggle("previous", old);
-      updateText(badge, t(old ? "ui.cached" : "ui.available"));
-    }
+    for (const mark of document.querySelectorAll("[data-live-fresh]")) mark.hidden = !old;
   }
   const labelKey = {
     fresh: "status.fresh",
@@ -300,6 +308,8 @@ function applySnapshot(snapshot) {
   if (!snapshot.profile && profileCache && snapshot.profileRevision === profileCache.revision) {
     snapshot.profile = profileCache.value;
   }
+  // El motor ha llevado un plan al nombre nuevo de su cuenta: los planes que tiene el panel ya no valen.
+  if (state.data && snapshot.plansRevision !== state.data.plansRevision) state.pfInfoLoaded = false;
   state.data = snapshot;
   state.now = Date.now();
   byId("content").hidden = false;
@@ -404,6 +414,7 @@ function navigate(moveFocus = false) {
 hooks.render = render;
 hooks.renderView = renderView;
 hooks.load = load;
+hooks.reload = reload;
 hooks.rescheduleTimers = rescheduleTimers;
 
 function onLanguageChanged() {
@@ -425,6 +436,12 @@ initPrefs({ onLanguageChanged });
 
 // ---- Eventos globales de cabecera y diálogos
 window.addEventListener("hashchange", () => navigate(true));
+// Al acercarse a «Mi perfil» se cargan ya sus módulos; los datos, solo si se abre.
+for (const type of ["pointerenter", "focus"]) {
+  document.querySelector('nav a[href="#perfil"]').addEventListener(type, () => {
+    if (localCapability) loadProfileModules().catch(() => {});
+  }, { once: true });
+}
 byId("skipLink").addEventListener("click", event => {
   event.preventDefault();
   focusSection();
@@ -484,6 +501,7 @@ if (shareBtn) {
     document.documentElement.classList.toggle("share-mode", state.shareMode);
     shareBtn.setAttribute("aria-pressed", String(state.shareMode));
     notify(state.shareMode ? "header.shareModeOn" : "header.shareModeOff");
+    renderView();
   });
 }
 

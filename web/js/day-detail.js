@@ -1,5 +1,5 @@
 // Barras diarias con ejes y huecos (detalle de proyecto) y detalle de un día del gráfico de Resumen.
-import { t, getLocale, formatShortDate, formatTime, chartTipFormat, axisDayFormat } from "./i18n.js";
+import { t, getLocale, localDate, formatShortDate, formatTime, chartTipFormat, axisDayFormat } from "./i18n.js";
 import {
   state,
   byId,
@@ -52,7 +52,6 @@ export function dailyBars(daily, from, to) {
   if (!keys.length) return "";
   const peakDay = daily.reduce((best, d) => (!best || d.tokens > best.tokens ? d : best), null);
   const max = axisMax(peakDay?.tokens || 0);
-  const locale = getLocale();
   const width = Math.min(26, 780 / keys.length);
   const bars = keys.map((key, i) => {
     const d = byDay.get(key);
@@ -64,7 +63,7 @@ export function dailyBars(daily, from, to) {
   }).join("");
   const ticks = new Set([0, 1, 2, 3, 4].map(n => Math.round(n * (keys.length - 1) / 4)));
   const format = key => keys.length > 330
-    ? noon(key).toLocaleDateString(locale, { month: "short", year: "2-digit" }) : axisDayFormat.format(noon(key));
+    ? localDate(noon(key), { month: "short", year: "2-digit" }) : axisDayFormat.format(noon(key));
   const label = t("projects.dailyAria", {
     from: formatShortDate(from), to: formatShortDate(to), active: daily.filter(d => d.tokens > 0).length, total: keys.length,
     peak: compact(peakDay?.tokens || 0), day: peakDay ? formatShortDate(peakDay.day) : "—",
@@ -82,7 +81,7 @@ export function dailyBars(daily, from, to) {
 export function sessionRow({ when, project, model, tool, active, tokens, messages }) {
   const about = [project && `<span class="acct-mask">${esc(localizeServerName(project))}</span>`, esc(model || "—")].filter(Boolean).join(" · ");
   return `<div class="proj-detail-session">
-    <span><b>${esc(when)}</b> · ${about} <small class="muted">(${esc(localizeServerName(tool || ""))})</small></span>
+    <span><b>${esc(when)}</b> · ${about} <small class="muted">(<span class="acct-mask">${esc(localizeServerName(tool || ""))}</span>)</small></span>
     <span>${active > 0 ? esc(duration(active * 1000)) + " · " : ""}<b>${compact(tokens)}</b> tok · ${esc(t("projects.messages", { count: messages }))}</span>
   </div>`;
 }
@@ -134,7 +133,7 @@ export function openDayDetail(day, opener) {
   byId("dayDetailModels").innerHTML = info.models.slice(0, SHOWN).map(([name, tokens]) =>
     part(esc(name), `${compact(tokens)} · ${esc(share(tokens))}`)).join("") + more(info.models.length, SHOWN) +
     `<div class="day-tools">${info.tools.map(([name, tokens]) =>
-      part(`${dot(toolColor(name))}${esc(localizeServerName(name))}`, compact(tokens))).join("")}</div>`;
+      part(`${dot(toolColor(name))}<span class="acct-mask">${esc(localizeServerName(name))}</span>`, compact(tokens))).join("")}</div>`;
   byId("dayDetailSessions").innerHTML = info.sessions.map(s => sessionRow({ ...s, when: formatTime(new Date(s.start * 1000)) })).join("") ||
     `<p class="muted">${esc(t("day.noSessions"))}</p>`;
   showChosDialog(byId("dayDetailDialog"), opener);

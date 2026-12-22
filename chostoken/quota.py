@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import time
 
 from chostoken import utils
 from chostoken.prefs import _has_control_chars
@@ -15,6 +16,7 @@ QUOTA_KEEP_SECONDS = 6 * 3600
 QUOTA_DAILY_KEEP_DAYS = 400
 QUOTA_RESETS_MAX = 180
 SURPLUS_MIN_PERCENT = 20
+JUST_RESET_SECONDS = 5 * 60  # como BACK_WAIT en overlay.js: margen para que llegue la primera lectura tras el reinicio
 
 
 def clone_json(value):
@@ -86,10 +88,22 @@ def without_forecast(tile: dict) -> dict:
                                for w in tile["windows"]])
 
 
-def stale_tile(entry: dict, note: str | None = None) -> dict:
+def past_reset(window: dict, now: float) -> dict:
+    """Ventana de una lectura antigua cuya hora de reinicio ya pasó: vuelve a estar libre y se dice (`wasReset`).
+
+    Sin esto, una cuenta agotada que se cierra para entrar con otra seguía en 0 % para siempre."""
+    reset = utils.parse_time(window.get("resetsAt"))
+    if reset is None or now - reset.timestamp() <= JUST_RESET_SECONDS or not is_number(window.get("usedPercent")):
+        return window
+    return dict(window, usedPercent=0.0, resetsAt=None, wasReset=True)
+
+
+def stale_tile(entry: dict, note: str | None = None, now: float | None = None) -> dict:
     tile = clone_json(without_forecast(entry["tile"]))
     if tile.get("status") == "paused":
         return tile
+    now = time.time() if now is None else now
+    tile["windows"] = [past_reset(w, now) for w in tile.get("windows") or []]
     tile.update(offline=note is None, stale=note is not None,
                 cachedAt=utils.iso(utils.parse_time(entry.get("seenAt"))), note=note)
     return tile

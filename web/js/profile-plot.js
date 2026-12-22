@@ -1,9 +1,10 @@
 // Gráficos de actividad (mapa de calor, barras, acumulado), reloj de 24 h y tooltip accesible.
 import {
   t,
-  getLocale,
+  localDate,
   integerFormat,
   formatHourLabel,
+  weekStartsSunday,
 } from "./i18n.js";
 import {
   state,
@@ -17,6 +18,7 @@ import {
   compact,
   costText,
 } from "./state.js";
+import { play } from "./motion.js";
 import {
   PF_SERVICES,
   PF_LEVELS,
@@ -36,6 +38,7 @@ import {
 } from "./profile-data.js";
 
 export let pfPlotInfo = null;
+let lastShown = null;
 let pfTipKey = null;
 let pfTipBoxRect = null;
 let pfHitRect = null;
@@ -68,7 +71,7 @@ export function renderProfilePlot(a) {
   const info = { points: null, cum: null };
   const emptyCell = pfEmptyCellColor();
 
-  if (state.pfState.mode === "weekly" || (state.pfState.mode === "daily" && a.span <= 90)) {
+  if (state.pfState.mode === "weekly" || (state.pfState.mode === "daily" && a.rangeDays <= 90)) {
     const weekly = state.pfState.mode === "weekly";
     const groups = [];
     for (const c of cells) {
@@ -120,7 +123,7 @@ export function renderProfilePlot(a) {
       cells.map(c => {
         const lv = pfLevelOf(c.t, th);
         return `<rect data-k="${c.key}" x="${x(c.col)}" y="${y(c.col) + top + c.row * cell}" width="${size}" height="${size}" rx="${rx}"
-          fill="${lv < 0 ? emptyCell : levels[lv]}"/>`;
+          ${c.known ? `fill="${lv < 0 ? emptyCell : levels[lv]}"` : 'class="pf-unknown"'}/>`;
       }).join("");
     const max = cells.reduce((m, c) => Math.max(m, c.t), 0);
     legend = `<span>0</span><i style="background:${emptyCell}"></i>${levels.map(l => `<i style="background:${l}"></i>`).join("")}<span>${compact(max)}</span>`;
@@ -134,12 +137,11 @@ export function renderProfilePlot(a) {
     const line = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
     const span = pts.length;
     const skip = Math.max(1, Math.ceil(span * (span > 365 ? 84 : 62) / plotW));
-    const locale = getLocale();
     const milestoneStroke = css("--pf-milestone-line") || "#ffffff26";
     const crossStroke = css("--pf-crosshair") || "#ffffff55";
     months = pts.map(([key], i) => {
       if ((span - 1 - i) % skip) return "";
-      const label = span > 365 ? pfDate(key).toLocaleDateString(locale, { month: "short", year: "2-digit" }) : pfDay(key);
+      const label = span > 365 ? localDate(pfDate(key), { month: "short", year: "2-digit" }) : pfDay(key);
       return `<text x="${x(i)}" y="12" text-anchor="${i === span - 1 ? "end" : "middle"}">${esc(label)}</text>`;
     }).join("");
     let lastLabel = top + h;
@@ -168,6 +170,14 @@ export function renderProfilePlot(a) {
   }
   const aria = t("pf.plotSvgAria", { label: a.range.label, tokens: compact(a.sum[0]), active: a.active });
   box.innerHTML = `<svg width="${svgW}" height="${height}" role="img" aria-label="${esc(aria)}">${months}${body}</svg>`;
+  // Cambiar de periodo o de vista se nota; una lectura nueva del mismo gráfico, no.
+  const shown = [state.pfState.mode, state.pfState.period, state.pfState.services, state.pfState.off].join("|");
+  if (shown !== lastShown) {
+    const bars = box.querySelectorAll(".pf-bar path");
+    if (bars.length) bars.forEach(bar => play(bar, { transform: ["scaleY(0)", "scaleY(1)"] }));
+    else play(box.firstElementChild, { opacity: [0, 1] });
+  }
+  lastShown = shown;
   pfPlotInfo = info;
   pfTipKey = null;
   pfTipBoxRect = null;
@@ -184,11 +194,12 @@ export function renderProfilePlotView() {
 
 function pfTipHtml(title, key) {
   const d = state.pfLast.days.get(key);
+  if (!d && key < (state.pfLast.first || "")) return `<b>${esc(title)}</b><div><span>${esc(t("pf.noDataYet"))}</span></div>`;
   const rows = Object.entries(d?.svc || {}).filter(([, val]) => val).sort((x, y) => y[1] - x[1])
     .map(([s, val]) => `<div><span>${dot(PF_SERVICES[s].color())}${PF_SERVICES[s].label}</span><span>${compact(val)}</span></div>`).join("");
   return `<b>${esc(title)}</b><div><span>${esc(t("common.tokens"))}</span><span>${compact(d?.v[0] || 0)}</span></div>${rows}` +
     (d?.v[1] ? `<div><span>${esc(t("common.messages"))}</span><span>${integerFormat.format(d.v[1])}</span></div>` : "") +
-    (d?.v[0] ? `<div><span>${esc(t("common.apiValue"))}</span><span>${esc(costText(d.v[2], d.v[3], d.v[0] - d.v[3]))}</span></div>` : "");
+    (d?.v[0] ? `<div><span>${esc(t("common.apiValue"))}</span><span class="money">${esc(costText(d.v[2], d.v[3], d.v[0] - d.v[3]))}</span></div>` : "");
 }
 
 function pfShowTip(html, event, key = null) {
@@ -296,4 +307,30 @@ export function pfClockSvg(a, size = 260) {
     : `<text x="${c}" y="${c - 2}" text-anchor="middle" class="pf-clock-big">${esc(formatHourLabel(a.peak))}</text><text x="${c}" y="${c + 16}" text-anchor="middle">${esc(t("pf.clockPeak"))}</text>`;
   const aria = a.peak === null ? t("pf.clockSvgAria") : t("pf.clockSvgAriaPeak", { peak: formatHourLabel(a.peak) });
   return `<svg viewBox="-18 -18 ${size + 36} ${size + 36}" width="${size + 36}" height="${size + 36}" role="img" aria-label="${esc(aria)}">${ring}${wedges}${labels}${center}</svg>`;
+}
+
+// Semana por horas: los mismos tokens del reloj, repartidos por día de la semana. El 1 de enero de 2023 fue domingo.
+const weekdayName = (day, format) => localDate(new Date(2023, 0, 1 + day, 12), { weekday: format });
+
+export function pfWeekText(a, day, hour) {
+  return t("pf.weekSlot", { day: weekdayName(day, "long"), h: formatHourLabel(hour), hNext: formatHourLabel(hour + 1), tokens: compact(a.weekHours[day][hour]) });
+}
+
+export function pfWeekPeak(a) {
+  let best = null;
+  a.weekHours.forEach((row, day) => row.forEach((value, hour) => { if (value > (best?.value || 0)) best = { value, day, hour }; }));
+  return best ? t("pf.weekPeak", { slot: pfWeekText(a, best.day, best.hour) }) : t("pf.weekEmpty");
+}
+
+export function pfWeekHtml(a) {
+  const empty = pfEmptyCellColor(), shades = PF_LEVELS.map(ratio => mix(empty, a.color, ratio));
+  const steps = pfThresholds(a.weekHours.flat());
+  const days = [0, 1, 2, 3, 4, 5, 6].map(i => (i + (weekStartsSunday() ? 0 : 1)) % 7);
+  const rows = days.map(day => `<span>${esc(weekdayName(day, "short"))}</span>` + a.weekHours[day].map((value, hour) => {
+    const level = pfLevelOf(value, steps);
+    return `<i data-slot="${day}-${hour}" style="background:${level < 0 ? empty : shades[level]}"></i>`;
+  }).join("")).join("");
+  const hours = [0, 6, 12, 18].map(h => `<span class="pf-week-hour">${esc(formatHourLabel(h))}</span>`).join("");
+  return `<div class="pf-week" role="img" aria-label="${esc(t("pf.weekAria") + " " + pfWeekPeak(a))}">${rows}<span></span>${hours}</div>
+    <p class="pf-week-note" id="pfWeekNote">${esc(pfWeekPeak(a))}</p>`;
 }

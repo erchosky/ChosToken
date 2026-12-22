@@ -20,7 +20,7 @@
    - Toda ruta estática bajo `/web/` debe permanecer estrictamente dentro de `web/` (sin recorrido de directorios).
 4. **Tolerancia a fallos y caché.**
    - Cada fuente de datos va envuelta en `safe()` dentro de `collect()` para que un fallo parcial nunca tumbe el panel.
-   - Si cambias el formato devuelto por cualquier lector (`parse_*`), **sube `CACHE_VERSION`** para invalidar cachés antiguas en `.cache/parsed.pickle`.
+   - Si cambias el formato devuelto por cualquier lector (`parse_*`), **sube el `version=` de su `FileCache(...)`** y el de todos los que comparten lector. `CACHE_VERSION` solo se sube si cambia el contenedor o las firmas, porque invalida toda la caché.
 5. **Idioma y paridad i18n.**
    - Los comentarios del código, mensajes internos y errores del motor van en español.
    - Todas las cadenas visibles del panel se gestionan por clave en `web/js/i18n.js` con paridad exacta entre español (`es`) e inglés (`en`), verificada por `test_i18n.py`.
@@ -42,7 +42,7 @@
 - `probar_offline.py` y `test_*.py` — Suite de pruebas unitarias, backend e i18n (`test_i18n.py`) totalmente offline (solo loopback).
 - `tests/e2e/run_e2e.py` — Suite E2E del panel con Playwright y fixtures sintéticos (instalado únicamente en CI o entornos virtuales locales aparte, nunca como dependencia de ejecución).
 
-Consulta [AGENTS.md](AGENTS.md) para el mapa completo de módulos, contratos de API y reglas detalladas.
+Consulta [AGENTS.md](AGENTS.md) para las reglas detalladas, [chostoken/AGENTS.md](chostoken/AGENTS.md) para los formatos y la API local, y [web/AGENTS.md](web/AGENTS.md) para el panel.
 
 ---
 
@@ -93,7 +93,7 @@ python3 -m venv .venv-e2e
 3. **Límites y recolección:** si el proveedor expone cuotas, añade su lector de límites envuelto en `safe()` dentro del `ThreadPoolExecutor` de `collect()`. No olvides el soporte de `tile_key()` anónimo.
 4. **Integración en el panel:** añade el color y nombre de marca en `web/js/` y las claves de traducción en `es` y `en` dentro de `web/js/i18n.js`.
 5. **Empaquetado, caché y pruebas:**
-   - Sube `CACHE_VERSION`.
+   - Si cambias un `parse_*` que ya existe, sube el `version=` de su `FileCache(...)`, no `CACHE_VERSION`.
    - Asegúrate de que `distribuir.py` incluya cualquier archivo nuevo.
    - Añade pruebas unitarias con fixtures ficticios (sin `@` ni datos reales) y actualiza [AGENTS.md](AGENTS.md), [LEEME.md](LEEME.md), [README.md](README.md) y [README.en.md](README.en.md).
 
@@ -107,4 +107,4 @@ Welcome! Before opening a Pull Request, please keep these core rules in mind:
 - **Strict privacy:** never emit or persist email addresses (`@`), tokens, raw prompts, or edited file paths. Verify `python3 ai_usage.py --json` contains zero `@`.
 - **Local-only security:** bind to `127.0.0.1`, enforce strict `Host` validation, require `X-ChosToken` on all `/api/*` endpoints, and prevent path traversal under `/web/`.
 - **Bilingual UI parity:** add every new UI string to both `es` and `en` in `web/js/i18n.js` and run `python3 -B -m unittest test_i18n -v`.
-- **Required checks:** run `python3 -B probar_offline.py` and keep `CACHE_VERSION` bumped whenever a `parse_*` format changes. See [AGENTS.md](AGENTS.md) for architecture details and `tests/e2e/run_e2e.py` for end-to-end Playwright verification.
+- **Required checks:** run `python3 -B probar_offline.py` and bump the `version=` of the matching `FileCache(...)` whenever a `parse_*` format changes (`CACHE_VERSION` only for container or signature changes). See [AGENTS.md](AGENTS.md) for architecture details and `tests/e2e/run_e2e.py` for end-to-end Playwright verification.

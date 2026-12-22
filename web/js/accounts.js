@@ -1,7 +1,12 @@
-// Vista de Cuentas, asistente de perfiles independientes y vista Antigravity.
-import { t, getLocale } from "./i18n.js";
+// Vista de Cuentas (cuota, uso, nombre y plan de cada una), asistente de perfiles independientes y vista Antigravity.
+import { t, localDate, localNumber } from "./i18n.js";
 import { confirmAction } from "./feedback.js";
-import { postProfileOperation } from "./api.js";
+import { moveQuotas } from "./motion.js";
+import { fetchProfileInfo, postProfileOperation } from "./api.js";
+import {
+  changeHiddenTile, forecastLine, freshness, openRename, openTileTerminal, orderedWindows, quotaRow, quotaState,
+  sortProviders, stateBadge, tightestWindow,
+} from "./tiles.js";
 import {
   state,
   hooks,
@@ -12,10 +17,12 @@ import {
   showChosDialog,
   getColors,
   colorOf,
+  keyOf,
+  localizeServerError,
+  localizeServerPlan,
   brandIcon,
   icon,
   compact,
-  rowCost,
   moneySpan,
   shortDate,
 } from "./state.js";
@@ -26,39 +33,122 @@ export const tools = {
   gemini: { name: "Gemini CLI", env: "GEMINI_CLI_HOME", folder: ".chostoken-", login: "gemini", use: "gemini" },
 };
 
+// Todo lo de una cuenta en una ficha: su tarjeta de cuota (por clave anónima), su historial y la carpeta con que se abre.
+export function accountCards(data) {
+  const history = [...(data.claudeAccounts || []), ...(data.codexAccounts || [])];
+  const tiles = sortProviders((data.providers || []).filter(p => p.layout !== "app"));
+  const used = new Set();
+  const cards = tiles.map(tile => {
+    const service = keyOf(tile.name);
+    let past = tile.key && history.find(a => a.key === tile.key);
+    if (!past) {
+      // Sin sesión la tarjeta no sabe de quién es. Si solo hay una cuenta de esa herramienta, es la suya.
+      const mine = history.filter(a => keyOf(a.service) === service);
+      if (mine.length === 1 && !tile.name.includes(" · ") && tiles.filter(p => p.name.startsWith(tile.name)).length === 1) past = mine[0];
+    }
+    if (past) used.add(past);
+    return { id: tile.key || tile.name, key: tile.key || past?.key, name: tile.name, service, tile, past,
+      open: data.openers?.[tile.key || tile.name] || tile.open };
+  });
+  for (const past of history) {
+    if (used.has(past)) continue;
+    cards.push({ id: past.key || past.service + ":", key: past.key, service: keyOf(past.service), past, tile: null, open: null,
+      name: past.service + " · " + (past.account ? past.name : t("common.unidentifiedCap")) });
+  }
+  return cards;
+}
+
+function planText({ past, tile }) {
+  const saved = past?.stream && state.pfInfo.plans?.[past.stream];
+  if (saved) {
+    return saved.label === "No contar" ? t("pf.planSkip")
+      : t("tiles.plan", { plan: saved.label }) + (saved.price ? " · " + t("accounts.perMonth", { price: localNumber(saved.price, { style: "currency", currency: saved.currency || "USD", currencyDisplay: "narrowSymbol",
+        minimumFractionDigits: 0, maximumFractionDigits: 2 }) }) : "");
+  }
+  const plan = tile?.plan || past?.plan;
+  return plan ? t("tiles.plan", { plan: plan === "Free" ? t("tiles.planFree") : localizeServerPlan(plan) }) : "";
+}
+
+function accountCard(card) {
+  const { id, key, name, service, tile, past, open } = card;
+  const brand = colorOf(name), windows = tile ? orderedWindows(tile) : [];
+  const lead = windows.length > 1 ? tightestWindow(windows) : null;
+  const hidden = tile && (state.data.hiddenTiles || []).some(h => h === tile.key || h === tile.name);
+  const plan = planText(card);
+  const stat = (period, tokens, suffix) => `<div>${esc(period)}<b>${compact(tokens)}</b>${moneySpan(past, suffix)}</div>`;
+  const action = (kind, label, iconName) => `<button type="button" data-account-action="${kind}" data-account="${esc(id)}" data-account-focus="${esc(kind + ":" + id)}" aria-label="${esc(label + ": " + name)}">${icon(iconName)}<span>${esc(label)}</span></button>`;
+  const quota = windows.length
+    ? `<div class="quota-rows">${windows.map(w => quotaRow(w, brand, w === lead, id)).join("")}</div>${tile.offline || tile.stale ? "" : forecastLine(windows)}${freshness(tile)}`
+    : tile ? `<p class="acct-note">${icon("info")}<span>${esc(localizeServerError(tile.error) || t("tiles.noLimits"))}</span></p>`
+      : `<p class="acct-note">${icon("clock")}<span>${esc(t(past.account ? "accounts.noQuotaNow" : "accounts.unrecorded"))}</span></p>`;
+  return `<article class="box acct${past ? "" : " is-short"}" style="--brand:${brand}">
+    <div class="acct-top"><h2 class="name who">${brandIcon(name)}<span>${esc(name)}</span></h2>${windows.length ? stateBadge(quotaState(windows, tile.layout)) : ""}</div>
+    <div class="sub">${[plan ? `<span class="money-plan">${esc(plan)}</span>` : "", hidden ? `<span>${esc(t("accounts.hiddenNote"))} <button type="button" class="link" data-account-action="show" data-account="${esc(id)}" data-account-focus="${esc("show:" + id)}">${esc(t("hidden.show"))}</button></span>` : ""].filter(Boolean).join("")}</div>
+    ${quota}
+    ${past ? `<div class="nums">${stat(t("common.today"), past.today, "Today")}${stat(t("common.days30"), past.days30, "30")}${stat(t("common.allTime"), past.total, "")}</div>
+      ${past.images ? `<div class="meta">${t("accounts.imagesMeta", { total: past.images.total, days30: past.images.days30 })}</div>` : ""}
+      <div class="model-list">${past.models.map(m => `<div class="part"><span>${esc(m.model)}</span><b>${compact(m.tokens)}</b></div>`).join("")}</div>
+      <div class="meta">${icon("calendar")}${esc(t("accounts.sinceLast", { first: shortDate(past.first), last: shortDate(past.last) }))}</div>`
+      : windows.length ? `<p class="acct-note">${icon("info")}<span>${esc(t("accounts.noHistory"))}</span></p>` : ""}
+    <div class="acct-actions">
+      ${key ? action("rename", t("tiles.rename"), "edit") : ""}
+      ${past?.stream && past.account ? action("plan", t("accounts.changePlan"), "coins") : ""}
+      ${open ? action("open", t("tiles.openTerminal"), "expand") : ""}
+      ${open?.alias && Object.hasOwn(tools, open.provider) ? action("manage", t("accounts.manage"), "settings") : ""}
+    </div>
+  </article>`;
+}
+
+let cards = [];
 export function renderAccounts() {
   const data = state.data;
-  const list = [...(data.claudeAccounts || []), ...(data.codexAccounts || [])];
-  const profiles = byId("profiles");
+  cards = accountCards(data);
+  renderFocusedMarkup(byId("accts"), cards.map(accountCard).join("") || `<p class="empty">${esc(t("accounts.empty"))}</p>`,
+    "data-account-focus", byId("addAccounts"));
+  moveQuotas(byId("accts"));
+  // Las cuentas añadidas que aún no tienen ficha (sin sesión o a medias) quedan aparte.
+  const shown = new Set(cards.filter(c => c.open?.alias).map(c => c.open.provider + ":" + c.open.alias));
   const entries = [
     ...(data.profiles || []).map(p => ({ ...p, pending: false })),
     ...(data.pendingProfiles || []).map(p => ({ ...p, pending: true })),
-  ];
-  const markup = entries.filter(p => Object.hasOwn(tools, p.provider)).map(({ alias, provider, pending }) =>
+  ].filter(p => Object.hasOwn(tools, p.provider) && !shown.has(p.provider + ":" + p.alias));
+  renderFocusedMarkup(byId("profiles"), entries.map(({ alias, provider, pending }) =>
     `<button data-select-profile="${esc(provider + ":" + alias)}" data-provider="${esc(provider)}"
-      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${brandIcon(provider)}${esc(tools[provider].name + " · " + alias)}${pending ? esc(t("accounts.pendingTag")) : ""}</button>`
-  ).join("");
-  renderFocusedMarkup(profiles, markup, "data-select-profile", byId("addAccounts"));
-  profiles.hidden = !profiles.childElementCount;
-  profiles.previousElementSibling.textContent = profiles.hidden ? t("accounts.introEmpty") : t("accounts.introSelect");
-  byId("accts").innerHTML = list.map(a => {
-    const stat = (period, tokens, suffix) => `<div>${esc(period)}<b>${compact(tokens)}</b>${moneySpan(a, suffix)}</div>`;
-    return `<article class="box acct" style="--brand:${colorOf(a.service)}">
-      <h2 class="name who">${brandIcon(a.service)}${esc(a.service)} · ${esc(a.account ? a.name : t("common.unidentifiedCap"))}</h2>
-      <div class="sub">${a.account ? (a.plan ? esc(t("tiles.plan", { plan: a.plan })) : esc(t("accounts.tokensAndApi"))) : esc(t("accounts.unrecorded"))}</div>
-      <div class="nums">${stat(t("common.today"), a.today, "Today")}${stat(t("common.days30"), a.days30, "30")}${stat(t("common.allTime"), a.total, "")}</div>
-      ${a.images ? `<div class="meta">${t("accounts.imagesMeta", { total: a.images.total, days30: a.images.days30 })}</div>` : ""}
-      <div class="model-list">${a.models.map(m =>
-        `<div class="part"><span>${esc(m.model)}</span><b>${compact(m.tokens)}</b></div>`).join("")}</div>
-      <div class="meta">${icon("calendar")}${esc(t("accounts.sinceLast", { first: shortDate(a.first), last: shortDate(a.last) }))}</div>
-    </article>`;
-  }).join("") || `<p class="empty">${esc(t("accounts.empty"))}</p>`;
+      data-alias="${esc(alias)}"${pending ? ' class="pending"' : ""}>${brandIcon(provider)}<span class="acct-mask">${esc(tools[provider].name + " · " + alias)}</span>${pending ? esc(t("accounts.pendingTag")) : ""}</button>`
+  ).join(""), "data-select-profile", byId("addAccounts"));
+  byId("otherProfiles").hidden = !entries.length;
+  if (!state.pfInfoLoaded) loadPlans();
+}
+
+// Los planes guardados viven en Mi perfil; aquí se piden sin cargar el resto de esa vista.
+let plansJob = null;
+function loadPlans() {
+  plansJob ??= fetchProfileInfo().then(info => {
+    if (!info) return;
+    state.pfInfo = { plans: {}, ...info };
+    state.pfInfoLoaded = true;
+    hooks.renderView();
+  }).catch(() => {}).finally(() => { plansJob = null; });
+}
+
+async function accountAction(button) {
+  const card = cards.find(c => c.id === button.dataset.account);
+  if (!card) return;
+  switch (button.dataset.accountAction) {
+    case "rename": return openRename(card.key, button, card.name);
+    case "plan": {
+      const { openAccountPlan } = await import("./profile-edit.js");
+      return openAccountPlan({ stream: card.past.stream, service: card.service, plan: card.tile?.plan || card.past.plan }, button);
+    }
+    case "open": return openTileTerminal(card.id, button);
+    case "manage": return openProfile(card.open.provider, card.open.alias, button);
+    case "show": return changeHiddenTile("show", card.id);
+  }
 }
 
 export function renderAntigravity() {
   const colors = getColors();
   const groupColors = { "Gemini (Antigravity)": colors.gemini };
-  const locale = getLocale();
   const ag = state.data.antigravity;
   const empty = !ag?.models?.length;
   const caveats = [];
@@ -81,7 +171,7 @@ export function renderAntigravity() {
   byId("agMonths").innerHTML = ag.months.map(m => {
     const segs = Object.entries(m.groups).map(([g, v]) =>
       `<div style="flex:${v};background:${groupColors[g] || "#888"}"></div>`).join("");
-    const label = new Date(m.month + "-15T12:00:00").toLocaleDateString(locale, { month: "short", year: "2-digit" });
+    const label = localDate(new Date(m.month + "-15T12:00:00"), { month: "short", year: "2-digit" });
     return `<div class="col"><span class="v">${compact(m.total)} tokens</span>
       <div class="bar" aria-hidden="true" style="height:${Math.max(2, 100 * m.total / peak)}%">${segs}</div><span class="l">${esc(label)}</span>${moneySpan(m)}</div>`;
   }).join("");
@@ -93,8 +183,8 @@ export function renderAntigravity() {
       <div class="d">${esc(t("ag.mediaToday30", { today: m.today, days30: m.days30 }))}<br>${esc(t("ag.mediaLast", { date: shortDate(m.last) }))}<br>${m.models.map(x => `${esc(x.name)} (${x.count})`).join("<br>")}</div></div>`;
   };
   byId("agMedia").innerHTML = stat(t("ag.imagesHead"), media.image, t("ag.noImages")) + stat(t("ag.videosHead"), media.video, t("ag.noVideos"));
-  const bestMonth = best ? new Date(best.month + "-15T12:00:00").toLocaleDateString(locale, { month: "long", year: "numeric" }) : "";
-  byId("agTotal").innerHTML = t("ag.apiEstimate", { value: esc(rowCost(ag)) }) + "<br>" +
+  const bestMonth = best ? localDate(new Date(best.month + "-15T12:00:00"), { month: "long", year: "numeric" }) : "";
+  byId("agTotal").innerHTML = t("ag.apiEstimate", { value: moneySpan(ag) }) + "<br>" +
     (best ? t("ag.bestMonth", { month: esc(bestMonth), tokens: compact(best.total) }) + "<br>" : "") +
     (ag.total ? t("ag.topModel", { model: esc(ag.models[0].name), pct: Math.round(100 * ag.models[0].total / ag.total) }) : "");
 }
@@ -209,6 +299,10 @@ async function profileOperation(mode, { provider, alias }) {
 }
 
 export function initAccounts() {
+  byId("accts").addEventListener("click", event => {
+    const button = event.target.closest("[data-account-action]");
+    if (button) accountAction(button);
+  });
   byId("profiles").addEventListener("click", event => {
     const button = event.target.closest("[data-select-profile]");
     if (button) openProfile(button.dataset.provider, button.dataset.alias, button);

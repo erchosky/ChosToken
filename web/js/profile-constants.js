@@ -1,7 +1,8 @@
 // Constantes, catálogos y utilidades puras de formato y fechas para Mi perfil.
 import {
   t,
-  getLocale,
+  localDate,
+  localNumber,
   pfDayFormat,
   weekStartsSunday,
 } from "./i18n.js";
@@ -29,11 +30,19 @@ const PF_GOOGLE_PLANS = [
   ["Google AI Ultra 5x", 99.99, "EUR"], ["Google AI Ultra 20x", 219.99, "EUR"],
 ];
 export const PF_PLANS = {
-  claude: [["Free", 0], ["Pro", 20], ["Max 5x", 100], ["Max 20x", 200], ["Team", 30]],
-  codex: [["Free", 0], ["Plus", 20], ["Pro", 200], ["Business", 30]],
+  // Precio mensual en dólares pagando mes a mes, según claude.com/pricing y learn.chatgpt.com/docs/pricing (diciembre de 2026).
+  claude: [["Free", 0], ["Pro", 20], ["Max 5x", 100], ["Max 20x", 200], ["Team", 25]],
+  codex: [["Free", 0], ["Go", 8], ["Plus", 20], ["Pro 100", 100], ["Pro 200", 200], ["Pro 500", 500], ["Business", 25]],
   antigravity: PF_GOOGLE_PLANS,
   gemini: PF_GOOGLE_PLANS,
 };
+
+/** Plan del catálogo por su nombre, también con el que tenía antes (Codex «Pro» es ahora «Pro 200»). */
+export function pfCatalogPlan(service, label) {
+  const name = String(label || "").toLowerCase();
+  const wanted = service === "codex" && name === "pro" ? "pro 200" : name;
+  return (PF_PLANS[service] || []).find(([known]) => known.toLowerCase() === wanted) || null;
+}
 
 // Valor persistido en .perfil.json para «No contar» (se mantiene compatible con datos guardados).
 export const PF_SKIP = "No contar";
@@ -85,7 +94,7 @@ export function pfEmptyCellColor() {
 }
 
 export function pfPlanPrice([, price, cur = "USD"]) {
-  return price.toLocaleString(getLocale(), { maximumFractionDigits: 2 }) + (cur === "EUR" ? " €" : " $");
+  return localNumber(price, { maximumFractionDigits: 2 }) + (cur === "EUR" ? " €" : " $");
 }
 
 export function pfSave(remote = false) {
@@ -99,7 +108,7 @@ export const pfDate = key => new Date(key + "T12:00:00");
 export const pfShift = (key, days) => { const d = pfDate(key); d.setDate(d.getDate() + days); return dateKey(d); };
 export const pfDiff = (a, b) => Math.round((pfDate(b) - pfDate(a)) / 864e5);
 export const pfDay = key => pfDayFormat.format(pfDate(key));
-export const pfLongDay = key => pfDate(key).toLocaleDateString(getLocale(), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+export const pfLongDay = key => localDate(pfDate(key), { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 export const pfAccount = st => st.name.includes(" · ") ? localizeServerName(st.name.split(" · ").slice(1).join(" · ")) : PF_SERVICES[st.service].label;
 export const pfPct = (v, digits = 0) => formatPct(v, digits);
 export const pfRate = () => (state.data?.cost?.usdEur) || 0.92;

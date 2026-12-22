@@ -298,5 +298,342 @@ class RegresionesAuditoria(unittest.TestCase):
         self.assertEqual(secret, raw_json)
 
 
+class CambioDeCuenta(unittest.TestCase):
+    """Entrar con otra cuenta en la misma carpeta: la anterior conserva su nombre y el plan que se le puso."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for target, name, value in ((state, "STATE_FILE", root / "estado.json"), (profile, "PROFILE_FILE", root / "perfil.json"),
+                                    (state, "_known_names", {}), (state, "ACCOUNT_NAMES", {}), (state, "_email_tags_memo", None)):
+            patcher = patch.object(target, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def restart(self):
+        state._known_names.clear()
+        state.ACCOUNT_NAMES.clear()
+
+    def plans(self):
+        return {name: plan["price"] for name, plan in profile.read_profile()["plans"].items()}
+
+    def test_el_nombre_sobrevive_al_reinicio_sin_guardar_el_correo_ni_la_cuenta(self):
+        self.assertEqual(state.short_name("maria@ejemplo.invalid", "uuid-uno"), "Mari")
+        self.restart()
+        self.assertEqual(state.short_name(None, "uuid-uno"), "Mari")
+        saved = state.STATE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("@", saved)
+        self.assertNotIn("uuid-uno", saved)
+
+    def test_quien_ya_habia_cambiado_recupera_el_nombre_de_su_ultima_tarjeta(self):
+        key = state.tile_key("claude", "uuid-uno")
+        state.save_state("lastTiles", {key: {"tile": {"name": "Claude · Mari", "key": key}, "seenAt": 1}})
+        self.assertEqual(state.short_name(None, "uuid-uno"), "Mari")
+        self.assertTrue(state.short_name(None, "uuid-otro").startswith("cuenta "))
+
+    def test_el_plan_sigue_a_su_cuenta(self):
+        plan = {"label": "Max 5x", "price": 100, "currency": "USD"}
+        profile.save_profile({"plans": {"Claude Code": plan}})
+        state.follow_streams({"claude:uno": "Claude Code"})
+        before = state.plans_revision()
+        state.follow_streams({"claude:uno": "Claude · Mari", "claude:dos": "Claude · Luis"})
+        self.assertEqual(self.plans(), {"Claude · Mari": 100})
+        self.assertEqual(state.plans_revision(), before + 1)
+        state.follow_streams({"claude:uno": "Claude Code"})  # vuelve a ser la única
+        self.assertEqual(self.plans(), {"Claude Code": 100})
+
+    def test_un_plan_guardado_antes_se_enlaza_con_la_cuenta_mas_antigua(self):
+        streams = {"claude:uno": "Claude · Mari", "claude:dos": "Claude · Luis"}
+        for days, expected in (({"claude:uno": "2026-11-01", "claude:dos": "2026-12-22"}, {"Claude · Mari": 100}),
+                               ({"claude:uno": "2026-12-22", "claude:dos": "2026-12-22"}, {"Claude Code": 100})):
+            state.save_state("streamNames", {})
+            profile.save_profile({"plans": {"Claude Code": {"price": 100}}})
+            state.follow_streams(streams, days)
+            self.assertEqual(self.plans(), expected)
+
+    def test_codex_en_pausa_no_borra_la_ultima_cuota_de_la_cuenta(self):
+        paused = {"name": "Codex · Mari", "key": "codex:uno", "status": "paused", "windows": [], "error": "Usa Codex…"}
+        good = {"name": "Codex · Mari", "key": "codex:uno", "status": "ok", "plan": "Plus", "windows": [
+            {"label": "weekly", "windowSeconds": 604800, "usedPercent": 40.0, "resetsAt": "2999-01-01T00:00:00Z"}]}
+        with patch.multiple(state, _tile_buffer=None, _tile_saved_at=0.0, _tile_dirty=False):
+            self.assertEqual(state.remember_tiles([paused])[0]["status"], "paused")  # sin nada anterior, se dice
+            state.remember_tiles([good])
+            for _ in range(2):
+                shown = state.remember_tiles([paused])[0]
+                self.assertEqual((shown["windows"][0]["usedPercent"], shown["plan"], shown["offline"]), (40.0, "Plus", True))
+
+    def test_la_cuota_de_una_cuenta_cerrada_se_reinicia_al_pasar_su_hora(self):
+        from chostoken import quota
+        now = 1_790_000_000
+        stamp = lambda seconds: utils.iso(utils.parse_time(now + seconds))
+        entry = {"seenAt": now - 9000, "tile": {"name": "Claude · Mari", "status": "ok", "windows": [
+            {"label": "5 hours", "windowSeconds": 18000, "usedPercent": 100.0, "resetsAt": stamp(-3600)},
+            {"label": "weekly", "windowSeconds": 604800, "usedPercent": 70.0, "resetsAt": stamp(86400)}]}}
+        short, weekly = quota.stale_tile(entry, now=now)["windows"]
+        self.assertEqual((short["usedPercent"], short["resetsAt"], short["wasReset"]), (0.0, None, True))
+        self.assertEqual((weekly["usedPercent"], "wasReset" in weekly), (70.0, False))
+        self.assertEqual(entry["tile"]["windows"][0]["usedPercent"], 100.0)  # lo guardado no cambia
+        entry["tile"]["windows"][0]["resetsAt"] = stamp(-60)  # recién reiniciada: se espera a la primera lectura
+        self.assertEqual(quota.stale_tile(entry, now=now)["windows"][0]["usedPercent"], 100.0)
+
+    def test_dos_cuentas_pueden_intercambiar_el_nombre(self):
+        profile.save_profile({"plans": {"Claude · A": {"price": 20}, "Claude · B": {"price": 100}}})
+        state.follow_streams({"claude:uno": "Claude · A", "claude:dos": "Claude · B"})
+        state.follow_streams({"claude:uno": "Claude · B", "claude:dos": "Claude · A"})
+        self.assertEqual(self.plans(), {"Claude · B": 20, "Claude · A": 100})
+
+    def test_renombrar_una_cuenta_sin_historial_no_se_lleva_el_plan_de_otra(self):
+        profile.save_profile({"plans": {"Claude Code": {"price": 100}}})
+        with patch.object(state, "_alias_accounts", []):
+            state.apply_tile_aliases([{"name": "Claude · Ana", "key": "claude:a"}, {"name": "Claude · Luis", "key": "claude:b"}])
+            state.set_tile_alias("claude:b", "Personal")
+        self.assertEqual(self.plans(), {"Claude Code": 100})
+
+    def test_cada_tarjeta_encuentra_su_historial_aunque_haya_otra_sin_uso(self):
+        tiles = [{"name": "Claude · Ana", "key": "claude:a"}, {"name": "Claude · Luis", "key": "claude:b"}]
+        self.assertEqual(server._tile_streams(tiles, {"claude:a": "Claude Code"}), {"Claude · Ana": "Claude Code"})
+        self.assertEqual(server._tile_streams(tiles[:1], {}), {"Claude · Ana": "Claude Code"})
+        self.assertEqual(server._tile_streams(tiles, {}), {})
+
+
+class HistorialPropio(unittest.TestCase):
+    """Lo leído de cada cuenta sigue contando cuando su herramienta borra el registro."""
+
+    def setUp(self):
+        from chostoken.providers import claude
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.claude = claude
+        self.home = self.root / ".claude"
+        for target, values in ((state, {"STATE_FILE": self.root / "datos" / "estado.json", "_known_names": {}, "ACCOUNT_NAMES": {}}),
+                               (utils, {"HOME": self.root, "_activity": {}})):
+            patcher = patch.multiple(target, **values)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        (self.root / "datos").mkdir()
+        self.owners = {}
+
+    def log(self, name, *messages, opened=(), folder=".claude"):
+        """Mensajes (id, segundo, tokens) y cuentas con las que se abre (segundo, cuenta)."""
+        rows = [(at, 0, {"type": "bridge-session", "sessionId": name, "ownerAccountUuid": who}) for at, who in opened]
+        for uid, at, tokens in messages:
+            stamp = utils.iso(utils.parse_time(1_790_000_000 + at))
+            rows += [(at, 1, {"type": "user", "timestamp": stamp, "sessionId": name, "cwd": "/x/p", "uuid": "u" + uid,
+                              "message": {"content": "secreto"}}),
+                     (at, 2, {"type": "assistant", "timestamp": stamp, "sessionId": name, "cwd": "/x/p", "uuid": "a" + uid,
+                              "requestId": uid, "message": {"id": uid, "model": "claude-opus-4-5", "content": [
+                                  {"type": "tool_use", "id": "t" + uid, "name": "Edit", "input": {"file_path": "/x/p/privado.py"}}],
+                                  "usage": {"input_tokens": tokens, "output_tokens": 0}}})]
+        path = self.root / folder / "projects/p" / f"{name}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("\n".join(json.dumps(row) for *_, row in sorted(rows, key=lambda r: r[:2])) + "\n", encoding="utf-8")
+        return path
+
+    def test_el_primer_guardado_no_compite_con_el_arranque(self):
+        from chostoken import history
+        done = []
+        job = {"claude": (str(history.history_file()), lambda: done.append(1) or ({}, set()))}
+        with patch.multiple(history, _saved_at=None, _started_at=1000.0, _pending={}), \
+                patch.object(history.time, "monotonic") as clock:
+            for now, expected in ((1005.0, 0), (1061.0, 1), (1300.0, 1), (1662.0, 2)):
+                history._pending.update(job)
+                clock.return_value = now
+                history.save_pending()
+                self.assertEqual(len(done), expected, f"a los {now - 1000:.0f} s")
+            history._pending.update(job)
+            history.save_pending(force=True)
+            self.assertEqual(len(done), 3, "al salir se guarda siempre")
+
+    def read(self, save=True):
+        files = [({"dir": self.root / name, "account": "uuid-" + name, "email": None, "label": label},
+                  [(str(p), utils.file_stamp(p)) for p in sorted((self.root / name).glob("projects/p/*.jsonl"))])
+                 for name, label in ((".claude", ""), (".claude-dos", "dos"))]
+        records, accounts = self.claude.claude_records_uncached(files, self.owners)
+        if save:
+            from chostoken import history
+            history.save_pending(force=True)
+        self.acts = profile.profile_summary([records], utils._activity["claude"])["streams"]
+        return {a["account"]: a["total"] for a in accounts}
+
+    def test_borrar_los_registros_no_cambia_nada(self):
+        path = self.log("s1", ("m1", 0, 100), ("m2", 20, 30), ("m3", 4000, 5), opened=[(0, "ana")])
+        before = self.read()
+        first = self.acts[0]
+        self.assertEqual(before, {"ana": 135})
+        path.unlink()
+        for _ in range(2):  # también después de volver a guardar sin ese registro
+            self.assertEqual(self.read(), before)
+        after = self.acts[0]
+        self.assertEqual([d[:2] for d in after["days"].values()], [d[:2] for d in first["days"].values()])  # tokens y mensajes
+        self.assertEqual(after["acts"], first["acts"])
+        saved = (self.root / "datos/.historial.db").read_bytes()
+        self.assertNotIn(b"privado.py", saved)
+
+    def test_una_respuesta_en_dos_registros_cuenta_una_vez_se_borre_el_que_se_borre(self):
+        for gone in (["a"], ["b"], ["a", "b"], ["b", "a"]):
+            with self.subTest(gone=gone):
+                paths = {"a": self.log("a" + "".join(gone), ("m1", 0, 100), ("m2", 9, 10), opened=[(0, "ana")]),
+                         "b": self.log("b" + "".join(gone), ("m1", 0, 100), ("m3", 9, 1), opened=[(0, "ana")])}
+                with patch.object(state, "STATE_FILE", self.root / "datos" / ("-".join(gone) + str(len(gone))) / "estado.json"):
+                    state.STATE_FILE.parent.mkdir()
+                    self.assertEqual(self.read(), {"ana": 111})
+                    for name in gone:
+                        paths.pop(name).unlink()
+                        self.assertEqual(self.read(), {"ana": 111})
+                for path in paths.values():
+                    path.unlink()
+
+    def test_si_el_registro_vuelve_no_se_duplica(self):
+        path = self.log("s1", ("m1", 0, 100), opened=[(0, "ana")])
+        self.read()
+        text = path.read_text(encoding="utf-8")
+        path.unlink()
+        self.read()
+        path.write_text(text, encoding="utf-8")
+        self.assertEqual(self.read(), {"ana": 100})
+
+    def test_desvincular_la_cuenta_oculta_tambien_lo_guardado(self):
+        self.log("s1", ("m1", 0, 100), opened=[(0, "ana")])
+        path = self.log("s2", ("m2", 0, 50), opened=[(0, "luis")], folder=".claude-dos")
+        self.read()
+        path.unlink()
+        self.assertEqual(self.read(), {"ana": 100, "luis": 50})
+        state.save_state("unlinkedProfiles", ["claude/dos"])
+        self.assertEqual(self.read(), {"ana": 100})
+
+    def test_un_historial_danado_se_aparta(self):
+        self.log("s1", ("m1", 0, 100), opened=[(0, "ana")])
+        (self.root / "datos/.historial.db").write_bytes(b"no es una base de datos" * 50)
+        self.assertEqual(self.read(), {"ana": 100})
+        self.assertTrue((self.root / "datos/.historial.db.danado").exists())
+        self.read()
+        self.assertTrue((self.root / "datos/.historial.db").read_bytes().startswith(b"SQLite format 3"))
+
+    def test_una_sesion_movida_al_cambiar_de_cuenta_se_reparte(self):
+        self.log("s1", ("m1", 0, 100), ("m2", 5000, 7), opened=[(0, "ana")])
+        self.log("s2", ("m3", 3000, 1), opened=[(0, "luis")])  # la primera que se abre ya con la nueva
+        self.owners = {"s1": "luis", "s2": "luis"}
+        self.assertEqual(self.read(), {"ana": 100, "luis": 8})
+
+    def test_sin_otra_sesion_vale_el_momento_en_que_se_ve_movida(self):
+        self.log("s1", ("m1", 0, 100), ("m2", 5000, 7), opened=[(0, "ana")])
+        files = [({"dir": self.home}, [(str(p), utils.file_stamp(p)) for p in self.home.glob("projects/p/*.jsonl")])]
+        for now in (1_790_004_000, 1_790_009_000):  # la segunda lectura no mueve el corte
+            with patch.multiple(self.claude, _desktop_last={}, _owner_seen={}):
+                spans = self.claude.session_spans(files, {"s1": "luis"}, {}, now)
+            self.assertEqual(spans["s1"], [(0, "ana"), (1_790_004_000, "luis")])
+
+    def test_con_chostoken_cerrado_vale_lo_ultimo_que_hizo_la_cuenta_anterior(self):
+        self.log("s1", ("m1", 0, 100), ("m2", 5000, 7), opened=[(0, "ana")])
+        files = [({"dir": self.home}, [(str(p), utils.file_stamp(p)) for p in self.home.glob("projects/p/*.jsonl")])]
+        for seen, cut in (({}, 1_790_003_001), ({"s1": "ana"}, 1_790_009_000)):  # abierto, se ve el cambio al momento
+            state.save_state("sessionMoves", {})
+            with patch.multiple(self.claude, _desktop_last={"ana": 1_790_003_000}, _owner_seen=dict(seen)):
+                spans = self.claude.session_spans(files, {"s1": "luis"}, {}, 1_790_009_000)
+            self.assertEqual(spans["s1"][1], (cut, "luis"))
+
+    def test_reanudar_en_la_terminal_con_otra_cuenta(self):
+        self.log("s1", ("m1", 0, 100), ("m2", 5000, 7), opened=[(0, "ana"), (4000, "luis")])
+        self.assertEqual(self.read(), {"ana": 100, "luis": 7})
+
+    def test_codex_conserva_sus_sesiones_y_da_nombre_a_los_planes(self):
+        from chostoken import history
+        from chostoken.providers import codex
+        path = self.root / "c1.jsonl"
+        path.write_text("\n".join(map(json.dumps, [
+            {"type": "session_meta", "timestamp": "2026-12-20T10:00:00Z", "payload": {"id": "c1", "creator_account_id": "cx", "cwd": "/x/p"}},
+            {"type": "event_msg", "timestamp": "2026-12-20T10:01:00Z", "payload": {"type": "token_count", "info": {
+                "total_token_usage": {"input_tokens": 90, "output_tokens": 10, "total_tokens": 100}}}}])) + "\n", encoding="utf-8")
+        with patch.multiple(codex, _codex_scores={}, _codex_parts={}):
+            before = codex.codex_history([], [(None, [(str(path), utils.file_stamp(path))])], [])
+            history.save_pending(force=True)
+            after = codex.codex_history([], [], [])
+        self.assertEqual([(r[0], r[3], r[4], r[5], r[6]) for r in after[0]], [(r[0], r[3], r[4], r[5], r[6]) for r in before[0]])
+        self.assertEqual((after[1][0]["account"], after[1][0]["total"]), ("cx", 100))
+        self.assertEqual([codex.plan_name(p) for p in ("plus", "pro", "prolite", "nuevo_plan", None)],
+                         ["Plus", "Pro 200", "Pro 100", "Nuevo Plan", None])
+
+    def test_la_tarjeta_de_una_cuenta_con_historial_no_caduca(self):
+        tile = {"name": "Claude · Mari", "status": "ok", "windows": [{"label": "weekly", "usedPercent": 1.0}]}
+        state.save_state("lastTiles", {key: {"tile": dict(tile, key=key, name=name), "seenAt": 1}
+                                       for key, name in (("claude:uno", "Claude · Mari"), ("claude:dos", "Claude · Luis"))})
+        state.save_state("streamNames", {"claude:uno": "Claude · Mari"})
+        with patch.multiple(state, _tile_buffer=None, _tile_saved_at=0.0, _tile_dirty=False):
+            self.assertEqual([t["name"] for t in state.remember_tiles([])], ["Claude · Mari"])
+
+
+class SubagentesDeCodex(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+
+    def session(self, name, headers, totals, source="cli"):
+        rows = [{"type": "session_meta", "timestamp": "2026-12-20T10:00:00Z",
+                 "payload": {"id": own, "cwd": "/x/p", "source": source if own == name else "cli"}} for own in headers]
+        rows += [{"type": "event_msg", "timestamp": f"2026-12-20T10:0{i}:00Z", "payload": {"type": "token_count", "info": {
+            "total_token_usage": {"input_tokens": total - 10, "output_tokens": 10, "total_tokens": total}}}}
+            for i, total in enumerate(totals, 1)]
+        path = self.root / f"{name}.jsonl"
+        path.write_text("\n".join(map(json.dumps, rows)) + "\n", encoding="utf-8")
+        return str(path), utils.file_stamp(path)
+
+    def history(self, *files):
+        from chostoken.providers import codex
+        with patch.object(state, "STATE_FILE", self.root / "estado.json"), patch.dict(utils._activity), \
+                patch.multiple(codex, _codex_scores={}, _codex_parts={}):
+            rows, _, _, _ = codex.codex_history([], [(None, list(files))], [])
+        return sum(row[4] for row in rows), {row[8][1]: row[8][3] for row in rows}
+
+    def test_se_suman_a_la_principal_y_no_la_marcan_como_subagente(self):
+        agent = {"subagent": {"thread_spawn": {}}}
+        tokens, sessions = self.history(self.session("main", ["main"], [400, 1000]),
+                                        self.session("sub1", ["sub1", "main"], [300], agent),
+                                        self.session("sub2", ["sub2", "main"], [200], agent))
+        self.assertEqual(tokens, 1500)
+        self.assertEqual(sorted(sessions.values()), [False, True, True])
+
+    def test_una_bifurcada_no_repite_lo_que_trae_copiado(self):
+        tokens, _ = self.history(self.session("main", ["main"], [400, 1000, 1700]),
+                                 self.session("fork", ["fork", "main"], [400, 1000, 1200]))
+        self.assertEqual(tokens, 1900)  # 1700 de la principal y los 200 nuevos
+
+
+class AvisosYRefresco(unittest.TestCase):
+    def test_avisa_de_cada_reinicio_aunque_la_ventana_vuelva_sin_hora(self):
+        from chostoken import notifications
+        engine = notifications.NotificationEngine()
+
+        def look(used, reset, now):
+            return engine.evaluate([{"name": "Claude", "key": "claude:a", "status": "ok", "windows": [
+                {"label": "5 hours", "windowSeconds": 18000, "usedPercent": used, "resetsAt": reset}]}],
+                notify_enabled=True, low_percent=20, notify_reset=True, notify_surplus=False, quiet_enabled=False, now=now)
+
+        look(10, None, 1_790_000_000)
+        for hour in range(1, 4):
+            look(95, f"2026-12-20T{hour * 5:02d}:00:00Z", 1_790_000_000 + hour * 18000)
+            alerts = look(0, None, 1_790_000_600 + hour * 18000)
+        self.assertEqual([a["type"] for a in alerts], ["low", "reset"] * 3)
+        self.assertEqual(len({a["id"] for a in alerts}), 6)
+
+    def test_treinta_segundos_no_reciben_dos_veces_lo_mismo(self):
+        for value, limit in (("30", 25.0), ("60", 45.0)):
+            with patch.dict(server.SNAPSHOT, compact_values={"refreshInterval": value}):
+                self.assertEqual(server.snapshot_max_age(), limit)
+
+    def test_pantalla_compartida_solo_apunta_a_lo_que_existe(self):
+        import re
+        root = Path(__file__).parent
+        css = (root / "web/css/base.css").read_text(encoding="utf-8")
+        panel = (root / "dashboard.html").read_text(encoding="utf-8") + "".join(
+            path.read_text(encoding="utf-8") for path in (root / "web/js").glob("*.js"))
+        rules = " ".join(re.findall(r"html\.share-mode ([^,{]+)", css))
+        names = set(re.findall(r"[.#]([\w-]+)", rules))
+        self.assertIn("acct-mask", names)
+        self.assertEqual({name for name in names if name not in panel}, set())
+
+
 if __name__ == "__main__":
     unittest.main()

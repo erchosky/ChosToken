@@ -1,4 +1,5 @@
-/* Variables de diseño y temas (oscuro por defecto + tema claro de alto contraste). */
+/* Variables de diseño y temas: oscuro por defecto y claro con `data-scheme="light"`. `data-theme` guarda lo que se ha elegido
+   (también «system») y `data-scheme`, el tema que toca: lo pone la página, así cada color claro se escribe una sola vez. */
 :root {
   color-scheme: dark;
   --bg: #0e111a;
@@ -9,6 +10,8 @@
   --platter-hover: #2b3040;
   --surface-inset: #10121a;
   --border: #303647;
+  /* Borde de lo que se rellena: 3:1 como mínimo sobre tarjeta, diálogo y campo. --border es solo decorativo. */
+  --field-border: #6b738e;
   --border-subtle: rgba(255, 255, 255, 0.08);
   --text: #f3f4fa;
   --text-strong: #ffffff;
@@ -21,8 +24,10 @@
   --accent-soft: #303057;
   --accent-soft-fg: #dedfff;
   --accent-border: #7768b8;
-  --warn: #ffc078;
-  --critical: #ff727f;
+  /* El aviso es amarillo y el rojo tira a rosa: ninguno se confunde con el naranja de Claude. */
+  --warn: #ffd45e;
+  --critical: #ff5f7e;
+  --pace: #c3c8dc;
   --danger-bg: #ff727f22;
   --danger-fg: #ffb4bc;
   --danger-border: #ff727f44;
@@ -53,7 +58,7 @@
   --today-bar-track: #ffffff17;
   --today-lines: #b7c0ff;
   --today-icon: #d2d3ff;
-  --error-bg: #ffbb6510;
+  --error-bg: #ffd45e12;
   --code-fg: #b8e3ff;
   --note-code-bg: rgba(255, 255, 255, 0.06);
   --note-callout-bg: rgba(179, 162, 255, 0.08);
@@ -95,6 +100,9 @@
   --scrollbar-thumb: #303647;
   --scrollbar-thumb-hover: #4b5068;
   --scrollbar-thumb-active: #acacff88;
+  /* Sombras, de menos a más altura: --shadow-control (botones), --elevation (tarjetas), --tooltip-shadow (lo que flota)
+     y --shadow (diálogos). */
+  --shadow-control: 0 1px 3px #0003;
   --elevation: 0 2px 4px #0001, 0 8px 24px #0000000a;
   --gutter: clamp(12px, 1.35vw, 20px);
   /* Radios: pequeño (etiquetas, barras), medio (botones, campos), tarjeta y píldora. No añadas otros. */
@@ -102,19 +110,40 @@
   --radius-md: 10px;
   --radius: 16px;
   --radius-full: 999px;
-  /* Escala de letra: siete tamaños y uno para las cifras grandes. Nada por debajo de 11 px. */
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-base: 13px;
-  --fs-md: 14px;
-  --fs-lg: 16px;
+  /* Escala de letra: siete tamaños y uno para las cifras grandes. Nada por debajo de 12 px, y --fs-xs solo para ejes y notas:
+     los datos van de --fs-sm en adelante. */
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
   --fs-xl: 20px;
   --fs-2xl: 26px;
   --fs-display: clamp(28px, 3vw, 38px);
+  --fw-normal: 400;
+  --fw-medium: 500;
+  --fw-semibold: 600;
+  --fw-bold: 700;
+  /* Espacios de márgenes, rellenos y huecos. Por encima de 32 px es geometría (ejes, hueco de un icono) y va en px. */
+  --sp-1: 2px;
+  --sp-2: 4px;
+  --sp-3: 6px;
+  --sp-4: 8px;
+  --sp-5: 10px;
+  --sp-6: 12px;
+  --sp-7: 16px;
+  --sp-8: 20px;
+  --sp-9: 24px;
+  --sp-10: 32px;
+  /* Tiempos: respuesta a un botón, lo que aparece y los datos que se mueven (motion.js lee el último). */
+  --dur-fast: .15s;
+  --dur: .2s;
+  --dur-slow: .25s;
+  --ease: cubic-bezier(.2, .7, .3, 1);
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
 }
 
-:root[data-theme="light"] {
+:root[data-scheme="light"] {
   color-scheme: light;
   --bg: #f5f6fa;
   --elevation: 0 2px 4px #22285306, 0 6px 20px #22285304;
@@ -125,6 +154,7 @@
   --platter-hover: #e2e7f2;
   --surface-inset: #eff1f7;
   --border: #dfe3ed;
+  --field-border: #7f889e;
   --border-subtle: rgba(15, 23, 42, 0.09);
   --text: #1b2036;
   --text-strong: #080a12;
@@ -137,7 +167,8 @@
   --accent-soft: #eeedff;
   --accent-soft-fg: #4839c0;
   --accent-border: #a794fa;
-  --warn: #b45309;
+  --warn: #8a6100;
+  --pace: #4d566e;
   --critical: #cf243c;
   --danger-bg: rgba(207, 36, 60, 0.09);
   --danger-fg: #a61b2f;
@@ -169,7 +200,7 @@
   --today-bar-track: rgba(15, 23, 42, 0.08);
   --today-lines: #8176e8;
   --today-icon: #5145cf;
-  --error-bg: rgba(180, 83, 9, 0.09);
+  --error-bg: rgba(138, 97, 0, 0.09);
   --code-fg: #1d4ed8;
   --note-code-bg: rgba(15, 23, 42, 0.06);
   --note-callout-bg: rgba(99, 71, 224, 0.08);
@@ -211,105 +242,4 @@
   --scrollbar-thumb: #c5cbd9;
   --scrollbar-thumb-hover: #9aa3b8;
   --scrollbar-thumb-active: rgba(99, 71, 224, 0.55);
-}
-
-@media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"]) {
-    color-scheme: light;
-    --bg: #f5f6fa;
-    --elevation: 0 2px 4px #22285306, 0 6px 20px #22285304;
-    --header-bg: #ffffff;
-    --header-glass: rgba(255, 255, 255, 0.85);
-    --card: #ffffff;
-    --platter: #f1f3f8;
-    --platter-hover: #e2e7f2;
-    --surface-inset: #eff1f7;
-    --border: #dfe3ed;
-    --border-subtle: rgba(15, 23, 42, 0.09);
-    --text: #1b2036;
-    --text-strong: #080a12;
-    --dim: #48526a;
-    --faint: #606b83;
-    --accent: #5145cf;
-    --accent-strong: #5549d6;
-    --accent-hover: #4135bb;
-    --accent-fg: #ffffff;
-    --accent-soft: #eeedff;
-    --accent-soft-fg: #4839c0;
-    --accent-border: #a794fa;
-    --warn: #b45309;
-    --critical: #cf243c;
-    --danger-bg: rgba(207, 36, 60, 0.09);
-    --danger-fg: #a61b2f;
-    --danger-border: rgba(207, 36, 60, 0.35);
-    --danger-border-hover: rgba(207, 36, 60, 0.65);
-    --claude: #d85c32;
-    --codex: #008566;
-    --gemini: #3470dd;
-    --money: #0c7b5c;
-    --brand-grad: linear-gradient(105deg, #6b46e6, #3470dd, #008566);
-    --backdrop: rgba(15, 23, 42, 0.42);
-    --shadow: 0 20px 60px rgba(15, 23, 42, 0.16);
-    --tooltip-bg: #ffffff;
-    --tooltip-border: #c8d0e2;
-    --tooltip-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
-    --cursor-line: #646d87;
-    --chart-grid: #dde2ee;
-    --ring-track: rgba(15, 23, 42, 0.09);
-    --bar-track: rgba(15, 23, 42, 0.07);
-    --hover-row: rgba(15, 23, 42, 0.025);
-    --welcome-grad: linear-gradient(105deg, #ede9fe, #ffffff);
-    --today-bg: radial-gradient(ellipse at 98% -10%, rgba(99, 71, 224, 0.16), transparent 64%), linear-gradient(135deg, #f3f1ff, #eef4ff);
-    --today-border: #d4d3f2;
-    --today-text: #1b2036;
-    --today-dim: #464e6b;
-    --today-faint: #5f6985;
-    --today-money: #0c7b5c;
-    --today-divider: rgba(81, 69, 207, 0.16);
-    --today-bar-track: rgba(15, 23, 42, 0.08);
-    --today-lines: #8176e8;
-    --today-icon: #5145cf;
-    --error-bg: rgba(180, 83, 9, 0.09);
-    --code-fg: #1d4ed8;
-    --note-code-bg: rgba(15, 23, 42, 0.06);
-    --note-callout-bg: rgba(99, 71, 224, 0.08);
-    --toast-bg: #1c2030;
-    --toast-fg: #f3f4fa;
-    --pf-hero-bg: radial-gradient(52% 240% at 0% 15%, rgba(99, 71, 224, 0.14), transparent), linear-gradient(106deg, #f3f0ff, #edf4ff 64%, #eafaf4);
-    --pf-hero-border: #d5d8ea;
-    --pf-empty-cell: #e5e8f1;
-    --pf-crosshair: rgba(15, 23, 42, 0.35);
-    --pf-milestone-line: rgba(15, 23, 42, 0.16);
-    --pf-clock-ring: rgba(15, 23, 42, 0.12);
-    --pf-action-bg: rgba(255, 255, 255, 0.88);
-    --pf-action-hover: #ffffff;
-    --pf-action-border: rgba(15, 23, 42, 0.15);
-    --pf-tip-bg: rgba(255, 255, 255, 0.97);
-    --pf-badge-bg: rgba(15, 143, 109, 0.12);
-    --pf-highlight-tint: rgba(15, 143, 109, 0.08);
-    --pf-metric-tone: #5549d6;
-    --pf-metric-tint: rgba(99, 71, 224, 0.09);
-    --pf-value-tone: #0c7b5c;
-    --pf-value-tint: rgba(15, 143, 109, 0.09);
-    --pf-roi-tone: #3470dd;
-    --pf-roi-tint: rgba(37, 99, 235, 0.09);
-    --pf-avatar-bg: linear-gradient(135deg, #5145cf, #3470dd);
-    --pf-chip-active-bg: #eeedff;
-    --pf-chip-active-fg: #4839c0;
-    --mac-divider: rgba(15, 23, 42, 0.12);
-    --mac-nav-bg: rgba(15, 23, 42, 0.045);
-    --mac-nav-border: rgba(15, 23, 42, 0.08);
-    --mac-nav-hover: rgba(15, 23, 42, 0.06);
-    --mac-nav-active-bg: rgba(99, 71, 224, 0.13);
-    --mac-nav-active-fg: #4839c0;
-    --mac-btn-bg: rgba(15, 23, 42, 0.045);
-    --mac-btn-border: rgba(15, 23, 42, 0.1);
-    --mac-btn-hover: rgba(15, 23, 42, 0.09);
-    --win-hover: rgba(99, 71, 224, 0.12);
-    --win-active: rgba(99, 71, 224, 0.2);
-    --win-close-hover: rgba(207, 36, 60, 0.16);
-    --scrollbar-thumb: #c5cbd9;
-    --scrollbar-thumb-hover: #9aa3b8;
-    --scrollbar-thumb-active: rgba(99, 71, 224, 0.55);
-  }
 }

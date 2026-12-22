@@ -6,6 +6,29 @@ export const STRINGS = {
     "ui.system": "Sistema",
     "prefs.launchTitle": "Icono e inicio",
     "mini.expand": "Ampliar",
+    "tiles.stateLow": "Queda poco",
+    "tiles.stateOut": "Agotada",
+    "tiles.statePartial": "Agotada en parte",
+    "chart.seriesAria": "Cuentas del gráfico",
+    "chart.toggleSeries": "Pulsa para ocultarla o mostrarla en el gráfico",
+    "chart.showAllSeries": "Ver todas",
+    "projects.allAccounts": "Todas las cuentas",
+    "projects.accountNumber": "Cuenta {n}",
+    "projects.phraseToday": "el día de hoy",
+    "projects.period1": "Hoy",
+    "accounts.noQuotaNow": "Ahora no tiene la sesión abierta en este equipo. Se conserva su historial.",
+    "accounts.hiddenNote": "Oculta en Resumen.",
+    "accounts.noHistory": "Aún no hay sesiones de esta cuenta en este equipo.",
+    "accounts.changePlan": "Cambiar plan",
+    "accounts.manage": "Gestionar",
+    "accounts.perMonth": "{price} al mes",
+    "accounts.planTitle": "Plan de la cuenta",
+    "accounts.planIntro": "Es el mismo plan que usa Mi perfil para calcular si te compensa.",
+    "accounts.planSaved": "Plan guardado",
+    "accounts.otherTitle": "Cuentas añadidas sin datos todavía",
+    "pf.dataSince": "con datos desde el {day}",
+    "pf.dataSinceCap": "Con datos desde el {day}",
+    "pf.noDataYet": "Sin datos guardados de este día",
     "tiles.surplusCap": "Te sobra un {pct} % y se reinicia en {time}",
     "alerts.open": "Avisos",
     "alerts.openUnread": "Avisos: {count} sin leer",
@@ -15,7 +38,7 @@ export const STRINGS = {
     "update.stripText": "ChosToken {version} está disponible",
     "update.stripOpen": "Ver novedades",
     "projects.nonePeriod": "Sin proyectos en {period}.",
-    "projects.noneToolPeriod": "Sin proyectos de esta herramienta en {period}.",
+    "projects.noneToolPeriod": "Sin proyectos de esta cuenta en {period}.",
     "projects.dailyAria": "Consumo diario del {from} al {to}: uso en {active} de {total} días, máximo de {peak} tokens el {day}",
     "projects.messages": "{count} mensajes",
     "projects.messages.one": "{count} mensaje",
@@ -76,7 +99,6 @@ export const STRINGS = {
     "ui.confirmReset": "Se volverá a mostrar el nombre predeterminado de la cuenta.",
     "ui.confirmInstall": "ChosToken se cerrará para instalar la actualización. Guarda los cambios pendientes antes de continuar.",
     "ui.filters": "Filtros de proyectos",
-    "ui.today": "Con actividad hoy",
     "ui.searchTip": "Combina palabras del proyecto, modelo o herramienta.",
     "ui.preferences": "Secciones de preferencias",
     "ui.general": "General",
@@ -104,7 +126,6 @@ export const STRINGS = {
     "common.save": "Guardar",
     "common.reset": "Restablecer",
     "common.all": "Todo",
-    "common.allFem": "Todas",
     "common.allMasc": "Todos",
     "common.today": "Hoy",
     "common.days30": "30 días",
@@ -172,6 +193,8 @@ export const STRINGS = {
     "tiles.slotWeekly": "Semana",
     "tiles.slotMonthly": "Mes",
     "tiles.noResetDate": "Sin fecha de reinicio",
+    "tiles.wasReset": "reiniciada",
+    "tiles.wasResetHint": "Su hora de reinicio ya ha pasado. Si has usado esta cuenta en otro equipo, puede quedar menos.",
     "tiles.ratePerHour": "Según tu ritmo reciente: {rate} % por hora",
     "tiles.exhaustsIn": "a este ritmo se agota en ~{time}",
     "tiles.exhaustsInCap": "A este ritmo se agota en ~{time}",
@@ -325,7 +348,7 @@ export const STRINGS = {
 
     // Proyectos
     "projects.title": "Proyectos",
-    "projects.filterAria": "Filtrar proyectos por herramienta",
+    "projects.filterAria": "Filtrar proyectos por herramienta o cuenta",
     "projects.searchAria": "Buscar en los proyectos",
     "projects.searchPlaceholder": "Proyecto, modelo o herramienta…",
     "projects.sortAria": "Ordenar proyectos",
@@ -335,19 +358,15 @@ export const STRINGS = {
     "projects.sortName": "Nombre (A–Z)",
     "projects.tableAria": "Tabla de proyectos",
     "projects.colProject": "Proyecto",
-    "projects.colTools": "Herramientas",
+    "projects.colTools": "Cuentas",
     "projects.noMatch": "Sin coincidencias. Ajusta la búsqueda.",
     "projects.count": "{shown} de {total} proyectos con más uso · Últimos 30 días",
 
     // Cuentas y conectar perfil
     "accounts.title": "Cuentas",
-    "accounts.intro": "Tus cuentas secundarias se detectan en este equipo. Selecciona una para ver cómo usarla desde la terminal.",
-    "accounts.introEmpty": "Añade una cuenta secundaria sin salir de la principal.",
-    "accounts.introSelect": "Selecciona una cuenta secundaria para abrirla en su propia terminal.",
-    "accounts.historyTitle": "Historial por cuenta",
-    "accounts.historyIntro": "Claude Code y Codex · Los totales incluyen las sesiones guardadas en este equipo.",
+    "accounts.intro": "Cuota, uso, nombre y plan de cada cuenta de este equipo. Los totales salen de las sesiones guardadas aquí.",
+    "accounts.introSelect": "Selecciona una para abrirla en su propia terminal o quitarla.",
     "accounts.pendingTag": " (pendiente)",
-    "accounts.tokensAndApi": "Tokens y valor de API",
     "accounts.unrecorded": "Sesiones sin cuenta registrada",
     "accounts.imagesMeta": "Imágenes generadas · <b>{total}</b> en total · {days30} en 30 días",
     "accounts.sinceLast": "Desde {first} · Último uso {last}",
@@ -450,7 +469,14 @@ export const STRINGS = {
     "pf.withCache": "Con caché leída",
     "pf.withoutCache": "Sin caché leída",
     "pf.funTitle": "Pulsa para ver otra comparación",
-    "pf.clockTitle": "Reloj de 24 horas",
+    "pf.hoursTitle": "Cuándo usas la IA",
+    "pf.hoursAria": "Vista de las horas",
+    "pf.hoursClock": "Reloj",
+    "pf.hoursWeek": "Semana",
+    "pf.weekAria": "Tokens por día de la semana y hora.",
+    "pf.weekSlot": "{day}, {h}–{hNext}: {tokens} tokens",
+    "pf.weekPeak": "Franja con más uso · {slot}",
+    "pf.weekEmpty": "Sin horas registradas en este periodo.",
     "pf.hourTitle": "Pulsa para ver otro dato",
     "pf.modelsSub": "Valor de API por millón de tokens de salida",
     "pf.modelsTableAria": "Tabla de modelos",
@@ -1045,8 +1071,8 @@ export const STRINGS = {
     "footer.pricesAria": "Consultar precios y cambio",
     "footer.unpriced": "{tokens} tokens sin precio en 30 días.",
     "help.title": "Cómo leer los límites",
-    "help.p1": "El número grande y el anillo exterior son de la ventana con menos margen, la que antes te puede frenar. El anillo interior es de la otra y su color es el de su fila. El reloj indica cuánto falta para el reinicio.",
-    "help.p2": "La marca roja indica cuánto te quedaría si repartieras el consumo de manera uniforme. En cuotas semanales y mensuales toma como referencia el final del día.",
+    "help.p1": "El número grande y el anillo exterior son lo que te queda en la ventana con menos margen, la que antes te puede frenar. El anillo interior es de la otra y su color es el de su fila. El reloj indica cuánto falta para el reinicio.",
+    "help.p2": "La marca gris indica cuánto te quedaría si repartieras el consumo de manera uniforme: por delante de ella vas con margen y por detrás, justo. En cuotas semanales y mensuales toma como referencia el final del día.",
     "help.gemini": "La tarjeta Gemini cuenta tus creaciones en la app de Gemini del Mac durante los últimos 30 días. No indica la cuota disponible.",
     "prices.title": "Valor de API",
     "prices.p1": "Es lo que costaría pagar por los tokens registrados en este equipo. Si usas una suscripción, este importe no es un cargo adicional.",
@@ -1215,7 +1241,6 @@ export const STRINGS = {
     "projects.showAll": "Ver todos ({count})",
     "projects.showAll.one": "Ver {count} proyecto",
     "projects.showLess": "Mostrar solo 12",
-    "projects.geminiCli": "Gemini CLI",
     "projects.sortTokensPeriod": "Más tokens en el periodo",
     "projects.countPeriod": "Se muestran {shown} de {total} proyectos · {period}",
     "projects.countPeriod.one": "Se muestra {shown} de {total} proyecto · {period}",
@@ -1333,6 +1358,29 @@ export const STRINGS = {
     "ui.system": "System",
     "prefs.launchTitle": "Icon & startup",
     "mini.expand": "Expand",
+    "tiles.stateLow": "Running low",
+    "tiles.stateOut": "Used up",
+    "tiles.statePartial": "Partly used up",
+    "chart.seriesAria": "Accounts in the chart",
+    "chart.toggleSeries": "Select to hide or show it in the chart",
+    "chart.showAllSeries": "Show all",
+    "projects.allAccounts": "All accounts",
+    "projects.accountNumber": "Account {n}",
+    "projects.phraseToday": "today's activity",
+    "projects.period1": "Today",
+    "accounts.noQuotaNow": "Not signed in on this computer right now. Its history is kept.",
+    "accounts.hiddenNote": "Hidden from Overview.",
+    "accounts.noHistory": "No sessions from this account on this computer yet.",
+    "accounts.changePlan": "Change plan",
+    "accounts.manage": "Manage",
+    "accounts.perMonth": "{price} a month",
+    "accounts.planTitle": "Account plan",
+    "accounts.planIntro": "This is the same plan My profile uses to work out whether it pays off.",
+    "accounts.planSaved": "Plan saved",
+    "accounts.otherTitle": "Added accounts with no data yet",
+    "pf.dataSince": "with data since {day}",
+    "pf.dataSinceCap": "With data since {day}",
+    "pf.noDataYet": "No saved data for this day",
     "tiles.surplusCap": "{pct}% to spare, resets in {time}",
     "alerts.open": "Alerts",
     "alerts.openUnread": "Alerts: {count} unread",
@@ -1342,7 +1390,7 @@ export const STRINGS = {
     "update.stripText": "ChosToken {version} is available",
     "update.stripOpen": "See what's new",
     "projects.nonePeriod": "No projects in {period}.",
-    "projects.noneToolPeriod": "No projects from this tool in {period}.",
+    "projects.noneToolPeriod": "No projects from this account in {period}.",
     "projects.dailyAria": "Daily usage from {from} to {to}: active on {active} of {total} days, peak of {peak} tokens on {day}",
     "projects.messages": "{count} messages",
     "projects.messages.one": "{count} message",
@@ -1403,7 +1451,6 @@ export const STRINGS = {
     "ui.confirmReset": "The default account name will be shown again.",
     "ui.confirmInstall": "ChosToken will close to install the update. Save pending changes before continuing.",
     "ui.filters": "Project filters",
-    "ui.today": "Active today",
     "ui.searchTip": "Combine words from a project, model or tool.",
     "ui.preferences": "Preference sections",
     "ui.general": "General",
@@ -1431,7 +1478,6 @@ export const STRINGS = {
     "common.save": "Save",
     "common.reset": "Reset",
     "common.all": "All",
-    "common.allFem": "All",
     "common.allMasc": "All",
     "common.today": "Today",
     "common.days30": "30 days",
@@ -1499,6 +1545,8 @@ export const STRINGS = {
     "tiles.slotWeekly": "Week",
     "tiles.slotMonthly": "Month",
     "tiles.noResetDate": "No reset date",
+    "tiles.wasReset": "reset",
+    "tiles.wasResetHint": "Its reset time has passed. If you used this account on another computer, there may be less left.",
     "tiles.ratePerHour": "Based on your recent pace: {rate}% per hour",
     "tiles.exhaustsIn": "at this pace it runs out in ~{time}",
     "tiles.exhaustsInCap": "At this pace it runs out in ~{time}",
@@ -1652,7 +1700,7 @@ export const STRINGS = {
 
     // Projects
     "projects.title": "Projects",
-    "projects.filterAria": "Filter projects by tool",
+    "projects.filterAria": "Filter projects by tool or account",
     "projects.searchAria": "Search projects",
     "projects.searchPlaceholder": "Project, model or tool…",
     "projects.sortAria": "Sort projects",
@@ -1662,19 +1710,15 @@ export const STRINGS = {
     "projects.sortName": "Name (A–Z)",
     "projects.tableAria": "Projects table",
     "projects.colProject": "Project",
-    "projects.colTools": "Tools",
+    "projects.colTools": "Accounts",
     "projects.noMatch": "No matches. Adjust your search.",
     "projects.count": "{shown} of {total} most used projects · Last 30 days",
 
     // Accounts & connect profile
     "accounts.title": "Accounts",
-    "accounts.intro": "Your secondary accounts are detected on this computer. Select one to see how to use it from the terminal.",
-    "accounts.introEmpty": "Add a secondary account without leaving your main one.",
-    "accounts.introSelect": "Select a secondary account to open it in its own terminal.",
-    "accounts.historyTitle": "History by account",
-    "accounts.historyIntro": "Claude Code and Codex · Totals include the sessions saved on this computer.",
+    "accounts.intro": "Quota, usage, name and plan for every account on this computer. Totals come from the sessions saved here.",
+    "accounts.introSelect": "Select one to open it in its own terminal or remove it.",
     "accounts.pendingTag": " (pending)",
-    "accounts.tokensAndApi": "Tokens and API value",
     "accounts.unrecorded": "Sessions without a recorded account",
     "accounts.imagesMeta": "Images generated · <b>{total}</b> total · {days30} in 30 days",
     "accounts.sinceLast": "Since {first} · Last used {last}",
@@ -1777,7 +1821,14 @@ export const STRINGS = {
     "pf.withCache": "With cache reads",
     "pf.withoutCache": "Without cache reads",
     "pf.funTitle": "Click for another comparison",
-    "pf.clockTitle": "24-hour clock",
+    "pf.hoursTitle": "When you use AI",
+    "pf.hoursAria": "Hours view",
+    "pf.hoursClock": "Clock",
+    "pf.hoursWeek": "Week",
+    "pf.weekAria": "Tokens by day of the week and hour.",
+    "pf.weekSlot": "{day}, {h}–{hNext}: {tokens} tokens",
+    "pf.weekPeak": "Busiest slot · {slot}",
+    "pf.weekEmpty": "No hours recorded in this period.",
     "pf.hourTitle": "Click for another stat",
     "pf.modelsSub": "API value per million output tokens",
     "pf.modelsTableAria": "Models table",
@@ -2372,8 +2423,8 @@ export const STRINGS = {
     "footer.pricesAria": "Check prices and exchange rate",
     "footer.unpriced": "{tokens} tokens without a price in 30 days.",
     "help.title": "How to read the limits",
-    "help.p1": "The large number and the outer ring show the window with the least left, the one that could stop you first. The inner ring shows the other window, in the color of its row. The clock shows how long until it resets.",
-    "help.p2": "The red mark shows how much you'd have left if you spread your usage evenly. For weekly and monthly quotas it uses the end of the day as reference.",
+    "help.p1": "The large number and the outer ring show what you have left in the tightest window, the one that could stop you first. The inner ring shows the other window, in the color of its row. The clock shows how long until it resets.",
+    "help.p2": "The grey mark shows how much you'd have left if you spread your usage evenly: past it you have room to spare, short of it you're cutting it close. For weekly and monthly quotas it uses the end of the day as reference.",
     "help.gemini": "The Gemini card counts your creations in the Gemini Mac app over the last 30 days. It doesn't show the quota left.",
     "prices.title": "API value",
     "prices.p1": "It's what the tokens recorded on this computer would cost. If you use a subscription, this amount isn't an extra charge.",
@@ -2542,7 +2593,6 @@ export const STRINGS = {
     "projects.showAll": "View all ({count})",
     "projects.showAll.one": "View {count} project",
     "projects.showLess": "Show top 12",
-    "projects.geminiCli": "Gemini CLI",
     "projects.sortTokensPeriod": "Most tokens in period",
     "projects.countPeriod": "Showing {shown} of {total} projects · {period}",
     "projects.countPeriod.one": "Showing {shown} of {total} project · {period}",
@@ -2704,6 +2754,25 @@ export let pfMonthFormat;
 let pluralRules;
 const currencyFormats = new Map();
 
+// `toLocaleString()` y compañía crean un formateador en cada llamada, y es lo más caro de pintar una vista o
+// de recorrer el gráfico con el ratón. Aquí se crea uno por idioma y opciones, con el mismo resultado.
+const localFormats = new Map();
+let formatsOffset = null;
+function cachedFormat(Kind, locale, options) {
+  const key = `${Kind.name}:${locale}:${options ? JSON.stringify(options) : ""}`;
+  let format = localFormats.get(key);
+  if (!format) localFormats.set(key, format = new Kind(locale, options));
+  return format;
+}
+export const localNumber = (value, options) => cachedFormat(Intl.NumberFormat, getLocale(), options).format(value);
+export function localDate(date, options, locale = getLocale()) {
+  if (Number.isNaN(date.getTime())) return String(date);
+  // Un formateador se queda con la zona horaria de cuando se creó: al viajar hay que rehacerlos.
+  const offset = new Date().getTimezoneOffset();
+  if (offset !== formatsOffset) { localFormats.clear(); formatsOffset = offset; }
+  return cachedFormat(Intl.DateTimeFormat, locale, options).format(date);
+}
+
 export function getTimeFormat() { return timeFormatPref; }
 export function getWeekStart() { return weekStartPref; }
 export function getDateFormat() { return dateFormatPref; }
@@ -2745,7 +2814,7 @@ export function formatTime(date) {
   // hourCycle y no hour12: con «hour12: false» en-US escribe «24:05» a medianoche.
   if (timeFormatPref === "24h") opts.hourCycle = "h23";
   else if (timeFormatPref === "12h") opts.hour12 = true;
-  return d.toLocaleTimeString(getLocale(), opts);
+  return localDate(d, opts);
 }
 
 export function formatHourLabel(hour) {
@@ -2766,7 +2835,7 @@ export function formatDateTime(date) {
     const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, "0"), day = String(d.getDate()).padStart(2, "0");
     return `${y}-${m}-${day} ${timePart}`;
   }
-  const datePart = d.toLocaleDateString(dateLocaleForFormat(), { day: "numeric", month: "short", year: "numeric" });
+  const datePart = localDate(d, { day: "numeric", month: "short", year: "numeric" }, dateLocaleForFormat());
   return `${datePart}, ${timePart}`;
 }
 
@@ -2893,18 +2962,22 @@ export function applyI18n(root = document) {
   scope.querySelectorAll("[data-i18n], [data-i18n-aria], [data-i18n-title], [data-i18n-placeholder]").forEach(applyElementI18n);
 }
 
+function setAttributeOnce(el, name, value) {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
+}
+
 function applyElementI18n(el) {
   if (el.dataset.i18n) {
     const value = t(el.dataset.i18n);
     if (el.textContent !== value) el.textContent = value;
   }
   if (el.dataset.i18nAria) {
-    el.setAttribute("aria-label", t(el.dataset.i18nAria));
+    setAttributeOnce(el, "aria-label", t(el.dataset.i18nAria));
   }
   if (el.dataset.i18nTitle) {
-    el.setAttribute("title", t(el.dataset.i18nTitle));
+    setAttributeOnce(el, "title", t(el.dataset.i18nTitle));
   }
   if (el.dataset.i18nPlaceholder) {
-    el.setAttribute("placeholder", t(el.dataset.i18nPlaceholder));
+    setAttributeOnce(el, "placeholder", t(el.dataset.i18nPlaceholder));
   }
 }

@@ -461,18 +461,19 @@ def _verify_responsive_dashboard(page) -> None:
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (view, width)
                 if view == "proyectos" and width == 320:
                     assert page.locator("#projectTable").evaluate("el => el.scrollWidth <= el.clientWidth")
-                    page.click('[data-projecttool="claude"]')
+                    page.select_option("#projectTool", "claude")
                     page.fill("#query", "Álpha Claude")
                     # La búsqueda espera a que se deje de escribir (debounce): no se comprueba al instante.
                     page.wait_for_function("document.querySelectorAll('#projRows tr').length === 1")
-                    page.check("#activeToday")
+                    page.click('[data-projperiod="1"]')
+                    page.wait_for_selector("#projectTable")
                     page.fill("#query", "sin-resultados-xyz")
                     page.wait_for_selector("#projectTable", state="hidden")
                     page.click("#clearProjects")
                     assert page.is_visible("#projectTable")
-                    assert not page.is_checked("#activeToday")
                     assert page.input_value("#query") == ""
-                    assert page.get_attribute('[data-projecttool=""]', "aria-pressed") == "true"
+                    assert page.input_value("#projectTool") == ""
+                    page.click('[data-projperiod="30"]')
                     assert page.evaluate("document.activeElement.id === 'query'")
     finally:
         page.set_viewport_size(original)

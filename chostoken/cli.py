@@ -9,7 +9,7 @@ import subprocess
 import sys
 import threading
 
-from chostoken import obs, pricing, runtime, state, updater, utils
+from chostoken import history, obs, pricing, runtime, state, updater, utils
 
 
 def _port(value: str) -> int:
@@ -129,6 +129,7 @@ def main(server_mod=None):
             pending.wait()
         state.flush_tiles()
         state.flush_quota(force=True)
+        utils.safe("historial propio", None, history.save_pending, True)
         utils.save_disk_cache()
         try:
             (utils.DATA / runtime.INSTANCE_INFO).unlink(missing_ok=True)

@@ -5,6 +5,7 @@
 .ai-usage-state.json.danado
 .perfil.json
 .perfil.json.danado
+.historial.db*
 .ai-usage-state.lock
 .motor.lock
 .motor.json

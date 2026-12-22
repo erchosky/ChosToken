@@ -31,7 +31,8 @@ import {
   esc,
   markButtons,
   showChosDialog,
-  clearPalette,
+  renameTiles,
+  syncScheme,
   clearRendered,
   colorOf,
   dot,
@@ -128,13 +129,13 @@ export function applyTheme(theme, { persistLocal = true, redraw = true } = {}) {
   const value = VALID_THEMES.includes(theme) ? theme : "system";
   state.theme = value;
   document.documentElement.dataset.theme = value;
+  syncScheme();
   if (persistLocal) {
     try { localStorage.setItem("chostoken.theme", value); } catch { /* Sin almacenamiento local. */ }
   }
   markButtons("pref-theme", value);
-  clearPalette();
   if (redraw) {
-    clearRendered();
+    clearRendered({ keepProfile: true });
     hooks.render();
   }
 }
@@ -255,8 +256,8 @@ function renderAliasesList(payload, savedKey = null) {
     const hasCustom = Boolean(customName);
     return `<div class="pref-alias-row" data-alias-key="${esc(key)}">
       <div class="pref-alias-meta">
-        <span class="tool">${dot(color)}${esc(acc.name || defaultName)}</span>
-        <span class="muted">${esc(t("prefs.aliasesDefault", { name: defaultName }))}</span>
+        <span class="tool">${dot(color)}<span class="acct-mask">${esc(acc.name || defaultName)}</span></span>
+        <span class="muted acct-mask">${esc(t("prefs.aliasesDefault", { name: defaultName }))}</span>
       </div>
       <input type="text" class="pref-alias-input" maxlength="32" autocomplete="off" spellcheck="false"
         data-alias-input="${esc(key)}"
@@ -329,8 +330,10 @@ async function handleAliasSubmit(key, reset = false) {
     showAliasesStatus(reset || !raw
       ? t("prefs.aliasesReset", { name: label })
       : t("prefs.aliasesSaved", { name: label }));
-    // Refresca la instantánea en vivo para que tarjetas, cuentas y perfil muestren el nuevo nombre.
-    hooks.load(true);
+    // El nombre se ve ya en las tarjetas; cuentas y perfil lo reciben de la lectura que el motor ya ha empezado.
+    renameTiles(updated.accounts);
+    hooks.renderView();
+    hooks.reload();
   } catch (error) {
     input.readOnly = false;
     if (saveBtn) saveBtn.disabled = false;
@@ -411,6 +414,19 @@ export function applySavedPrefs(saved, { onLanguageChanged } = {}) {
       redraw = true;
     }
   }
+  if (!state.chartModeChosen && ["auto", "bars", "area"].includes(saved.chartMode) && saved.chartMode !== state.chartMode) {
+    state.chartMode = saved.chartMode;
+    redraw = true;
+  }
+  if (!state.projectPeriodChosen && ["1", "7", "30", "90", "all"].includes(saved.projectPeriod) && saved.projectPeriod !== state.projectPeriod) {
+    state.projectPeriod = saved.projectPeriod;
+    markButtons("projperiod", state.projectPeriod);
+    redraw = true;
+  }
+  if (!state.projectSortChosen && ["tokens", "today", "cost30", "name"].includes(saved.projectSort) && saved.projectSort !== state.projectSort) {
+    state.projectSort = saved.projectSort;
+    redraw = true;
+  }
   if (typeof saved.barDisplay === "string" && (["min", "tokens", "cost"].includes(saved.barDisplay) || saved.barDisplay.startsWith("tile:"))) {
     state.barDisplay = saved.barDisplay;
   }
@@ -476,8 +492,8 @@ export function initPrefs({ onLanguageChanged } = {}) {
   if (media?.addEventListener) {
     media.addEventListener("change", () => {
       if (state.theme === "system") {
-        clearPalette();
-        clearRendered();
+        syncScheme();
+        clearRendered({ keepProfile: true });
         hooks.render();
       }
     });
@@ -751,6 +767,7 @@ export function initPrefs({ onLanguageChanged } = {}) {
       // Las preferencias importadas mandan sobre las elegidas en esta ventana: antes el panel seguía con
       // el tema, el idioma o la moneda anteriores hasta recargar, y el siguiente cambio las pisaba.
       Object.assign(state, { currencyChosen: false, periodChosen: false, waterChosen: false,
+        chartModeChosen: false, projectPeriodChosen: false, projectSortChosen: false,
         themeChosen: false, langChosen: false, pfStoredLocally: false });
       applySavedPrefs(await getPrefs().catch(() => ({})), { onLanguageChanged });
       // El periodo de Perfil importado también debe quedar guardado: si no, al reabrir volvía el anterior.

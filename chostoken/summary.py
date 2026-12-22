@@ -76,7 +76,7 @@ def _group_rows(sources, today: str):
             rows = ps_map.get(sess_key)
             if rows is None:
                 rows = ps_map[sess_key] = []
-            rows.append((meta[0], day, tokens, disp_m))
+            rows.append((meta[0], day, tokens, disp_m, meta[4] if len(meta) > 4 else 1))
     return groups, folders_meta, project_sessions, model_names, activity, last_models
 
 
@@ -131,15 +131,16 @@ def _project_row(project: dict) -> dict:
 
 def _session_row(rows: list, tool: str) -> list:
     """[día, inicio, segundos activos, tokens, mensajes, modelo principal, herramienta] de unas filas ya ordenadas."""
-    active, tokens, models = 0, 0, {}
+    active, tokens, messages, models = 0, 0, 0, {}
     previous = None
-    for moment, _, toks, model in rows:
+    for moment, _, toks, model, sent in rows:
+        messages += sent
         if previous is not None and moment - previous <= profile_mod.ACTIVE_GAP_SECONDS:
             active += moment - previous
         previous = moment
         tokens += toks
         models[model] = models.get(model, 0) + toks
-    return [rows[0][1], rows[0][0], active, tokens, len(rows), max(models, key=models.get), tool]
+    return [rows[0][1], rows[0][0], active, tokens, messages, max(models, key=models.get), tool]
 
 
 def _longest_by_service(rows: list) -> list:
@@ -169,7 +170,7 @@ def _project_session_rows(sessions: dict, today: str) -> dict:
     out = {"all": _longest_by_service([row for _, _, row in whole])}
     end = dt.date.fromisoformat(today)
     wider = out["all"]
-    for days in (90, 30, 7):
+    for days in (90, 30, 7, 1):
         cutoff = (end - dt.timedelta(days=days - 1)).isoformat()
         inside = []
         for rows, tool, row in whole:
@@ -206,7 +207,7 @@ def _project_mcp(activity, today: str) -> dict:
     """Llamadas a servidores MCP por proyecto, día y herramienta. Los eventos repetidos cuentan una vez."""
     out: dict[str, dict] = {}
     seen, keys = set(), {}
-    for tool, kind, epoch, extra, uid, _ in chain.from_iterable(activity):
+    for tool, kind, epoch, extra, uid, _, *repeated in chain.from_iterable(activity):
         if kind != "t" or not epoch or not extra or not extra[1] or len(extra) < 4 or (tool, uid) in seen:
             continue
         seen.add((tool, uid))
@@ -218,7 +219,7 @@ def _project_mcp(activity, today: str) -> dict:
         if pkey is None:
             pkey = keys[folder] = utils.project_key(utils.normalize_project_path(folder))
         servers = out.setdefault(pkey, {}).setdefault(day, {}).setdefault(tool, {})
-        servers[extra[1]] = servers.get(extra[1], 0) + 1
+        servers[extra[1]] = servers.get(extra[1], 0) + (repeated[0] if repeated else 1)
     return out
 
 
@@ -285,6 +286,7 @@ def usage_summary(sources, events=()) -> dict:
     groups, folders, project_sessions, model_names, activity, last_models = _group_rows(sources, today)
 
     by_day: dict[str, dict[str, int]] = {}
+    tool_days: dict[str, dict[str, list]] = {}
     totals: dict[str, int] = {}
     models: dict[tuple, dict] = {}
     tools: dict[str, dict] = {}
@@ -330,6 +332,16 @@ def usage_summary(sources, events=()) -> dict:
         if daily is None:
             daily = by_day[day] = {}
         daily[family] = daily.get(family, 0) + tokens
+        # Lo mismo por herramienta y cuenta: es lo que deja elegir en el gráfico qué cuentas se ven.
+        tool_day = tool_days.setdefault(tool, {}).get(day)
+        if tool_day is None:
+            tool_day = tool_days[tool][day] = [0, 0.0, 0, 0.0, 0.0, 0.0]
+        tool_day[0] += tokens
+        tool_day[1] += cost if priced else 0
+        tool_day[2] += missing
+        tool_day[3] += wh
+        tool_day[4] += water_direct
+        tool_day[5] += water_total
 
         fmeta = folders.get(folder)
         if fmeta is None:
@@ -466,6 +478,8 @@ def usage_summary(sources, events=()) -> dict:
                           for f, t in sorted(totals.items(), key=lambda kv: (_FAMILY_ORDER.get(kv[0], 9), -kv[1])) if t > 0],
             "days": [{"date": d, "providers": [{"provider": f, "tokens": t} for f, t in fams.items()]}
                      for d, fams in sorted(by_day.items())],
+            "tools": {tool: {d: [v[0], round(v[1], 6), v[2], *(round(n, 3) for n in v[3:])] for d, v in sorted(days.items())}
+                      for tool, days in sorted(tool_days.items())},
         },
         "models": sorted(models.values(), key=lambda m: -m["tokens"])[:8],
         "tools": [dict({k: v for k, v in t.items() if k != "days"}, activeDays=len(t["days"]))

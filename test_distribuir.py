@@ -197,6 +197,36 @@ class Distribucion(unittest.TestCase):
             pack.validate_archive(target, {"ChosToken/prueba.txt": digest}, manifest)
 
 
+class MotorPrecompilado(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+
+    def test_el_bytecode_solo_vale_para_su_fuente_y_es_reproducible(self):
+        found = []
+        for name in ("a", "b"):
+            package = self.root / name / "chostoken/providers"
+            package.mkdir(parents=True)
+            (package / "uno.py").write_text("x = 1\n", encoding="utf-8")
+            subprocess.run([sys.executable, "-B", "-c", pack.COMPILE_ENGINE, str(self.root / name)], check=True)
+            found.append(next(package.rglob("*.pyc")).read_bytes())
+        self.assertEqual(found[0], found[1])
+        self.assertEqual(int.from_bytes(found[0][4:8], "little"), 0b11)  # hash de la fuente, comprobado al importar
+
+    def test_solo_se_acepta_el_bytecode_del_motor(self):
+        for name in ("macOS/ChosToken.app/Contents/Resources/chostoken/__pycache__/server.cpython-314.pyc",
+                     "Windows/chostoken/providers/__pycache__/claude_auth.cpython-314.pyc"):
+            self.assertTrue(pack.ENGINE_BYTECODE.fullmatch(name), name)
+        for index, name in enumerate(("Proyecto/chostoken/__pycache__/server.cpython-314.pyc",
+                                      "Windows/__pycache__/ai_usage.cpython-314.pyc")):
+            stage = self.root / f"stage{index}"
+            (stage / name).parent.mkdir(parents=True)
+            (stage / name).write_bytes(b"x")
+            with self.assertRaisesRegex(ValueError, "no permitida"):
+                pack.create_archive(stage, self.root / "x.zip")
+
+
 class Instalador(unittest.TestCase):
     """El instalador de Windows con un ISCC simulado: no hace falta Inno Setup para probarlo."""
 

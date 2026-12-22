@@ -314,8 +314,9 @@ class NotificationEngine:
 
                     if is_low:
                         self._was_low.add(win_key)
-                        if not reset_bucket:
-                            self._emitted.pop((tkey, wlabel, "", "reset"), None)  # el próximo reinicio es otro
+                        # El próximo reinicio es otro, también si ahora hay hora y al reiniciarse deja de haberla
+                        # (una ventana sin usar no la tiene): solo avisaba del primero.
+                        self._emitted.pop((tkey, wlabel, "", "reset"), None)
                         if can_emit:
                             dedup = (tkey, wlabel, reset_bucket, "low")
                             if dedup not in self._emitted:
@@ -338,8 +339,7 @@ class NotificationEngine:
                             self._was_low.add(win_key)
                         if remaining_f >= 90.0 and win_key in self._was_low:
                             self._was_low.discard(win_key)
-                            if not reset_bucket:
-                                self._emitted.pop((tkey, wlabel, "", "low"), None)
+                            self._emitted.pop((tkey, wlabel, "", "low"), None)
                             if can_emit and notify_reset:
                                 dedup = (tkey, wlabel, reset_bucket, "reset")
                                 if dedup not in self._emitted:

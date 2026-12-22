@@ -24,6 +24,9 @@ PREFS = {
     "weekStart": ("auto", "mon", "sun"),
     "dateFormat": ("auto", "dmy", "mdy", "iso"),
     "tileView": ("detailed", "compact"),
+    "chartMode": ("auto", "bars", "area"),
+    "projectPeriod": ("1", "7", "30", "90", "all"),
+    "projectSort": ("tokens", "today", "cost30", "name"),
     "barDisplay": ("min", "tokens", "cost"),  # también admite "tile:<clave>" en valid_pref()
 }
 
@@ -47,6 +50,9 @@ PREFS_DEFAULTS = {
     "weekStart": "auto",
     "dateFormat": "auto",
     "tileView": "detailed",
+    "chartMode": "auto",
+    "projectPeriod": "30",
+    "projectSort": "tokens",
     "barDisplay": "min",
 }
 

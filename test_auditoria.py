@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import socket
 import subprocess
@@ -229,6 +230,21 @@ class Servidor(ConDatosTemporales):
         server._apply_pref_to_snapshot("barDisplay", "tile:codex:b")
         self.assertIn("80", server.SNAPSHOT["compact_values"]["barText"])
 
+    def test_abrir_la_terminal_no_espera_a_la_lectura_en_curso(self):
+        handler = server.Handler.__new__(server.Handler)
+        handler.path, sent = "/api/profiles", []
+        handler.send = lambda status, body, kind, **kw: sent.append(status)
+        with patch.object(state, "open_tool", return_value="ok"), patch.object(state, "start_profile", return_value="ok") as start:
+            with utils._lock:  # como mientras contestan los proveedores
+                for mode in ("open", "use"):
+                    job = threading.Thread(target=handler._handle_post_payload, daemon=True,
+                                           args=({"provider": "claude", "alias": "ana", "mode": mode},))
+                    job.start()
+                    job.join(5)
+                    self.assertFalse(job.is_alive(), mode)
+            start.assert_called_once_with("claude", "ana", "use")
+        self.assertEqual(sent, [200, 200])
+
     def test_un_cambio_de_tarjetas_durante_la_lectura_se_conserva(self):
         server.SNAPSHOT.pop("document", None)
         server.SNAPSHOT["meta_edits"] = {}
@@ -280,6 +296,70 @@ console.log(JSON.stringify({ time: i18n.formatTime(day), day: i18n.pfDayFormat.f
         self.assertEqual((out["day"], out["tip"]), ("2026-01-05", "Monday, 2026-01-05"))
         self.assertTrue(out["many"].endswith("messages"))
         self.assertTrue(out["one"].endswith("message"))
+
+    def test_formateadores_en_cache_dan_lo_mismo_que_los_del_navegador(self):
+        out = self.js("""
+const day = new Date(2026, 0, 5, 0, 5), month = { month: "short", year: "2-digit" }, same = [];
+for (const [lang, locale] of [["es", "es-ES"], ["en", "en-US"], ["es", "es-ES"]]) {
+  i18n.setLang(lang, { persist: false });
+  same.push(i18n.localNumber(1234567.891) === (1234567.891).toLocaleString(locale), i18n.localNumber(1234) === (1234).toLocaleString(locale),
+    i18n.localDate(day, month) === day.toLocaleDateString(locale, month),
+    i18n.localDate(new Date(NaN), month) === new Date(NaN).toLocaleDateString(locale, month));
+}
+console.log(JSON.stringify(same));""")
+        self.assertEqual(out, [True] * 12)
+
+    def test_los_colores_del_tema_se_leen_de_una_vez(self):
+        reads = self.js("""
+let reads = 0;
+globalThis.getComputedStyle = () => { reads++; return { getPropertyValue: name => name === "--dim" ? " #123456 " : "#000000" }; };
+st.clearPalette();
+const dim = st.css("--dim"); st.getColors(); st.css("--warn"); st.css("--critical");
+console.log(JSON.stringify([dim, reads]));""")
+        self.assertEqual(reads, ["#123456", 1])
+        names = set(re.findall(r'css\("(--[a-z-]+)"\)', "".join(
+            path.read_text(encoding="utf-8") for path in (ROOT / "web/js").glob("*.js"))))
+        listed = (ROOT / "web/js/state.js").read_text(encoding="utf-8").split("PALETTE_NAMES = [")[1].split("]")[0]
+        self.assertEqual({name for name in names if f'"{name}"' not in listed}, set())
+
+    def test_ocultar_una_tarjeta_se_ve_al_pulsar_y_se_deshace_si_falla(self):
+        out = self.js("""
+const { changeHiddenTile } = await import("./js/tiles.js");
+const seen = [];
+globalThis.fetch = async () => ({ ok: true, json: async () => ({ hiddenTiles: ["codex:b"] }) });
+st.state.data = { providers: [], hiddenTiles: [] };
+let job = changeHiddenTile("hide", "codex:b");
+seen.push([...st.state.data.hiddenTiles]);
+await job;
+globalThis.fetch = async () => ({ ok: false });
+job = changeHiddenTile("show", "codex:b");
+seen.push([...st.state.data.hiddenTiles]);
+await job;
+seen.push([...st.state.data.hiddenTiles]);
+console.log(JSON.stringify(seen));
+process.exit(0);""", before='sessionStorage.setItem("chostoken.localAccess", "ab".repeat(32));')
+        self.assertEqual(out, [["codex:b"], [], ["codex:b"]])
+
+    def test_el_nombre_nuevo_llega_a_las_tarjetas_sin_otra_lectura(self):
+        out = self.js("""
+const tile = { key: "codex:b", name: "Codex · B" }, other = { key: "codex:a", name: "Codex · A" };
+const before = [tile, other, { name: "Gemini" }];
+st.state.data = { providers: before };
+st.renameTiles([{ key: "codex:b", name: "Codex · Trabajo" }, { key: "codex:a", name: "Codex · A" }]);
+console.log(JSON.stringify([st.state.data.providers.map(p => p.name), tile.name, st.state.data.providers[1] === other]));""")
+        self.assertEqual(out, [["Codex · Trabajo", "Codex · A", "Gemini"], "Codex · B", True])
+
+    def test_el_precio_del_plan_se_detecta_solo(self):
+        out = self.js("""
+const { pfDetectedPlan } = await import("./js/profile-data.js");
+const plans = { a: "Plus", b: "Pro 100", c: "Pro", d: "Max 20x", e: "Enterprise" };
+st.state.data = { profile: { plans } };
+console.log(JSON.stringify(Object.keys(plans).map(name => {
+  const plan = pfDetectedPlan({ name, service: name === "d" ? "claude" : "codex" });
+  return [plan.label, plan.price];
+})));
+process.exit(0);""")
+        self.assertEqual(out, [["Plus", 20], ["Pro 100", 100], ["Pro 200", 200], ["Max 20x", 200], ["Enterprise", None]])
 
     def test_unidades_y_mensajes_del_motor(self):
         out = self.js("""

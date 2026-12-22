@@ -1,15 +1,17 @@
 // Gráfico de consumo de tokens, actividad de hoy, racha, precios y huella ambiental.
 import {
   t,
-  getLocale,
   integerFormat,
   chartDateFormat,
   chartTipFormat,
   axisDayFormat,
   formatShortDate,
+  localDate,
+  localNumber,
 } from "./i18n.js";
 import { savePref } from "./api.js";
 import { notify } from "./feedback.js";
+import { canMove, play, tween } from "./motion.js";
 import { dateKeysBetween, openDayDetail } from "./day-detail.js";
 import {
   state,
@@ -20,6 +22,9 @@ import {
   markButtons,
   css,
   graphColorOf,
+  toolColor,
+  localizeServerName,
+  renderFocusedMarkup,
   familyColor,
   icon,
   dot,
@@ -37,6 +42,7 @@ import {
 
 const FAMILY_LABELS = { anthropic: "Claude", openai: "Codex", gemini: "Gemini" };
 const FAMILY_ORDER = { anthropic: 0, openai: 1, gemini: 2 };
+const TOOL_ORDER = ["Claude", "Codex", "Antigravity", "Gemini"];
 
 export function spanDays(spend) {
   if (state.period === "custom" && state.customRange?.from && state.customRange?.to) {
@@ -57,6 +63,25 @@ export function periodText() {
   return state.period === "all" ? t("chart.periodAll") : t("chart.periodDays", { days: state.period });
 }
 
+// Una serie por cuenta si el motor da su detalle; si no, una por familia.
+function chartSeries(spend, byDate, keys) {
+  const sums = new Map();
+  const add = (id, tokens) => { if (tokens > 0) sums.set(id, (sums.get(id) || 0) + tokens); };
+  const byTool = spend.tools && Object.keys(spend.tools).length ? spend.tools : null;
+  for (const key of keys) {
+    if (byTool) for (const [tool, days] of Object.entries(byTool)) add(tool, days[key]?.[0]);
+    else for (const slice of byDate[key]?.providers || []) add(slice.provider, slice.tokens);
+  }
+  const labels = Object.fromEntries((spend.providers || []).map(p => [p.provider, p.label]));
+  const order = id => byTool ? TOOL_ORDER.findIndex(name => id.startsWith(name)) : FAMILY_ORDER[id] ?? 9;
+  return [...sums].map(([id, tokens]) => {
+    const label = byTool ? localizeServerName(id) : labels[id] || FAMILY_LABELS[id] || id;
+    return { id, label, tokens, color: byTool ? toolColor(id) : graphColorOf(label),
+      on: key => byTool ? Math.max(0, byTool[id][key]?.[0] || 0)
+        : Math.max(0, (byDate[key]?.providers || []).find(x => x.provider === id)?.tokens || 0) };
+  }).sort((a, b) => order(a.id) - order(b.id) || b.tokens - a.tokens);
+}
+
 export function chartData(spend) {
   const byDate = Object.fromEntries(spend.days.map(d => [d.date, d]));
   let keys = [];
@@ -74,44 +99,66 @@ export function chartData(spend) {
     }
   }
   const n = keys.length;
-  const sums = {};
-  for (const key of keys) {
-    for (const slice of byDate[key]?.providers || []) sums[slice.provider] = (sums[slice.provider] || 0) + slice.tokens;
-  }
-  const labels = Object.fromEntries((spend.providers || []).map(p => [p.provider, p.label]));
-  const series = Object.entries(sums).filter(([, v]) => v > 0)
-    .sort((a, b) => (FAMILY_ORDER[a[0]] ?? 9) - (FAMILY_ORDER[b[0]] ?? 9) || b[1] - a[1])
-    .map(([id]) => ({ id, label: labels[id] || FAMILY_LABELS[id] || id }));
+  const all = chartSeries(spend, byDate, keys);
+  const shown = all.filter(s => !state.hiddenSeries.has(s.id));
+  const series = shown.length ? shown : all;  // apagadas todas, no quedaría nada que mirar
+  const filtered = series.length < all.length;
   const days = [];
   let total = 0, peak = 0;
   for (const key of keys) {
-    const values = series.map(s => {
-      const slice = ((byDate[key] || {}).providers || []).find(x => x.provider === s.id);
-      return slice ? Math.max(0, slice.tokens) : 0;
-    });
+    const values = series.map(s => s.on(key));
     const sum = values.reduce((a, b) => a + b, 0);
     total += sum;
     peak = Math.max(peak, sum);
-    days.push({ key, values, total: sum });
+    days.push({ key, values, total: sum, everyone: filtered ? all.reduce((acc, s) => acc + s.on(key), 0) : sum });
   }
+  // Los periodos de antes pueden tener cuentas que ya no salen en este: sin filtro cuentan todas.
+  const tokensOn = key => filtered ? series.reduce((acc, s) => acc + s.on(key), 0)
+    : (byDate[key]?.providers || []).reduce((acc, slice) => acc + Math.max(0, slice.tokens), 0);
   let previous = null;
   let compareTotal = null;
   if (state.period === "custom" && state.compareRange?.from && state.compareRange?.to) {
-    const cmpKeys = dateKeysBetween(state.compareRange.from, state.compareRange.to);
-    compareTotal = 0;
-    for (const key of cmpKeys) {
-      for (const slice of byDate[key]?.providers || []) compareTotal += Math.max(0, slice.tokens);
-    }
+    compareTotal = dateKeysBetween(state.compareRange.from, state.compareRange.to).reduce((acc, key) => acc + tokensOn(key), 0);
   } else if (state.period !== "all" && state.period !== "custom") {
     previous = 0;
     const cursor = new Date(keys[0] + "T12:00:00");
     cursor.setDate(cursor.getDate() - n);
     for (let i = 0; i < n; i++) {
-      for (const slice of byDate[dateKey(cursor)]?.providers || []) previous += Math.max(0, slice.tokens);
+      previous += tokensOn(dateKey(cursor));
       cursor.setDate(cursor.getDate() + 1);
     }
   }
-  return { series, days, total, peak, n, previous, compareTotal };
+  return { series, all, filtered, days, total, peak, n, previous, compareTotal };
+}
+
+// Con cuentas apagadas, el valor de API y la huella del gráfico son también solo los de las que se ven.
+function chartCosts() {
+  const c = state.chart, tools = state.data.spend?.tools;
+  if (!c?.filtered || !tools) return state.data.cost || {};
+  const costs = { byDay: {}, coverageByDay: {}, cost30: 0, pricedTokens: 0, unpricedTokens: 0 };
+  for (const { key } of c.days) {
+    for (const { id } of c.series) {
+      const v = tools[id]?.[key];
+      if (!v) continue;
+      const day = costs.coverageByDay[key] ||= { pricedTokens: 0, unpricedTokens: 0 };
+      day.pricedTokens += v[0] - v[2];
+      day.unpricedTokens += v[2];
+      costs.byDay[key] = (costs.byDay[key] || 0) + v[1];
+      costs.cost30 += v[1];
+      costs.pricedTokens += v[0] - v[2];
+      costs.unpricedTokens += v[2];
+    }
+  }
+  return costs;
+}
+
+function dayImpact(key) {
+  const c = state.chart, tools = state.data.spend?.tools;
+  if (!c?.filtered || !tools) return state.data.impact?.byDay?.[key];
+  const parts = c.series.map(s => tools[s.id]?.[key]).filter(Boolean);
+  if (!parts.length) return undefined;
+  const sum = i => parts.reduce((acc, v) => acc + v[i], 0);
+  return { wh: sum(3), waterDirectMl: sum(4), waterTotalMl: sum(5) };
 }
 
 // Un índice compartido para todas las capas: conserva extremos de cada familia y
@@ -147,16 +194,8 @@ export function chartIndices(days, families, pixels) {
 }
 
 const coord = value => Math.round(value * 100) / 100;
-function smooth(points) {
-  if (points.length < 2) return "";
-  let d = `M${coord(points[0][0])},${coord(points[0][1])}`;
-  for (let i = 0; i < points.length - 1; i++) {
-    const [x0, y0] = points[i], [x1, y1] = points[i + 1];
-    const mx = coord((x0 + x1) / 2);
-    d += ` C${mx},${coord(y0)} ${mx},${coord(y1)} ${coord(x1)},${coord(y1)}`;
-  }
-  return d;
-}
+// Rectas entre días: una curva suave dibujaba subidas y mesetas que no existieron.
+const line = points => points.length < 2 ? "" : "M" + points.map(([x, y]) => `${coord(x)},${coord(y)}`).join(" L");
 
 export function renderStreak() {
   const streak = state.data.streak || 0;
@@ -198,7 +237,7 @@ export function renderImpact() {
       : t("impact.lastDays", { days: state.period });
   const days = (state.chart || chartData(data.spend || { providers: [], days: [] })).days;
   const dayKeys = new Set(days.map(d => d.key));
-  const totalTokens = days.reduce((s, d) => s + d.total, 0);
+  const totalTokens = days.reduce((s, d) => s + d.everyone, 0);  // la huella es de todas las cuentas
   const waterKey = state.waterScope === "direct" ? "waterDirectMl" : "waterTotalMl";
   const whTotal = days.reduce((s, d) => s + ((imp.byDay?.[d.key]?.wh) || 0), 0);
   const waterTotal = days.reduce((s, d) => s + ((imp.byDay?.[d.key]?.[waterKey]) || 0), 0);
@@ -253,14 +292,13 @@ export function renderImpact() {
 }
 
 export function renderChartTable() {
-  const data = state.data;
-  const costs = data.cost || {};
+  const costs = chartCosts();
   updateText(byId("graphWaterLabel"), state.waterScope === "direct" ? t("chart.waterDirectCol") : t("chart.waterTotalCol"));
   byId("graphRows").innerHTML = state.chart.days.map(d => {
-    const impact = data.impact?.byDay?.[d.key];
+    const impact = dayImpact(d.key);
     const water = state.waterScope === "direct" ? impact?.waterDirectMl : impact?.waterTotalMl;
     const date = chartDateFormat.format(new Date(d.key + "T12:00:00"));
-    return `<tr><th scope="row">${esc(date)}</th><td>${integerFormat.format(d.total)}</td><td>${esc(dayCost(costs, d))}</td>
+    return `<tr><th scope="row">${esc(date)}</th><td>${integerFormat.format(d.total)}</td><td class="money">${esc(dayCost(costs, d))}</td>
       <td>${impact ? formatWh(impact.wh) : "—"}</td><td>${impact ? formatWater(water) : "—"}</td></tr>`;
   }).join("");
 }
@@ -285,7 +323,7 @@ export function todayActivity(spend) {
 export function renderChartValues() {
   const costs = state.data.cost || {};
   const today = todayActivity(state.data.spend);
-  byId("value").textContent = rangeCost(costs, state.chart.days);
+  byId("value").textContent = rangeCost(chartCosts(), state.chart.days);
   byId("todayCost").textContent = costText(costs.today ?? (!today.total ? 0 : null), costs.unpricedTokensToday, costs.pricedTokensToday);
   showDay(state.selectedDay ?? state.chart.n - 1, state.selectedDay !== null);
 }
@@ -293,11 +331,10 @@ export function renderChartValues() {
 export function renderChart() {
   const plot = byId("plot");
   const c = state.chart = chartData(state.data.spend || { providers: [], days: [] });
-  const locale = getLocale();
   byId("graphDetails").hidden = !c.peak;
   byId("chartModes").hidden = !c.peak;
   byId("total").textContent = compact(c.total);
-  byId("total").title = c.total.toLocaleString(locale) + " tokens";
+  byId("total").title = localNumber(c.total) + " tokens";
   const trend = byId("trend");
   if (state.period === "custom" && typeof c.compareTotal === "number") {
     trend.hidden = false;
@@ -319,18 +356,22 @@ export function renderChart() {
         pct: integerFormat.format(Math.abs(change)),
         word,
       });
-      trend.title = t("chart.trendTitle", { tokens: c.previous.toLocaleString(locale), word });
+      trend.title = t("chart.trendTitle", { tokens: localNumber(c.previous), word });
     }
   }
-  byId("legend").innerHTML = c.series.map(s => `<span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>`).join("");
+  const visible = new Set(c.series.map(s => s.id));
+  // Cada cuenta se enciende y apaga: sin la que domina, el eje se ajusta y las demás dejan de ser una línea en el cero.
+  renderFocusedMarkup(byId("legend"), c.all.length < 2
+    ? c.all.map(s => `<span>${dot(s.color)}<span class="acct-mask">${esc(s.label)}</span></span>`).join("")
+    : c.all.map(s => `<button type="button" data-series="${esc(s.id)}" aria-pressed="${visible.has(s.id)}" title="${esc(t("chart.toggleSeries"))}">${dot(s.color)}<span class="acct-mask">${esc(s.label)}</span><small>${compact(s.tokens)}</small></button>`).join("")
+      + (c.filtered ? `<button type="button" class="link" data-series="">${esc(t("chart.showAllSeries"))}</button>` : ""), "data-series", plot);
   const today = todayActivity(state.data.spend);
   byId("todayBig").textContent = compact(today.total);
-  byId("todayBig").title = today.total.toLocaleString(locale) + " tokens";
+  byId("todayBig").title = localNumber(today.total) + " tokens";
   byId("todayBar").innerHTML = today.series.map((s, i) => today.values[i]
     ? `<div style="flex:${today.values[i]};background:${graphColorOf(s.label)}"></div>` : "").join("");
-  const share = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 1 });
-  const shareText = value => value > 0 && value / today.total < .001
-    ? "&lt;" + share.format(.001) : share.format(value / today.total);
+  const share = value => localNumber(value, { style: "percent", maximumFractionDigits: 1 });
+  const shareText = value => value > 0 && value / today.total < .001 ? "&lt;" + share(.001) : share(value / today.total);
   byId("todayBar").hidden = !today.total;
   byId("todayParts").innerHTML = today.total ? today.series.map((s, i) => `<div class="part">
     <span>${dot(graphColorOf(s.label))}${esc(s.label)}</span>
@@ -338,6 +379,7 @@ export function renderChart() {
     `<p class="muted">${esc(t("chart.noToday"))}</p>`;
   plot.hidden = !c.peak;
   byId("noTokens").hidden = !!c.peak;
+  markButtons("chartmode", inBars(c.n) ? "bars" : "area");
   byId("noTokens").textContent = t("chart.noTokens", { period: periodText() });
   if (!c.peak) { lastPlot = null; hideDay(); return; }
 
@@ -360,23 +402,61 @@ export function renderChart() {
     const date = new Date(c.days[i].key + "T12:00:00");
     // «Hoy» solo si ese día es hoy: un rango propio puede terminar antes.
     const label = n === 6 && c.days[i].key === todayKey ? t("common.today") : c.n > 330
-      ? date.toLocaleDateString(locale, { month: "short", year: "2-digit" }) : axisDayFormat.format(date);
+      ? localDate(date, { month: "short", year: "2-digit" }) : axisDayFormat.format(date);
     axes += `<span class="axis x${n % 2 ? " minor" : ""}" data-index="${i}" style="left:${x(i) / 10}%">${esc(label)}</span>`;
   }
   byId("axes").innerHTML = axes;
-  const width = Math.max(1, Math.round(plot.getBoundingClientRect().width) || 800);
+  // El ancho ya lo sabe el ResizeObserver: medirlo aquí obligaba a maquetar toda la página en cada clic.
+  const width = plotWidth || Math.max(1, Math.round(plot.getBoundingClientRect().width) || 800);
+  const before = lastPlot, motion = nextMotion;
+  nextMotion = "";
   lastPlot = { c, grid, max, width };
-  drawLayers(c, grid, max, width);
+  if (motion === "series" && before && canMove() && sameDays(before.c, c)) moveSeries(before, lastPlot);
+  else {
+    drawLayers(c, grid, max, width);
+    if (motion) growLayers();
+  }
   plot.setAttribute("aria-valuemax", c.n);
   if (state.selectedDay !== null && state.selectedDay > c.n - 1) state.selectedDay = null;
 }
 
 // En barras los extremos del eje son los bordes de los días, en áreas son sus centros.
-let chartMode = "area";
 // Con un solo día (rango propio de un día) i / (n - 1) daba NaN y el gráfico salía vacío.
-const dayPosition = (i, n) => chartMode === "bars" || n <= 1 ? (i + .5) / Math.max(1, n) : i / (n - 1);
+// Hasta un mes cada día se lee por separado y van barras; con más días importa la forma y van áreas.
+const BARS_UP_TO = 31;
+export const inBars = n => n <= 1 || (state.chartMode === "auto" ? n <= BARS_UP_TO : state.chartMode === "bars");
+const dayPosition = (i, n) => inBars(n) ? (i + .5) / Math.max(1, n) : i / (n - 1);
 let lastPlot;
-function drawLayers(c, grid, max, width) {
+let plotWidth = 0;
+
+// Solo se mueve lo que se pide: abrir la vista, cambiar de periodo, de forma o de cuentas. Una lectura nueva no anima nada.
+let nextMotion = "open";
+let stopSeries = () => {};
+const growLayers = () => play(byId("chart").querySelector(".layers"), { transform: ["scaleY(0)", "scaleY(1)"] });
+const sameDays = (a, b) => a.n === b.n && a.n <= 400 && a.days[0].key === b.days[0].key;
+
+// Al encender o apagar una cuenta, las demás suben o bajan hasta su sitio en el eje nuevo en vez de saltar.
+function moveSeries(from, to) {
+  const series = to.c.all.filter(s => [from, to].some(p => p.c.series.some(x => x.id === s.id)));
+  const values = ({ c }) => {
+    const at = series.map(s => c.series.findIndex(x => x.id === s.id));
+    return c.days.map(d => at.map(i => i < 0 ? 0 : d.values[i]));
+  };
+  const a = values(from), b = values(to);
+  stopSeries();
+  stopSeries = tween(part => {
+    if (part >= 1) { drawLayers(to.c, to.grid, to.max, to.width); return; }
+    const days = a.map((row, i) => ({ values: row.map((v, j) => v + (b[i][j] - v) * part) }));
+    paintLayers({ n: to.c.n, series, days }, to.grid, from.max + (to.max - from.max) * part, to.width);
+  });
+}
+
+function drawLayers(...args) {
+  stopSeries();
+  paintLayers(...args);
+}
+
+function paintLayers(c, grid, max, width) {
   const indices = chartIndices(c.days, c.series.length, width);
   const drawn = indices ? indices.map(i => c.days[i]) : c.days;
   const x = i => 1000 * dayPosition(indices ? indices[i] : i, c.n);
@@ -384,8 +464,8 @@ function drawLayers(c, grid, max, width) {
   const base = drawn.map(() => 0);
   const layers = [];
   for (let si = c.series.length - 1; si >= 0; si--) {
-    const color = graphColorOf(c.series[si].label);
-    if (chartMode === "bars" || c.n === 1) {  // un solo día no da para un área: se dibuja su barra
+    const color = c.series[si].color;
+    if (inBars(c.n)) {  // un solo día no da para un área: se dibuja su barra
       // Un único trazado por proveedor, incluso con varios años de historial.
       const half = Math.min(26, 390 / c.n);
       const path = drawn.map((d, i) => {
@@ -399,27 +479,26 @@ function drawLayers(c, grid, max, width) {
     }
     const lower = base.map((v, i) => [x(i), y(v)]);
     drawn.forEach((d, i) => { base[i] += d.values[si]; });
-    const upper = smooth(base.map((v, i) => [x(i), y(v)]));
-    const area = upper + " L" + smooth(lower.reverse()).slice(1) + " Z";
+    const upper = line(base.map((v, i) => [x(i), y(v)]));
+    const area = upper + " L" + line(lower.reverse()).slice(1) + " Z";
     layers.push(`<defs><linearGradient id="fill${si}" x2="0" y2="1">
       <stop stop-color="${color}" stop-opacity=".54"/><stop offset="1" stop-color="${color}" stop-opacity=".09"/>
       </linearGradient></defs><path d="${area}" fill="url(#fill${si})"/>
       <path d="${upper}" fill="none" stroke="${color}" stroke-width="2.2" vector-effect="non-scaling-stroke"/>`);
   }
-  byId("chart").innerHTML = grid + layers.reverse().join("");
+  byId("chart").innerHTML = `${grid}<g class="layers">${layers.reverse().join("")}</g>`;
 }
 
 export function showDay(index, visible = true) {
   const c = state.chart;
   if (!c?.peak) return;
   const plot = byId("plot");
-  const locale = getLocale();
   const i = Math.max(0, Math.min(c.n - 1, index));
   const d = c.days[i];
   const date = chartTipFormat.format(new Date(d.key + "T12:00:00"));
-  const value = dayCost(state.data.cost || {}, d);
-  const parts = c.series.map((s, j) => ({ label: s.label, tokens: d.values[j].toLocaleString(locale) }));
-  const dayImp = state.data.impact?.byDay?.[d.key];
+  const value = dayCost(chartCosts(), d);
+  const parts = c.series.map((s, j) => ({ label: s.label, color: s.color, tokens: localNumber(d.values[j]) }));
+  const dayImp = dayImpact(d.key);
   const dayWater = dayImp ? (state.waterScope === "direct" ? dayImp.waterDirectMl : dayImp.waterTotalMl) : 0;
   const impactLabel = dayImp ? [
     `${t("chart.elecCol")}: ${formatWh(dayImp.wh)}`,
@@ -428,7 +507,7 @@ export function showDay(index, visible = true) {
   plot.setAttribute("aria-valuenow", i + 1);
   plot.setAttribute("aria-valuetext", [
     date,
-    `${d.total.toLocaleString(locale)} tokens`,
+    `${localNumber(d.total)} tokens`,
     `${t("common.apiValue")}: ${value}`,
     ...impactLabel,
     ...parts.map(p => `${p.label} ${p.tokens}`),
@@ -437,8 +516,8 @@ export function showDay(index, visible = true) {
   state.selectedDay = i;
   const tip = byId("tooltip");
   tip.hidden = byId("cursor").hidden = false;
-  tip.innerHTML = `<b>${esc(date)}</b><div>${d.total.toLocaleString(locale)} tokens <span class="money">${esc(value)}</span></div>` +
-    parts.map(p => `<div><span>${dot(graphColorOf(p.label))}${esc(p.label)}</span>${p.tokens}</div>`).join("") +
+  tip.innerHTML = `<b>${esc(date)}</b><div>${localNumber(d.total)} tokens <span class="money">${esc(value)}</span></div>` +
+    parts.map(p => `<div><span>${dot(p.color)}<span class="acct-mask">${esc(p.label)}</span></span>${p.tokens}</div>`).join("") +
     (dayImp && dayImp.wh > 0 ? `<div class="tip-eco"><span>${esc(t("chart.tipEco"))}</span><span>${formatWh(dayImp.wh)} · ${formatWater(dayWater)}</span></div>` : "") +
     (d.total ? `<div class="tip-hint">${esc(t("chart.dayHint"))}</div>` : "");
   const plotWidth = plot.clientWidth;
@@ -458,7 +537,7 @@ export function hideDay() {
 
 export function renderPrices(costs) {
   byId("unpriced").textContent = costs.unpricedTokens ? t("footer.unpriced", { tokens: compact(costs.unpricedTokens) }) : "";
-  const rate = (costs.usdEur || 0.92).toLocaleString(getLocale(), { maximumFractionDigits: 4 });
+  const rate = localNumber(costs.usdEur || 0.92, { maximumFractionDigits: 4 });
   byId("costNote").textContent = t("prices.note", {
     pricesDate: costs.pricesDate || t("prices.noDate"),
     rate,
@@ -470,8 +549,10 @@ export function initCharts() {
   const plot = byId("plot");
   byId("chartModes").addEventListener("click", event => {
     const mode = event.target.closest("[data-chartmode]")?.dataset.chartmode;
-    if (!mode || chartMode === mode || !lastPlot) return;
-    chartMode = mode;
+    if (!mode || !lastPlot || (inBars(lastPlot.c.n) ? "bars" : "area") === mode) return;
+    state.chartMode = mode;
+    state.chartModeChosen = true;
+    savePref("chartMode", mode);
     markButtons("chartmode", mode);
     hideDay();
     const { c, grid, max, width } = lastPlot;
@@ -479,6 +560,19 @@ export function initCharts() {
       label.style.left = 100 * dayPosition(Number(label.dataset.index), c.n) + "%";
     });
     drawLayers(c, grid, max, width);
+    growLayers();
+  });
+  byId("legend").addEventListener("click", event => {
+    const id = event.target.closest("[data-series]")?.dataset.series;
+    if (id === undefined || !state.chart) return;
+    const hidden = state.hiddenSeries;
+    if (!id) hidden.clear();
+    else if (!hidden.delete(id)) hidden.add(id);
+    // Apagar la última vuelve a encenderlas todas.
+    if (state.chart.all.every(s => hidden.has(s.id))) hidden.clear();
+    nextMotion = "series";
+    hideDay();
+    hooks.renderView();
   });
   byId("graphDetails").addEventListener("toggle", e => {
     if (e.currentTarget.open && state.view === "resumen") hooks.renderView();
@@ -501,7 +595,7 @@ export function initCharts() {
       if (!rect.width) return;
       const fraction = (e.clientX - rect.left) / rect.width;
       const n = state.chart.n;
-      const rawDay = chartMode === "bars" ? Math.floor(fraction * n) : Math.round(fraction * (n - 1));
+      const rawDay = inBars(n) ? Math.floor(fraction * n) : Math.round(fraction * (n - 1));
       const day = Math.max(0, Math.min(n - 1, rawDay));
       if (day !== state.selectedDay) showDay(day);
     });
@@ -519,6 +613,7 @@ export function initCharts() {
   // larga. No reconstruye la tabla accesible, los totales ni el modelo de días.
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(entries => {
     const width = Math.round(entries[0].contentRect.width);
+    if (width) plotWidth = width;
     if (!lastPlot || !width || width === lastPlot.width || !state.panelActive ||
         document.hidden || state.view !== "resumen" || lastPlot.c !== state.chart) return;
     if (lastPlot.c.n > Math.min(width, lastPlot.width)) drawLayers(lastPlot.c, lastPlot.grid, lastPlot.max, width);
@@ -551,6 +646,7 @@ export function initCharts() {
     if (rangeBar) rangeBar.hidden = true;
     state.periodChosen = true;
     state.period = val === "all" ? "all" : Number(val);
+    nextMotion = "period";
     state.customRange = null;
     state.compareRange = null;
     state.selectedDay = null;
@@ -573,6 +669,7 @@ export function initCharts() {
     }
     state.periodChosen = true;
     state.period = "custom";
+    nextMotion = "period";
     state.customRange = from <= to ? { from, to } : { from: to, to: from };
     const cmpOn = byId("rangeCompareToggle")?.checked;
     const cFrom = byId("compareFrom")?.value;

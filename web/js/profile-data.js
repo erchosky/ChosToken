@@ -24,7 +24,7 @@ import {
 } from "./state.js";
 import {
   PF_SERVICES,
-  PF_PLANS,
+  pfCatalogPlan,
   PF_SKIP,
   PF_MILESTONES,
   PF_LEVEL_DEFS,
@@ -95,7 +95,7 @@ function pfPrevious(range) {
 export function pfDetectedPlan(st) {
   const detected = state.data?.profile?.plans?.[st.name];
   if (!detected) return null;
-  const found = (PF_PLANS[st.service] || []).find(([label]) => label.toLowerCase() === detected.toLowerCase());
+  const found = pfCatalogPlan(st.service, detected);
   return found ? { label: found[0], price: found[1], currency: found[2] || "USD", auto: true } : { label: detected, price: null, auto: true };
 }
 
@@ -175,6 +175,7 @@ function pfAggregate(history = pfHistory()) {
     if (!maxDay || d.v[0] > maxDay.t) maxDay = { key, t: d.v[0], d };
   }
   const models = new Map(), hours = new Array(24).fill(0), hourTokens = new Array(24).fill(0), services = {};
+  const weekHours = Array.from({ length: 7 }, () => new Array(24).fill(0));  // [día de la semana, 0 = domingo][hora]
   let sessions = 0, sessionTokens = 0, sessionMessages = 0, longest = null;
   let subSessions = 0, subTokens = 0, agentSeconds = 0;
   const act = { p: 0, t: 0, c: 0, l: 0, tools: new Map(), mcp: new Map(), files: new Set(), lastLimit: null };
@@ -190,7 +191,11 @@ function pfAggregate(history = pfHistory()) {
       }
     }
     for (const key in st.hours) if (inRange(key)) st.hours[key].forEach((n, h) => { hours[h] += n; });
-    for (const key in st.hourTokens) if (inRange(key)) st.hourTokens[key].forEach((n, h) => { hourTokens[h] += n; });
+    for (const key in st.hourTokens) {
+      if (!inRange(key)) continue;
+      const week = weekHours[pfDate(key).getDay()];
+      st.hourTokens[key].forEach((n, h) => { hourTokens[h] += n; week[h] += n; });
+    }
     for (const session of st.sessions) {
       const s = pfSessionInRange(session, inRange);
       if (!s) continue;
@@ -246,12 +251,15 @@ function pfAggregate(history = pfHistory()) {
     roi.cost += pfPlanUsd(plan) * paidDays / 30.4375;
     (plan.price > 0 ? roi.plans : roi.free).push({ st, plan });
   }
-  const span = Math.max(1, pfDiff(range.start, range.end) + 1);
+  // Lo anterior al primer día registrado no es «sin uso»: no se sabe. No cuenta en medias ni en constancia.
+  const since = first && first > range.start ? (first > range.end ? range.end : first) : range.start;
+  const span = Math.max(1, pfDiff(since, range.end) + 1);
   const previous = pfPrevious(range);
   if (previous) {
     let totalPrev = 0;
     for (const [key, d] of days) if (key >= previous.start && key <= previous.end) totalPrev += d.v[0];
     previous.tokens = totalPrev;
+    previous.unknown = !first || previous.start < first;  // sin el periodo entero no hay con qué comparar
     previous.avg = totalPrev / Math.max(1, pfDiff(previous.start, previous.end) + 1);
   }
   const peak = hourTokens.some(Boolean) ? hourTokens.indexOf(Math.max(...hourTokens)) : null;
@@ -271,8 +279,8 @@ function pfAggregate(history = pfHistory()) {
     diffDays: pfDiff,
   });
   return {
-    streams, days, today, first, activeKeys, range, sum, maxDay, active, span, best, record, current,
-    sessions, sessionTokens, sessionMessages, longest, hours, hourTokens, peak, allTime, previous, roi,
+    streams, days, today, first, activeKeys, range, sum, maxDay, active, span, since, best, record, current,
+    rangeDays: Math.max(1, pfDiff(range.start, range.end) + 1), sessions, sessionTokens, sessionMessages, longest, hours, hourTokens, weekHours, peak, allTime, previous, roi,
     act, together, promptTokens, streamTokens, subSessions, subTokens, agentSeconds, planFit,
     projects: [...projects.values()].filter(p => p.tokens > 0).sort((x, y) => y.tokens - x.tokens),
     models: [...models.values()].sort((a, b) => b.v[0] - a.v[0]),
@@ -326,6 +334,7 @@ function pfOutput(a) {
 function pfAverage(a) {
   const avg = a.sum[0] / a.span;
   if (!a.previous) return { avg, note: t("pf.avgPerActiveDay", { tokens: compact(a.sum[0] / Math.max(1, a.active)) }) };
+  if (a.previous.unknown) return { avg, note: t("pf.dataSince", { day: pfDay(a.first || a.today) }) };
   if (!a.previous.tokens) return { avg, note: t("pf.noActivityIn", { label: a.previous.label }) };
   const ratio = avg / a.previous.avg;
   return {
@@ -400,6 +409,7 @@ export function pfTierInfo(name) {
 
 export function pfEvolution(a) {
   if (!a.previous) return null;
+  if (a.previous.unknown) return a.sum[0] ? { text: t("pf.dataSinceCap", { day: pfDay(a.first) }), cls: "" } : null;
   if (!a.previous.tokens) return a.sum[0] ? { text: t("pf.noActivityInCap", { label: a.previous.label }), cls: "" } : null;
   const change = 100 * (a.sum[0] / a.previous.tokens - 1);
   if (Math.abs(change) < 1) return { text: t("pf.similarTo", { label: a.previous.label }), cls: "" };
@@ -531,6 +541,7 @@ export function pfCells(a, win, onlyRange = false) {
     cells.push({
       key, col: Math.floor(i / 7), row: i % 7, t: d?.v[0] || 0,
       inRange: key >= a.range.start && key <= a.range.end,
+      known: Boolean(a.first) && key >= a.first,
     });
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -552,7 +563,7 @@ export function pfMonthMarks(win) {
 export function pfCumulative(a) {
   const points = [];
   let acc = 0;
-  const cursor = pfDate(a.range.start);
+  const cursor = pfDate(a.since);
   for (let i = 0; i < a.span; i++) {
     const key = dateKey(cursor);
     acc += a.days.get(key)?.v[0] || 0;
