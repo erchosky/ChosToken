@@ -323,13 +323,16 @@ console.log(JSON.stringify(toolOptions([entry("Claude · Ana", "Codex"), entry("
     def test_cuentas_junta_cuota_e_historial(self):
         out = self.run_js("""
 const { accountCards } = await import(base + "/accounts.js");
-const past = (service, name, key) => ({ service, name, key, account: Boolean(key), stream: service + " · " + name, models: [] });
-const cards = accountCards({
+const past = (service, name, key, stream = service + " · " + name) => ({ service, name, key, account: Boolean(key), stream, models: [] });
+const cardsWith = codex => accountCards({
   providers: [{ name: "Claude · Ana", key: "claude:1", windows: [] }, { name: "Codex", status: "error", windows: [] }, { name: "Gemini", layout: "app" }],
-  claudeAccounts: [past("Claude", "Ana", "claude:1"), past("Claude", "Antigua", "claude:2")], codexAccounts: [past("Codex", "Bea", "codex:3")],
+  claudeAccounts: [past("Claude", "Ana", "claude:1"), past("Claude", "Antigua", "claude:2")], codexAccounts: [codex],
   openers: { "claude:1": { provider: "claude", alias: "ana" } } });
-console.log(JSON.stringify(cards.map(c => [c.name, c.key, Boolean(c.tile), c.past?.name || null, c.open?.alias || null])));""")
-        self.assertEqual(out, [["Claude · Ana", "claude:1", True, "Ana", "ana"], ["Codex", "codex:3", True, "Bea", None],
+const cards = cardsWith(past("Codex", "Bea", "codex:3", "Codex"));
+console.log(JSON.stringify([cards.map(c => [c.name, c.key, Boolean(c.tile), c.past?.name || null, c.open?.alias || null]),
+  cardsWith(past("Codex", "Bea", "codex:3"))[1].name]));""")
+        self.assertEqual(out[1], "Codex · Bea")  # renombrada: se ve su nombre aunque ahora no tenga sesión
+        self.assertEqual(out[0], [["Claude · Ana", "claude:1", True, "Ana", "ana"], ["Codex", "codex:3", True, "Bea", None],
                                ["Claude · Antigua", "claude:2", False, "Antigua", None]])
 
     def test_el_perfil_no_cuenta_los_dias_anteriores_al_primer_registro(self):

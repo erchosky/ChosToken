@@ -47,7 +47,9 @@ export function accountCards(data) {
       if (mine.length === 1 && !tile.name.includes(" · ") && tiles.filter(p => p.name.startsWith(tile.name)).length === 1) past = mine[0];
     }
     if (past) used.add(past);
-    return { id: tile.key || tile.name, key: tile.key || past?.key, name: tile.name, service, tile, past,
+    // El nombre que se le haya puesto está en su historial (`stream`), no en una tarjeta sin sesión.
+    const name = !tile.key && past?.stream?.includes(" · ") ? past.stream : tile.name;
+    return { id: tile.key || tile.name, key: tile.key || past?.key, name, service, tile, past,
       open: data.openers?.[tile.key || tile.name] || tile.open };
   });
   for (const past of history) {
